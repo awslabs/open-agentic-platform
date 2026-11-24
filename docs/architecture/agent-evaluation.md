@@ -481,6 +481,8 @@ The **per-cluster** loop, run by every instance (hub included) each interval:
    the owner token identifies the cluster (see "Owner token" below).
    `strictness` is **not** part of the group: the threshold is applied when
    reports are computed (D5), not by the Langfuse rule, so levels add no rules.
+   A group whose rule body would exceed `RULE_BODY_BUDGET_BYTES` is split across
+   sibling rules named `…-2`, `…-3`; see "How large one rule may get" below.
 5. Delete rules whose group is now empty, **only among rules whose owner token is
    this cluster's**, compared exactly. A rule another cluster owns is never
    touched, even though this reconciler sees no ConfigMap for it.
@@ -598,6 +600,44 @@ other properties: idempotent `PATCH`, deletion as a diff, and fewer Langfuse
 objects to drift. `coverage` levels help here too: three preset rates group far
 better than any number a developer might type, which is why `sampling` is the
 escape hatch and not the default.
+
+**How large one rule may get.** Grouping moves the growth from the rule count to
+the rule itself: a group's rule carries one `tags any of` entry per agent. Issue
+#136 measured what that costs, against Langfuse `v4.72.0` with `writeMode: dual`,
+using the reconciler's own `RuleGroup.payload()`:
+
+| Check | Result |
+|---|---|
+| Does the API accept a long list? | Up to the **1 MiB request-body limit** (1,048,576 bytes). Above it, `POST` and `PATCH /api/public/v2/evaluation-rules` both answer `413 Body exceeded 1mb limit`. With 174-character tags (63-character namespace and name, 40-character cluster: the longest a real fleet can produce) 5,922 tags (1,048,530 bytes) were accepted and 5,923 (1,048,707 bytes) were not; with 44-character tags the edge is about 22,000 |
+| Is the list stored intact? | Yes. Every accepted rule read back with the same tags, in the same order |
+| Does the worker still match every tag? | Yes. One rule with 5,803 tags (98% of the limit), judged by a stub OpenAI-compatible model: traces tagged with the first, middle and last entries were each scored exactly once, and a control trace whose tag was not listed was not scored |
+
+So the limit is bytes, not a tag count, and exceeding it fails loudly rather than
+silently. A count cap cannot be chosen safely when the same limit is 5,922 or
+about 22,000 tags depending on name length, which is the same reason the metrics
+loop budgets its query by bytes (`TAG_QUERY_BUDGET_BYTES`).
+
+The reconciler therefore splits a group whose rule would exceed
+`RULE_BODY_BUDGET_BYTES` (default **524,288**, half the limit, about 3,000
+worst-case agents per rule) across sibling rules. The sorted tags are chunked
+greedily, so the same agents always produce the same rules. The first chunk keeps
+the unsuffixed name, so a group that never splits is unchanged, and a group that
+starts splitting keeps its existing rule instead of deleting and recreating it
+(traces arriving in between would never be scored). Siblings are named `…-2`,
+`…-3`, and are deleted by the usual diff when the group shrinks.
+
+**Interaction with the rule cap.** Every sibling is a rule, so it counts against
+`MAX_ACTIVE_RULES` like any other, and the cap check runs on it the same way: a
+sibling that would exceed the cap is reported and not created. The fleet ceiling
+for one `(evaluator, judge, sampling)` combination on one cluster is therefore
+about `MAX_ACTIVE_RULES × 3,000` worst-case agents, shared with every other
+combination and cluster. In practice the 50-rule cap binds long before any single
+rule fills: a group needs thousands of agents before it splits at all. Two signals
+surface it before it bites: an `EvaluationRuleSplit` Warning Event on the
+`agent-evaluation-catalog` ConfigMap in the reconciler's namespace whenever a
+group needs more than one rule, and `oap_agent_eval_rule_budget_ratio{rule}`,
+each rule's body as a fraction of the budget, which approaches 1 just before a
+group gains a sibling.
 
 **Authentication.** Both roles call the Langfuse public API with HTTP Basic auth
 using the seeded project's public/secret key pair: every instance reads
@@ -1234,6 +1274,7 @@ only by a unit test, and from one not yet exercised at all.
 - [x] A spoke reconciler creates and updates no evaluator and no LLM connection — enforced in `langfuse_client`, so it is a property of the program rather than of a credential
 - [x] A spoke whose catalog has an evaluator the hub lacks records an Event on that agent's ConfigMap and skips only that evaluator
 - [x] A successful-but-empty evaluator catalog leaves this cluster's rules untouched and fails the pass, instead of deleting and recreating every rule
+- [x] A group under `RULE_BODY_BUDGET_BYTES` stays one unsuffixed rule; a larger one splits into siblings that each fit the budget, with every agent in exactly one sibling, a deterministic split, no writes on a second pass, siblings removed when the group shrinks, and siblings counted against `MAX_ACTIVE_RULES` (#136)
 
 ### Not yet exercised
 

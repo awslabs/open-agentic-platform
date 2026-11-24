@@ -6,7 +6,14 @@ import dataclasses
 
 import pytest
 
-from app.cluster_loop import ClusterLoop
+from app import events
+from app.cluster_loop import (
+    CATALOG_CONFIGMAP,
+    ClusterLoop,
+    RuleGroup,
+    body_bytes,
+    split_tags,
+)
 from app.declarations import AgentDeclaration, RequestedEvaluator
 from app.events import (
     REASON_EVALUATOR_NOT_PUBLISHED,
@@ -427,3 +434,198 @@ def test_a_filter_change_is_detected_and_patched(settings, catalog, metrics):
     assert any(
         f["column"] == "type" for f in langfuse.rules[0]["filter"]
     )
+
+
+# ── rule body budget: splitting a large group across sibling rules (#136) ─────
+
+
+def many(n, prefix="agent"):
+    """n agents with long, DNS-label-sized names, so a small budget splits."""
+    return [
+        declaration(agent=f"{prefix}-{i:04d}-" + "x" * 50, namespace=f"team-{i % 7}")
+        for i in range(n)
+    ]
+
+
+def tags_of(rule):
+    return next(f for f in rule["filter"] if f["column"] == "tags")["value"]
+
+
+def base_name(settings):
+    return rule_name(settings.cluster, "goal-completion", "judge-default", 0.1)
+
+
+def test_a_group_under_the_budget_is_exactly_one_unsuffixed_rule(
+    settings, catalog, metrics
+):
+    """The default budget must leave every existing rule exactly as it was."""
+    decls = many(40)
+    loop, langfuse, recorder = build(settings, catalog, metrics, decls)
+    assert loop.run_once()
+
+    assert [r["name"] for r in langfuse.rules] == [base_name(settings)]
+    assert len(tags_of(langfuse.rules[0])) == 40
+    assert events.REASON_RULE_SPLIT not in recorder.reasons()
+
+
+def test_a_group_over_the_budget_splits_without_dropping_an_agent(
+    settings, catalog, metrics
+):
+    small = dataclasses.replace(settings, rule_body_budget_bytes=3000)
+    decls = many(120)
+    loop, langfuse, _ = build(small, catalog, metrics, decls)
+    assert loop.run_once()
+
+    rules = sorted(langfuse.rules, key=lambda r: r["name"])
+    assert len(rules) > 1
+    base = base_name(small)
+    assert {r["name"] for r in rules} == {base} | {
+        f"{base}-{i}" for i in range(2, len(rules) + 1)
+    }
+
+    # Every agent lands in exactly one rule: none dropped, none duplicated.
+    every = [t for r in rules for t in tags_of(r)]
+    expected = sorted(d.trace_tag(small.cluster) for d in decls)
+    assert sorted(every) == expected
+    assert len(every) == len(set(every))
+
+    # Every request body fits the budget, measured as it travels on the wire.
+    for rule in rules:
+        payload = {k: v for k, v in rule.items() if k != "id"}
+        assert body_bytes(payload) <= small.rule_body_budget_bytes
+
+    # Siblings share everything but the tags, so each still judges the same way.
+    for rule in rules:
+        assert rule["evaluatorAssignments"] == rules[0]["evaluatorAssignments"]
+        assert rule.get("sampling") == rules[0].get("sampling")
+
+
+def test_chunks_are_contiguous_runs_of_the_sorted_tags(settings, catalog, metrics):
+    """Deterministic: the same agents always produce the same rules."""
+    small = dataclasses.replace(settings, rule_body_budget_bytes=3000)
+    decls = many(120)
+    loop, _, _ = build(small, catalog, metrics, decls)
+    published = loop._published_evaluator_ids()
+
+    first = loop.plan(decls, published)
+    again = loop.plan(list(reversed(decls)), published)
+    payloads = lambda plan: {
+        g.name(small.cluster): g.payload(small.cluster) for g in plan.groups.values()
+    }
+    assert payloads(first) == payloads(again)
+
+    ordered = sorted(first.groups.values(), key=lambda g: g.part)
+    joined = [t for g in ordered for t in g.tags]
+    assert joined == sorted(joined)
+
+
+def test_a_split_group_reaches_a_steady_state(settings, catalog, metrics):
+    small = dataclasses.replace(settings, rule_body_budget_bytes=3000)
+    loop, langfuse, _ = build(small, catalog, metrics, many(120))
+    assert loop.run_once()
+    langfuse.calls.clear()
+
+    assert loop.run_once()
+    assert not [
+        c for c in langfuse.calls if c.startswith(("create_rule", "update_rule", "delete_rule"))
+    ]
+
+
+def test_a_group_that_shrinks_deletes_the_siblings_it_no_longer_needs(
+    settings, catalog, metrics
+):
+    small = dataclasses.replace(settings, rule_body_budget_bytes=3000)
+    loop, langfuse, _ = build(small, catalog, metrics, many(120))
+    assert loop.run_once()
+    assert len(langfuse.rules) > 1
+
+    loop._reader = FakeReader(many(3))
+    assert loop.run_once()
+
+    # Back to one rule, and it is the ORIGINAL one: updated in place, never
+    # deleted and recreated, so no trace in between goes unscored.
+    assert [r["name"] for r in langfuse.rules] == [base_name(small)]
+    assert len(tags_of(langfuse.rules[0])) == 3
+    assert f"delete_rule:{base_name(small)}" not in langfuse.calls
+
+
+def test_a_split_is_reported_on_the_catalog_configmap(settings, catalog, metrics):
+    small = dataclasses.replace(settings, rule_body_budget_bytes=3000)
+    loop, langfuse, recorder = build(small, catalog, metrics, many(120))
+    assert loop.run_once()
+
+    split = [w for w in recorder.warnings if w[2] == events.REASON_RULE_SPLIT]
+    assert len(split) == 1
+    namespace, configmap, _, message = split[0]
+    assert (namespace, configmap) == (small.namespace, CATALOG_CONFIGMAP)
+    assert f"uses {len(langfuse.rules)} rules" in message
+    assert "120 agents" in message
+
+
+def test_split_siblings_count_against_the_rule_cap(settings, catalog, metrics):
+    """A split cannot sneak past max_active_rules: it is reported, not 409'd."""
+    tight = dataclasses.replace(
+        settings, rule_body_budget_bytes=3000, max_active_rules=2
+    )
+    loop, langfuse, _ = build(tight, catalog, metrics, many(120))
+    assert not loop.run_once()
+    assert len(langfuse.rules) == 2
+
+
+def test_rule_budget_ratio_is_published_per_rule(settings, catalog, metrics):
+    small = dataclasses.replace(settings, rule_body_budget_bytes=3000)
+    loop, langfuse, _ = build(small, catalog, metrics, many(120))
+    assert loop.run_once()
+
+    for rule in langfuse.rules:
+        ratio = metrics.registry.get_sample_value(
+            "oap_agent_eval_rule_budget_ratio",
+            {"cluster": small.cluster, "rule": rule["name"]},
+        )
+        assert ratio is not None and 0 < ratio <= 1
+
+    # A rule that is gone leaves no series behind.
+    loop._reader = FakeReader([])
+    assert loop.run_once()
+    assert not [
+        s
+        for m in metrics.registry.collect()
+        if m.name == "oap_agent_eval_rule_budget_ratio"
+        for s in m.samples
+    ]
+
+
+def test_split_tags_measures_the_body_exactly(settings):
+    """The incremental size estimate must agree with real serialization."""
+    group = RuleGroup(
+        evaluator="helpfulness",
+        judge="judge-default",
+        sampling=0.1,
+        evaluator_object="helpfulness",
+        evaluator_id="ev-1",
+        tags=tuple(sorted(f"agent:dev/ns-{i}/name-é-{i:05d}" for i in range(500))),
+    )
+    for budget in (1500, 4000, 20000):
+        chunks = split_tags(group, settings.cluster, budget)
+        assert [t for c in chunks for t in c] == list(group.tags)
+        for part, chunk in enumerate(chunks, start=1):
+            sized = dataclasses.replace(group, tags=chunk, part=part)
+            assert body_bytes(sized.payload(settings.cluster)) <= budget
+        # Greedy: each chunk but the last would overflow with one more tag.
+        for part, (chunk, nxt) in enumerate(zip(chunks, chunks[1:]), start=1):
+            grown = dataclasses.replace(group, tags=chunk + nxt[:1], part=99)
+            assert body_bytes(grown.payload(settings.cluster)) > budget
+
+
+def test_an_oversized_single_tag_still_gets_a_rule(settings):
+    """Fail loudly at Langfuse rather than drop the agent."""
+    group = RuleGroup(
+        evaluator="helpfulness",
+        judge="judge-default",
+        sampling=0.1,
+        evaluator_object="helpfulness",
+        evaluator_id="ev-1",
+        tags=("agent:dev/ns/" + "y" * 5000, "agent:dev/ns/z"),
+    )
+    chunks = split_tags(group, settings.cluster, 2000)
+    assert [t for c in chunks for t in c] == list(group.tags)

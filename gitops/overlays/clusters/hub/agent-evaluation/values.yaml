@@ -28,4 +28,4 @@ image:
   # Must match the chart's appVersion / pyproject.toml / build.sh VERSION. Only
   # the REPOSITORY is hub-specific; the tag is pinned here too so that a reader
   # of this file can see exactly what the hub runs without cross-referencing.
-  tag: "0.2.4"
+  tag: "0.2.5"

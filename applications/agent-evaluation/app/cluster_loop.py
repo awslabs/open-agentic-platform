@@ -7,7 +7,8 @@ enables the agent platform. Each pass is a full diff:
 2. resolve each (evaluator, judge) to a published evaluator name — read-only,
    because the hub owns evaluators
 3. resolve coverage and strictness to a sampling rate and a threshold
-4. group agents by (evaluator, judge, sampling), one rule per group
+4. group agents by (evaluator, judge, sampling), one rule per group, split
+   across sibling rules when one rule's body would exceed the byte budget
 5. delete rules whose group is now empty, only among rules this cluster owns
 
 Two properties are load-bearing.
@@ -26,6 +27,8 @@ prefixes of each other.
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import logging
 from collections import defaultdict
 from dataclasses import dataclass
@@ -81,6 +84,85 @@ AGENT_TURN_FILTER = {
     "value": ["AGENT"],
 }
 
+# How large one rule may get, and why it is a byte budget rather than a tag count.
+#
+# A group's rule carries one `tags any of` entry per agent, so it grows with the
+# fleet. Measured against Langfuse 4.72.0 (issue #136), the only limit is the
+# request body: POST and PATCH /api/public/v2/evaluation-rules answer
+# 413 "Body exceeded 1mb limit" above 1,048,576 bytes. With worst-case tags (63
+# character namespace and name, 40 character cluster: 174 characters) a body of
+# 1,048,530 bytes (5,922 tags) was accepted and 1,048,707 bytes (5,923) was not;
+# with 44 character tags the edge is about 22,000 tags. A count cap cannot be
+# chosen safely when the same limit is 5,922 or 22,000 depending on name length.
+#
+# Below the limit nothing degrades silently: every accepted rule read back with
+# its full tag list, and with a 5,803-tag rule (98% of the limit) the worker
+# scored traces tagged with the first, middle and last entries exactly once each,
+# and did not score a trace whose tag was absent.
+#
+# The default budget, DEFAULT_RULE_BODY_BUDGET_BYTES in config, is half the
+# limit: the same margin the metrics loop keeps under its request-line limit
+# (DEFAULT_TAG_QUERY_BUDGET_BYTES). About 3,000 worst-case agents per rule.
+
+# The largest sibling suffix the size estimate allows for ("-99"). A group would
+# need about 300,000 worst-case agents to reach it, far past the project's rule cap.
+_SUFFIX_RESERVE_PART = 99
+
+# The chart's catalog ConfigMap (templates/20-catalog-configmap.yaml), in the
+# reconciler's own namespace: where platform-level Events go.
+CATALOG_CONFIGMAP = "agent-evaluation-catalog"
+
+
+def body_bytes(payload: dict) -> int:
+    """Size of a rule request body exactly as httpx sends it.
+
+    httpx serializes JSON compactly and without ASCII escaping, then encodes it
+    as UTF-8 (httpx._content.encode_json). Measuring any other serialization
+    would misjudge the size against a limit that is byte-exact.
+    """
+    return len(
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
+
+
+def split_tags(
+    group: "RuleGroup", cluster: str, budget: int
+) -> list[tuple[str, ...]]:
+    """Split a group's sorted tags into chunks whose rule body fits in `budget`.
+
+    Greedy over the sorted list, so the same set of agents always produces the
+    same chunks, and an unchanged group produces byte-identical payloads (which
+    keeps the PATCH a no-op). A group that fits returns exactly one chunk, so
+    every rule that exists today keeps its name and payload.
+
+    The size is computed incrementally rather than by re-serializing each
+    candidate: a compact JSON list of strings is "[" + ",".join(each) + "]", so
+    each tag costs its own encoded length plus one comma. The fixed part is
+    measured once, with the largest suffix reserved.
+
+    A single tag larger than the budget still gets a rule of its own: one
+    oversized request that fails loudly beats dropping an agent.
+    """
+    overhead = body_bytes(
+        dataclasses.replace(group, tags=(), part=_SUFFIX_RESERVE_PART).payload(cluster)
+    )
+    chunks: list[tuple[str, ...]] = []
+    current: list[str] = []
+    size = overhead
+    for tag in group.tags:
+        cost = len(json.dumps(tag, ensure_ascii=False).encode("utf-8"))
+        if current:
+            cost += 1  # the comma before it
+        if current and size + cost > budget:
+            chunks.append(tuple(current))
+            current, size = [], overhead
+            cost -= 1
+        current.append(tag)
+        size += cost
+    if current or not chunks:
+        chunks.append(tuple(current))
+    return chunks
+
 
 @dataclass(frozen=True)
 class RuleGroup:
@@ -95,9 +177,15 @@ class RuleGroup:
     # is built from: v4 names are not identifiers.
     evaluator_id: str
     tags: tuple[str, ...]
+    # 1 for the group's first rule, 2.. for the siblings a split adds. The first
+    # keeps the unsuffixed name, so a group that never splits is unchanged and a
+    # group that starts splitting keeps its existing rule (no delete/recreate,
+    # which would leave traces arriving in between unscored).
+    part: int = 1
 
     def name(self, cluster: str) -> str:
-        return rule_name(cluster, self.evaluator, self.judge, self.sampling)
+        base = rule_name(cluster, self.evaluator, self.judge, self.sampling)
+        return base if self.part == 1 else f"{base}-{self.part}"
 
     def payload(self, cluster: str) -> dict:
         return {
@@ -314,16 +402,21 @@ class ClusterLoop:
                 members[key].append(decl.trace_tag(cluster))
 
         # Tags are sorted so an unchanged set of agents produces an identical
-        # payload, which is what keeps the PATCH in step 4 a no-op.
-        for key, group in list(groups.items()):
-            groups[key] = RuleGroup(
-                evaluator=group.evaluator,
-                judge=group.judge,
-                sampling=group.sampling,
-                evaluator_object=group.evaluator_object,
-                evaluator_id=group.evaluator_id,
-                tags=tuple(sorted(set(members[key]))),
-            )
+        # payload, which is what keeps the PATCH in step 4 a no-op. A group whose
+        # rule would exceed the body budget becomes several sibling rules
+        # (DEFAULT_RULE_BODY_BUDGET_BYTES); one that fits stays exactly as it was.
+        budget = self._settings.rule_body_budget_bytes
+        split: dict[str, RuleGroup] = {}
+        for key, group in groups.items():
+            full = dataclasses.replace(group, tags=tuple(sorted(set(members[key]))))
+            chunks = split_tags(full, cluster, budget)
+            for part, chunk in enumerate(chunks, start=1):
+                split[f"{key}\x00{part}"] = dataclasses.replace(
+                    full, tags=chunk, part=part
+                )
+            if len(chunks) > 1:
+                self._report_split(full, len(chunks), budget)
+        groups = split
 
         return ClusterPlan(
             groups=groups,
@@ -331,6 +424,30 @@ class ClusterLoop:
             info=info,
             declared=len(declarations),
             skipped=len(skipped),
+        )
+
+    def _report_split(self, group: RuleGroup, rules: int, budget: int) -> None:
+        """Say that a group needed more than one rule, before the rule cap bites.
+
+        Splitting is the designed behaviour, not a fault, but every sibling uses
+        one of the project's `max_active_rules`, which the whole fleet shares.
+        Reported on the catalog ConfigMap in the reconciler's own namespace,
+        because the remedy (a larger budget, fewer distinct sampling rates or
+        judges) is a platform decision, not something any one agent team can do.
+        """
+        message = (
+            f"evaluator {group.evaluator_object!r} (judge {group.judge}, sampling "
+            f"{group.sampling}) covers {len(group.tags)} agents on this cluster; "
+            f"one rule would exceed the {budget}-byte rule budget, so it uses "
+            f"{rules} rules. Every one counts against the project's cap of "
+            f"{self._settings.max_active_rules} active rules, shared by all clusters."
+        )
+        logger.warning("%s", message)
+        self._events.warn(
+            self._settings.namespace,
+            CATALOG_CONFIGMAP,
+            events.REASON_RULE_SPLIT,
+            message,
         )
 
     # ── applying ──────────────────────────────────────────────────────────
@@ -483,6 +600,13 @@ class ClusterLoop:
                 logger.error("could not delete rule %s: %s", name, exc)
 
         self._metrics.rules_active.labels(cluster).set(len(desired))
+        # Replaced as a set each pass, so a rule that is gone leaves no series.
+        self._metrics.rule_budget_ratio.clear()
+        budget = self._settings.rule_body_budget_bytes
+        for name, group in desired.items():
+            self._metrics.rule_budget_ratio.labels(cluster, name).set(
+                body_bytes(group.payload(cluster)) / budget
+            )
         self._metrics.agents_declared.labels(cluster).set(plan.declared)
         self._metrics.agents_skipped.labels(cluster).set(plan.skipped)
         self._metrics.publish_thresholds(plan.thresholds)

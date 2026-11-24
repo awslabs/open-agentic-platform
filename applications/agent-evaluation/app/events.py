@@ -30,6 +30,7 @@ REASON_EVALUATOR_NOT_PUBLISHED = "EvaluatorNotPublished"
 REASON_UNKNOWN_JUDGE = "UnknownJudge"
 REASON_INVALID_DECLARATION = "InvalidEvaluationDeclaration"
 REASON_RULE_LIMIT = "EvaluationRuleLimitReached"
+REASON_RULE_SPLIT = "EvaluationRuleSplit"
 REASON_RECONCILED = "EvaluationReconciled"
 
 

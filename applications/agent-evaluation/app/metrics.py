@@ -81,6 +81,14 @@ class Metrics:
             ("cluster",),
             registry=r,
         )
+        self.rule_budget_ratio = Gauge(
+            "oap_agent_eval_rule_budget_ratio",
+            "Each owned rule's request-body size as a fraction of the rule body "
+            "budget. Near 1 means the group is about to split into another rule, "
+            "which uses one more of the project's rule cap.",
+            ("cluster", "rule"),
+            registry=r,
+        )
         self.errors = Counter(
             "oap_agent_eval_errors_total",
             "Failed Langfuse calls, by loop.",

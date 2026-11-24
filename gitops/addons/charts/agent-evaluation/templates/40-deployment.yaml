@@ -87,6 +87,8 @@ spec:
               value: {{ .Values.metrics.tagQueryBudgetBytes | quote }}
             - name: MAX_ACTIVE_RULES
               value: {{ .Values.maxActiveRules | quote }}
+            - name: RULE_BODY_BUDGET_BYTES
+              value: {{ .Values.ruleBodyBudgetBytes | quote }}
             - name: CATALOG_PATH
               value: /etc/agent-evaluation/catalog.yaml
             - name: CREDENTIALS_DIR

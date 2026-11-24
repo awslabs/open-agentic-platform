@@ -99,6 +99,7 @@ All from the chart. Credentials are mounted as files, never set as chart values.
 | `METRICS_WINDOWS` | `24h,7d` | Rolling windows reported |
 | `METRICS_PORT` | `9090` | `/metrics`, `/healthz`, `/readyz` |
 | `MAX_ACTIVE_RULES` | `50` | Langfuse's documented per-project cap |
+| `RULE_BODY_BUDGET_BYTES` | `524288` | Largest rule request body; a bigger group is split across sibling rules. 1 to 1048576 (Langfuse's limit) |
 | `CATALOG_PATH` | `/etc/agent-evaluation/catalog.yaml` | Rendered from chart values |
 | `CREDENTIALS_DIR` | `/etc/agent-evaluation/credentials` | Mounted Secrets |
 | `LOG_LEVEL` | `INFO` | |
@@ -131,8 +132,10 @@ first pass completes.
 `oap_agent_eval_scores`, `_passed`, `_pass_ratio`, `_score_avg` (labels:
 `cluster`, `namespace`, `agent`, `evaluator`, `window`), `_pass_threshold` (no
 `window` — the threshold comes from strictness), `_info`, `_rules_active`,
-`_errors_total`, `_last_success_timestamp_seconds`, plus `_cluster_info`,
-`_judge_key_present`, `_agents_declared` and `_agents_skipped`.
+`_rule_budget_ratio` (labels: `cluster`, `rule`; each rule's body as a fraction
+of `RULE_BODY_BUDGET_BYTES`), `_errors_total`, `_last_success_timestamp_seconds`,
+plus `_cluster_info`, `_judge_key_present`, `_agents_declared` and
+`_agents_skipped`.
 
 Two behaviours worth knowing when reading the dashboard:
 
@@ -188,7 +191,7 @@ aws ecr-public create-repository --repository-name agent-evaluation \
 
 # 4. Build and push both architectures.
 cd applications/agent-evaluation
-VERSION=0.2.4 REGISTRY=public.ecr.aws/z0a4o2j5 ./build.sh --push
+VERSION=0.2.5 REGISTRY=public.ecr.aws/z0a4o2j5 ./build.sh --push
 ```
 
 Then set `image.tag` in `gitops/addons/charts/agent-evaluation/values.yaml` to
@@ -206,7 +209,7 @@ aws ecr get-login-password --region us-west-2 \
   | podman login --username AWS --password-stdin \
       <account>.dkr.ecr.us-west-2.amazonaws.com
 
-VERSION=0.2.4 REGISTRY=<account>.dkr.ecr.us-west-2.amazonaws.com ./build.sh --push
+VERSION=0.2.5 REGISTRY=<account>.dkr.ecr.us-west-2.amazonaws.com ./build.sh --push
 ```
 
 Point the addon at it with a values override rather than editing the chart
@@ -216,7 +219,7 @@ default, so the test registry never lands in git:
 helm upgrade --install agent-evaluation \
   gitops/addons/charts/agent-evaluation -n agent-evaluation \
   --set image.repository=<account>.dkr.ecr.us-west-2.amazonaws.com/agent-evaluation \
-  --set image.tag=0.2.4 \
+  --set image.tag=0.2.5 \
   --set global.clusterName=<cluster> --set role=hub \
   --set langfuse.url=http://langfuse.langfuse.svc.cluster.local:3000 \
   --set langfuse.secretManagerKey=<prefix>-hub/langfuse-otel
