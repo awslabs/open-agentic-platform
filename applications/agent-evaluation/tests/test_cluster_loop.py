@@ -8,7 +8,10 @@ import pytest
 
 from app import events
 from app.cluster_loop import (
+    AGENT_TURN_FILTER,
     CATALOG_CONFIGMAP,
+    HARNESS_SESSION_EXCLUSION,
+    HARNESS_TAG_EXCLUSION,
     ClusterLoop,
     RuleGroup,
     body_bytes,
@@ -436,6 +439,66 @@ def test_a_filter_change_is_detected_and_patched(settings, catalog, metrics):
     )
 
 
+def test_rule_excludes_harness_traffic(settings, catalog, metrics):
+    """Offline harness traffic is never sampled into online evaluation.
+
+    Two clauses: the source:harness tag (new images) and the session id marker
+    (every image sets session.id to the A2A contextId).
+    """
+    loop, langfuse, _ = build(settings, catalog, metrics, [declaration()])
+    assert loop.run_once()
+    filters = langfuse.rules[0]["filter"]
+    assert AGENT_TURN_FILTER in filters
+    assert {
+        "column": "tags",
+        "operator": "none of",
+        "type": "arrayOptions",
+        "value": ["source:harness"],
+    } in filters
+    assert {
+        "column": "sessionId",
+        "operator": "does not contain",
+        "type": "string",
+        "value": "oap-harness-",
+    } in filters
+
+
+def test_the_agent_tags_clause_is_the_first_tags_clause(
+    settings, catalog, metrics
+):
+    loop, langfuse, _ = build(settings, catalog, metrics, [declaration()])
+    assert loop.run_once()
+    first = next(f for f in langfuse.rules[0]["filter"] if f["column"] == "tags")
+    assert first["operator"] == "any of"
+    assert first["value"]
+    assert all(t.startswith("agent:") for t in first["value"])
+
+
+def test_a_rule_without_the_harness_exclusions_is_patched_once(
+    settings, catalog, metrics
+):
+    """A rule written by the previous reconciler converges in one PATCH."""
+    loop, langfuse, _ = build(settings, catalog, metrics, [declaration()])
+    assert loop.run_once()
+    rule = langfuse.rules[0]
+    rule["filter"] = [
+        f
+        for f in rule["filter"]
+        if f not in (HARNESS_TAG_EXCLUSION, HARNESS_SESSION_EXCLUSION)
+    ]
+    assert len(rule["filter"]) == 2
+    langfuse.calls.clear()
+
+    assert loop.run_once()
+    assert len([c for c in langfuse.calls if c.startswith("update_rule")]) == 1
+    assert HARNESS_TAG_EXCLUSION in langfuse.rules[0]["filter"]
+    assert HARNESS_SESSION_EXCLUSION in langfuse.rules[0]["filter"]
+
+    langfuse.calls.clear()
+    assert loop.run_once()
+    assert not [c for c in langfuse.calls if c.startswith("update_rule")]
+
+
 # ── rule body budget: splitting a large group across sibling rules (#136) ─────
 
 
@@ -448,7 +511,12 @@ def many(n, prefix="agent"):
 
 
 def tags_of(rule):
-    return next(f for f in rule["filter"] if f["column"] == "tags")["value"]
+    """The agent list: the `any of` tags clause, not the harness `none of` one."""
+    return next(
+        f
+        for f in rule["filter"]
+        if f["column"] == "tags" and f["operator"] == "any of"
+    )["value"]
 
 
 def base_name(settings):
@@ -494,10 +562,17 @@ def test_a_group_over_the_budget_splits_without_dropping_an_agent(
         payload = {k: v for k, v in rule.items() if k != "id"}
         assert body_bytes(payload) <= small.rule_body_budget_bytes
 
-    # Siblings share everything but the tags, so each still judges the same way.
+    # Siblings share everything but the agent list, so each judges the same
+    # way and each still excludes harness traffic.
+    def without_agents(rule):
+        return [f for f in rule["filter"] if f.get("operator") != "any of" or f["column"] != "tags"]
+
     for rule in rules:
         assert rule["evaluatorAssignments"] == rules[0]["evaluatorAssignments"]
         assert rule.get("sampling") == rules[0].get("sampling")
+        assert without_agents(rule) == without_agents(rules[0])
+        assert HARNESS_TAG_EXCLUSION in rule["filter"]
+        assert HARNESS_SESSION_EXCLUSION in rule["filter"]
 
 
 def test_chunks_are_contiguous_runs_of_the_sorted_tags(settings, catalog, metrics):

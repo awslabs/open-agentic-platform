@@ -31,18 +31,42 @@ enabledAddons:
   # ingress_domain_name. prod's rules are named for prod and only prod's
   # reconciler can delete them, so a dev rollout cannot disturb prod scoring.
   #
-  # OFF UNTIL THE IMAGE IS PUBLISHED -- public.ecr.aws/z0a4o2j5/agent-evaluation
-  # does not exist in the public registry yet (the repository answers
-  # NAME_UNKNOWN), so enabling it here is an ImagePullBackOff on sync rather
-  # than a working addon. See the control-plane overlay for the full note.
-  # Flip to true in the same change that points image.tag at the published tag,
-  # and prefer letting dev run on it for a while first.
+  # OFF. The image is not in a public registry, so this cannot be a default --
+  # see the control-plane overlay for the full note, and the dev overlay for the
+  # spoke-specific requirement that the hub ALB allow each spoke's NAT address.
+  #
+  # WHEN YOU DO TURN IT ON, prefer letting dev run on it first. This reconciler
+  # writes Langfuse evaluation rules into a project shared by the whole fleet, so
+  # a bad rule set is shared state rather than something scoped to one cluster.
+  # role=spoke keeps prod out of the project-wide objects (only the hub writes
+  # the catalog evaluators and the judge connection), but prod's own rules are
+  # still live rules in that shared project.
   agent_evaluation: false
+  # Agent harness (applications/agent-evaluation/agent-harness.md section 4.1):
+  # the one switch for both agent-evaluation harness.enabled and
+  # oam-agent-components global.agentEvaluation.harnessEnabled, read from the
+  # enable_agent_harness label by both registry entries. Does nothing unless
+  # agent_evaluation is also true here, and needs the 0.3.0 image.
+  agent_harness: false
   agent_core: true
   agent_gateway: true
   oam_components: true
-  # Agent Sandbox capability — DISABLED for now (same reason as dev): EKS Auto
-  # Mode + Bottlerocket cannot host Kata. Re-enable once Auto Mode integration
-  # is designed. When on, prod holds the capability but the pool stays dormant
-  # (the Dark Factory only runs on spoke-dev — production-safety).
-  # agent_sandbox: true
+  # Agent Sandbox capability — ON, for the CRDs only.
+  #
+  # The old reason to keep it off (EKS Auto Mode + Bottlerocket cannot host
+  # Kata) no longer applies: Nitro Sandboxes need no node layer of ours, and the
+  # Dark Factory warm pool -- the thing that actually wanted Kata nodes -- is off
+  # in the chart default and enabled only where dark_factory is. So this installs
+  # the operator and the Sandbox* CRDs and nothing that schedules a pod. The
+  # Dark Factory still runs only on spoke-dev.
+  #
+  # Required because oam-agent-components ships the `sandbox` ComponentDefinition
+  # to every cluster while the CRDs come only from here: without it a
+  # `type: sandbox` Application on this cluster is rejected at admission.
+  #
+  # Nitro itself needs Kubernetes 1.36+ in a US commercial region. A prod spoke
+  # that does not meet that still gets the CRDs and the component, and a
+  # sandboxed pod there stays Pending -- visible as a not-Ready Rollout, never
+  # fake-green. Annotate such a cluster onto Kata, or onto `none` to reject
+  # sandbox: true outright.
+  agent_sandbox: true
