@@ -143,15 +143,27 @@ tasks:
       # task once the clone is present, which silently pins the checkout to whatever
       # ref it was first cloned at and makes changing platform.ref a no-op.
       #
-      # The clone is --single-branch, so its refspec only tracks the original branch
+      # The clone is --single-branch, so its refspec only tracks the original ref
       # and a bare `git fetch origin` will not retrieve a different one. Fetch the
-      # configured ref explicitly into a remote-tracking branch.
+      # configured ref explicitly. platform.ref may be a branch or a tag, like
+      # `git clone --branch` accepts: use the branch if the remote has one by that
+      # name, otherwise the tag. That is the order clone uses, so a name that is both
+      # a branch and a tag resolves to the same commit on the first clone and on
+      # every re-run. A network or auth error in ls-remote stops here (set -e)
+      # instead of falling through to the tag. ls-remote matches patterns by suffix
+      # and glob, so the branch must appear as an exact name in its output.
       - |
         set -e
         if [ -d "{{.PLATFORM_DIR}}/.git" ]; then
           cd {{.PLATFORM_DIR}}
-          git fetch --quiet origin "+refs/heads/{{.PLATFORM_REF}}:refs/remotes/origin/{{.PLATFORM_REF}}"
-          # Check out the remote ref DETACHED and with --force, so the working tree is
+          heads=$(git ls-remote origin "refs/heads/{{.PLATFORM_REF}}")
+          if printf '%s\n' "$heads" | cut -f2 | grep -qxF "refs/heads/{{.PLATFORM_REF}}"; then
+            src="refs/heads/{{.PLATFORM_REF}}"
+          else
+            src="refs/tags/{{.PLATFORM_REF}}"
+          fi
+          git fetch --quiet --force origin "$src"
+          # Check out the fetched commit DETACHED and with --force, so the working tree is
           # exactly that ref. This clone is a read-only materialized view of another repo,
           # not a branch we develop on, and treating it as one has bitten twice:
           #   - `git merge --ff-only ... || true` reported success while leaving the
@@ -162,7 +174,8 @@ tasks:
           # --force discards local modifications, which is intended: anything that must
           # persist belongs in this repo. Untracked files are left alone, because the
           # platform writes generated kubeconfigs and credentials under .platform/private/.
-          git checkout --quiet --force --detach "origin/{{.PLATFORM_REF}}"
+          # FETCH_HEAD is what the fetch above resolved; an annotated tag is peeled.
+          git checkout --quiet --force --detach FETCH_HEAD
         else
           git clone --quiet --branch {{.PLATFORM_REF}} --single-branch {{.PLATFORM_REPO}} {{.PLATFORM_DIR}}
         fi
