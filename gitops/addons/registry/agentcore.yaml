@@ -59,6 +59,9 @@ oam-agent-components:
     global:
       awsRegion: '{{.metadata.annotations.aws_region}}'
       clusterName: '{{.metadata.annotations.aws_cluster_name}}'
+      # TEMPORARY, test branch only: private ECR build of the agent image, resolved per
+      # cluster from the cluster secret so no account id is in git.
+      agentImage: '{{.metadata.annotations.aws_account_id}}.dkr.ecr.{{.metadata.annotations.aws_region}}.amazonaws.com/strands-agent:v1.8.0'
       # Tags the chart's IAM role(s) platform.gitops.io/prefix=<prefix> so a prefix-scoped
       # teardown finds and removes them. Empty when the cluster secret has no resource_prefix.
       resourcePrefix: '{{ default "" (index .metadata.annotations "resource_prefix") }}'
