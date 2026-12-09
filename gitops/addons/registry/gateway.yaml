@@ -148,7 +148,11 @@ agent-gateway:
       # this host, and no Route53 record is created. Either widen the consumer's
       # external-dns domain filter to the parent zone, or create the record
       # yourself. See https://github.com/awslabs/open-agentic-platform/issues/116
-      agentHost: '{{ $d := index .metadata.annotations "ingress_domain_name" }}{{ $parent := splitList "." $d | rest | join "." }}{{ $auto := ternary (printf "agents.%s" $parent) (printf "agents.%s" $d) (gt (len (splitList "." $d)) 2) }}{{ default $auto (index .metadata.annotations "agent_gateway_host") }}'
+      # A spoke serves agents on its OWN domain (all paths), not on a sibling: a spoke
+      # runs no platform UIs, and two spokes under one parent would otherwise both
+      # derive agents.<parent>. A spoke with no domain still renders no agents ingress
+      # (ingress.yaml gates on the host).
+      agentHost: '{{ $d := index .metadata.annotations "ingress_domain_name" }}{{ $parent := splitList "." $d | rest | join "." }}{{ $auto := ternary (printf "agents.%s" $parent) (printf "agents.%s" $d) (gt (len (splitList "." $d)) 2) }}{{ if ne (index .metadata.labels "fleet_member") "control-plane" }}{{ $auto = $d }}{{ end }}{{ default $auto (index .metadata.annotations "agent_gateway_host") }}'
     mcpAuth:
       resourceMetadata:
         resource: '{{default "http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/sse" (index .metadata.annotations "agent_gateway_resource_url")}}'

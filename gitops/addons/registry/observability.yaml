@@ -106,7 +106,10 @@ otel-collector:
       #
       # Spokes keep using the hub domain, because they have no Langfuse Service
       # of their own to reach.
-      endpoint: '{{ $d := index .metadata.annotations "ingress_domain_name" }}{{ if $d }}http://langfuse.langfuse.svc.cluster.local:3000/api/public/otel{{ else }}https://{{ (splitList "/" (trimPrefix "https://" (index .metadata.annotations "oidc_issuer_url"))) | first }}/api/public/otel{{ end }}'
+      # Hub vs spoke is the fleet_member label (control-plane on the hub, spoke on
+      # every spoke), not an empty ingress_domain_name: a spoke may have its own
+      # domain (appmod spokeDomains) and still has no Langfuse.
+      endpoint: '{{ if (eq (index .metadata.labels "fleet_member") "control-plane") }}http://langfuse.langfuse.svc.cluster.local:3000/api/public/otel{{ else }}https://{{ (splitList "/" (trimPrefix "https://" (index .metadata.annotations "oidc_issuer_url"))) | first }}/api/public/otel{{ end }}'
       # Resource-prefixed so two events with different prefixes in the SAME AWS account
       # do not collide on one SM secret. resource_prefix is present+identical on hub and
       # all spokes (spokes read the hub's secret), and <resource_prefix>-hub == the hub
@@ -238,12 +241,12 @@ agent-evaluation:
     #
     # Setting it explicitly on the hub, and leaving every spoke to infer, is the
     # recommended configuration.
-    role: '{{ if index .metadata.annotations "agent_evaluation_role" }}{{ index .metadata.annotations "agent_evaluation_role" }}{{ else if index .metadata.annotations "ingress_domain_name" }}hub{{ else }}spoke{{ end }}'
+    role: '{{ if index .metadata.annotations "agent_evaluation_role" }}{{ index .metadata.annotations "agent_evaluation_role" }}{{ else if (eq (index .metadata.labels "fleet_member") "control-plane") }}hub{{ else }}spoke{{ end }}'
     langfuse:
       # Hub: in-cluster Service. Spoke: the hub domain over HTTPS, resolved
       # exactly like the otel-collector's export endpoint above. Langfuse is
       # served at "/" on that domain, so /api/public/... resolves there.
-      url: '{{ $d := index .metadata.annotations "ingress_domain_name" }}{{ if $d }}http://langfuse.langfuse.svc.cluster.local:3000{{ else }}https://{{ (splitList "/" (trimPrefix "https://" (index .metadata.annotations "oidc_issuer_url"))) | first }}{{ end }}'
+      url: '{{ if (eq (index .metadata.labels "fleet_member") "control-plane") }}http://langfuse.langfuse.svc.cluster.local:3000{{ else }}https://{{ (splitList "/" (trimPrefix "https://" (index .metadata.annotations "oidc_issuer_url"))) | first }}{{ end }}'
       # Same entry the otel-collector reads, written by the langfuse addon's
       # push-otel-keys hook. <resource_prefix>-hub is the hub cluster name, and
       # the annotation is identical on hub and spokes.
