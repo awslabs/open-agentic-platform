@@ -3,12 +3,15 @@ Recording rules and alerts for the oap_agent_guardrail_* family
 (docs/architecture/agent-guardrails.md, D8). The recording rules are files/guardrail-rules.yaml,
 embedded unchanged so the promtool tests and the cluster run the same text. This template adds
 two things that need values: oap_agent_guardrail_info (profile constants) and the alerts.
+Per-agent series come from agentgateway_requests_total with the agent label
+(guardrail-metrics-attributes.yaml). The guard's own counter has no agent label, so fail-open is
+alerted per cluster.
 Gated like agent-evaluation's templates/61-prometheus-rule.yaml: guardrails on, alerts on, and
 the prometheus-operator CRD present (monitoring.coreos.com/v1). Without the CRD the kind would
 make Argo CD reject the whole sync of this chart, which also carries the gateway routes.
 Alerts are about the platform, not about agent behaviour. A rising blocked rate is a signal for
 the agent's owner, so there is no alert on it, only on refusals caused by a guard failure
-(error_blocked), on a profile failing open, and on stale or disagreeing data.
+(error_blocked), on a profile failing open, and on stale data.
 */ -}}
 {{- if and (eq (toString .Values.guardrails.enabled) "true") .Values.guardrails.alerts.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PrometheusRule") }}
 {{- include "agent-gateway.guardrailsValidate" . }}
@@ -33,14 +36,15 @@ spec:
     - name: oap-agent-guardrail-info
       interval: 30s
       rules:
-        # Always 1, one series per profile and Bedrock guardrail version seen in traffic. The
-        # per-profile constants come from chart values, so a profile switched to FailOpen or a
-        # new catalog revision shows up here. A profile with no traffic has no series.
+        # Always 1, one series per profile that has taken a model request. The per-profile
+        # constants come from chart values, so a profile switched to FailOpen or a new catalog
+        # revision shows up here. A profile with no traffic has no series. The Bedrock guardrail
+        # version is not a label: the proxy does not export it.
         - record: oap_agent_guardrail_info
           expr: |
-            group by (cluster, hop, profile, guardrail_version) (
+            group by (cluster, hop, profile) (
               label_replace(label_replace(
-                oap_guardrail_accesslog_versions_total,
+                agentgateway_requests_total{route=~"(.*/)?llm-.+"},
                 "profile", "$1", "route", "(?:.*/)?llm-(.+)"),
                 "hop", "model", "", "")
             )
@@ -83,47 +87,50 @@ spec:
               identifier and version into the llm-<profile>-guard policy (identifier
               "pending" fails closed), and the gateway logs for "failed to call prompt guard".
               Not a signal about the agent's behaviour.
-{{- $m := `outcome="error_allowed"` }}
-{{- $sel := dict "std" $m "deliberate" "" }}
+{{- /*
+agentgateway_guardrail_checks_total has no profile label, so the alert cannot say which profile
+failed open. Severity is info only when every profile set to FailOpen is listed in
+guardrails.alerts.deliberateFailOpen and the list is not empty. Otherwise it is warning.
+*/ -}}
+{{- $severity := "warning" }}
 {{- if $deliberate }}
-{{-   $re := printf "^(%s)$" (join "|" $deliberate) }}
-{{-   $_ := set $sel "std" (printf "%s, profile!~%q" $m $re) }}
-{{-   $_ := set $sel "deliberate" (printf "%s, profile=~%q" $m $re) }}
+{{-   $severity = "info" }}
+{{-   range $name := $g.order }}
+{{-     if and (eq (get $g.profiles $name).failureMode "FailOpen") (not (has $name $deliberate)) }}
+{{-       $severity = "warning" }}
+{{-     end }}
+{{-   end }}
 {{- end }}
-{{- range $kind := list "std" "deliberate" }}
-{{-   if or (eq $kind "std") $deliberate }}
         - alert: GuardrailFailOpenFired
-          # A guard error let a request through unchecked. Every profile alerts, because a
-          # deliberate FailOpen is the case the design wants seen (D4). Profiles in
-          # guardrails.alerts.deliberateFailOpen only change the severity to info.
+          # A guard error let a request through unchecked. A deliberate FailOpen is the case the
+          # design wants seen (D4), so every cluster alerts; profiles listed in
+          # guardrails.alerts.deliberateFailOpen only lower the severity to info.
           # The second branch catches a series new in the window: its first sample is the
           # first event, so increase() over the window has nothing to subtract.
           expr: >-
-            sum by (cluster, namespace, agent, profile)
-            (increase(oap_agent_guardrail_requests_total{ {{ index $sel $kind }} }[10m]) > 0)
-            or sum by (cluster, namespace, agent, profile)
-            (oap_agent_guardrail_requests_total{ {{ index $sel $kind }} }
-              unless oap_agent_guardrail_requests_total{ {{ index $sel $kind }} } offset 10m)
+            sum by (cluster)
+            (increase(agentgateway_guardrail_checks_total{action="FailOpen"}[10m]) > 0)
+            or sum by (cluster)
+            (agentgateway_guardrail_checks_total{action="FailOpen"}
+              unless agentgateway_guardrail_checks_total{action="FailOpen"} offset 10m)
           labels:
-            severity: {{ ternary "warning" "info" (eq $kind "std") }}
+            severity: {{ $severity }}
             component: agent-guardrails
           annotations:
             summary: >-
-              A guardrail failed open for {{ `{{ $labels.namespace }}/{{ $labels.agent }}` }} on
-              profile {{ `{{ $labels.profile }}` }}, cluster {{ `{{ $labels.cluster }}` }}.
+              A guardrail failed open on cluster {{ `{{ $labels.cluster }}` }}.
             description: >-
-              A request was sent to the model without being checked, because the profile's
-              failureMode is FailOpen and the guard errored. If the profile should fail
-              closed, set failureMode to FailClosed in guardrails.profiles. If it is
+              A request was sent to the model without being checked, because a profile's
+              failureMode is FailOpen and the guard errored. The gateway's guard counter has
+              no profile or agent label, so this alert is per cluster. If the profile should
+              fail closed, set failureMode to FailClosed in guardrails.profiles. If it is
               deliberate, list it in guardrails.alerts.deliberateFailOpen to lower the
               severity to info.
-{{-   end }}
-{{- end }}
         - alert: GuardrailDataStale
-          # Requests reach the /llm routes but no guard has decided one for a while, so the
-          # access-log pipeline or the guard itself is not producing data. Per cluster.
-          # Blind spot: it needs an earlier last_success series, so it cannot fire if no guard
-          # has ever decided a request here. GuardrailFailClosedRefusals covers that case.
+          # Requests reach the /llm routes but none has succeeded for a while, so the guard or
+          # the model path is not producing good requests. Per cluster.
+          # Blind spot: it needs an earlier last_success series, so it cannot fire if no request
+          # has ever succeeded here. GuardrailFailClosedRefusals covers that case.
           expr: >-
             (
               time() - max by (cluster) (max_over_time(oap_agent_guardrail_last_success_timestamp_seconds[6h]))
@@ -142,22 +149,7 @@ spec:
               Guardrail data on cluster {{ `{{ $labels.cluster }}` }} has not refreshed for over
               {{ div $g.alerts.dataAgeSeconds 60 }} minutes while requests arrive.
             description: >-
-              The gateway handles /llm requests, but no guard decision has been counted.
-              Usual causes: the access-log export (frontend accessLog policy, the
-              otel-collector-guardrail Service, the collector pipeline) is down, or the guard
-              fails on every request (see GuardrailFailClosedRefusals).
-        - alert: GuardrailConfigSkew
-          expr: max by (cluster) (oap_agent_guardrail_config_skew) > 0
-          for: 15m
-          labels:
-            severity: info
-            component: agent-guardrails
-          annotations:
-            summary: >-
-              Gateway replicas on cluster {{ `{{ $labels.cluster }}` }} use different guardrail
-              versions.
-            description: >-
-              More than one Bedrock guardrail version checked requests on one profile in the
-              last 10 minutes, for over 15 minutes. A rollout explains it for a short time. If it
-              persists, a replica did not pick up the version the guardrail binder wrote.
+              The gateway handles /llm requests, but none has returned 200. Usual causes: the
+              guard fails on every request (see GuardrailFailClosedRefusals), the model path is
+              down, or the proxy metrics are not scraped (the agentgateway-proxy-metrics Service).
 {{- end }}

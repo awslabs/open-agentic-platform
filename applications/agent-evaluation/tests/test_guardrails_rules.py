@@ -28,7 +28,7 @@ FAMILY = [
     "oap_agent_guardrail_latency_seconds_count",
     "oap_agent_guardrail_errors_total",
     "oap_agent_guardrail_info",
-    "oap_agent_guardrail_config_skew",
+    "oap_agent_guardrail_failopen_total",
     "oap_agent_guardrail_last_success_timestamp_seconds",
 ]
 
@@ -78,11 +78,11 @@ def test_every_family_series_is_on_the_model_hop():
             assert "hop" in r["expr"] and ('"model"' in r["expr"] or derived), r["record"]
 
 
-def test_alerts_are_the_four_platform_signals_and_none_is_on_a_blocked_rate():
+def test_alerts_are_the_three_platform_signals_and_none_is_on_a_blocked_rate():
     (rule,) = _rule(render(CHART, *ON, *CRD))
     alerts = {r["alert"]: r for r in _rules(rule) if "alert" in r}
     assert set(alerts) == {"GuardrailFailClosedRefusals", "GuardrailFailOpenFired",
-                           "GuardrailDataStale", "GuardrailConfigSkew"}
+                           "GuardrailDataStale"}
     for a in alerts.values():
         assert 'outcome="blocked"' not in a["expr"]
 
@@ -93,19 +93,49 @@ def test_no_content_label_or_field_in_the_rules():
         assert not re.search(rf"\b{banned}", re.sub(r"(?m)^\s*#.*$", "", text)), banned
 
 
-def test_deliberate_fail_open_profiles_alert_at_info_and_unknown_ones_fail():
-    (rule,) = _rule(render(CHART, *ON, *CRD, "--set", "guardrails.alerts.deliberateFailOpen={observe,strict}"))
-    expr = next(r["expr"] for r in _rules(rule) if r.get("alert") == "GuardrailFailOpenFired")
-    rules = [r for r in _rules(rule) if r.get("alert") == "GuardrailFailOpenFired"]
-    by_sev = {r["labels"]["severity"]: r["expr"] for r in rules}
-    assert 'profile!~"^(observe|strict)$"' in by_sev["warning"]
-    assert 'profile=~"^(observe|strict)$"' in by_sev["info"]
-    assert "offset 10m" in by_sev["warning"]
-    (plain,) = _rule(render(CHART, *ON, *CRD))
-    plain_rules = [r for r in _rules(plain) if r.get("alert") == "GuardrailFailOpenFired"]
-    assert len(plain_rules) == 1 and "profile" not in plain_rules[0]["expr"].replace("by (cluster, namespace, agent, profile)", "")
+def _fail_open_rule(*extra):
+    (rule,) = _rule(render(CHART, *ON, *CRD, *extra))
+    (r,) = [r for r in _rules(rule) if r.get("alert") == "GuardrailFailOpenFired"]
+    return r
+
+
+def test_fail_open_alert_reads_the_guard_counter_per_cluster():
+    r = _fail_open_rule()
+    assert 'agentgateway_guardrail_checks_total{action="FailOpen"}' in r["expr"]
+    assert "offset 10m" in r["expr"] and "sum by (cluster)" in r["expr"]
+    assert "oap_" not in r["expr"]
+    assert r["labels"]["severity"] == "warning"
+
+
+def test_deliberate_fail_open_lowers_the_severity_only_when_every_fail_open_profile_is_listed():
+    assert _fail_open_rule("--set", "guardrails.alerts.deliberateFailOpen={observe}")["labels"]["severity"] == "info"
+    # observe is FailOpen but only strict is listed: the alert cannot tell them apart, so warning.
+    r = _fail_open_rule("--set", "guardrails.alerts.deliberateFailOpen={strict}",
+                        "--set", "guardrails.profiles.observe.failureMode=FailOpen")
+    assert r["labels"]["severity"] == "warning"
+    r = _fail_open_rule("--set", "guardrails.alerts.deliberateFailOpen={observe}",
+                        "--set", "guardrails.profiles.observe.failureMode=FailOpen")
+    assert r["labels"]["severity"] == "info"
     bad = run(CHART, *ON, *CRD, "--set", "guardrails.alerts.deliberateFailOpen={nope}")
     assert bad.returncode != 0 and "nope" in bad.stderr
+
+
+def test_rules_and_alerts_read_only_the_gateway_request_and_guard_series():
+    (rule,) = _rule(render(CHART, *ON, *CRD))
+    exprs = " ".join(r["expr"] for r in _rules(rule))
+    used = set(re.findall(r"\b(agentgateway_[a-z_]+)", exprs))
+    assert {u.split("_bucket")[0].split("_sum")[0].split("_count")[0] for u in used} <= {
+        "agentgateway_requests_total", "agentgateway_guardrail_checks_total",
+        "agentgateway_request_duration_seconds"}
+    for removed in ("accesslog", "config_skew", "guardrail_version", "error_allowed", "redacted", "reported"):
+        assert removed not in exprs
+
+
+def test_the_rules_read_the_label_named_in_values():
+    values = yaml.safe_load((CHARTS / "agent-gateway/values.yaml").read_text())["guardrails"]
+    label = values["metrics"]["agentLabel"]
+    text = (CHARTS / "agent-gateway/files/guardrail-rules.yaml").read_text()
+    assert f'{label}!~"other|unknown|"' in text
 
 
 def test_info_constants_follow_the_profile_values():
@@ -197,3 +227,12 @@ def test_dashboard_panels_cover_the_design_views_and_use_only_the_family():
     exprs = " ".join(t["expr"] for p in parsed["panels"] for t in p.get("targets", []))
     assert set(re.findall(r"\b(oap_[a-z_]+)", exprs)) <= set(FAMILY)
     assert "guardrail=" not in exprs and "agentgateway_" not in exprs
+    assert "config_skew" not in exprs and "error_allowed" not in exprs
+    for removed in ("redacted", "reported", "guardrail_version"):
+        assert removed not in json.dumps(parsed["panels"]).replace("Per-agent redacted and reported", "")
+
+
+def test_dashboard_says_per_agent_redacted_and_reported_need_an_upstream_label():
+    parsed = json.loads(DASHBOARD_SRC.read_text())
+    texts = [p["options"]["content"] for p in parsed["panels"] if p["type"] == "text"]
+    assert any("Per-agent redacted and reported" in t and "upstream" in t for t in texts)

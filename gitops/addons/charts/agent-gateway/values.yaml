@@ -255,7 +255,8 @@ guardrails:
   observability:
     # Constants of oap_agent_guardrail_info. catalogRevision is the same value as
     # crossplane-agentcore guardrails.catalogRevision (a test pins both), so a catalog change
-    # shows as a new profile_version. The Bedrock guardrail version comes from traffic.
+    # shows as a new profile_version. The Bedrock guardrail version is not exported by the proxy,
+    # so it is not a label.
     # failure_mode comes from guardrails.profiles, so a weakened profile is visible.
     info:
       catalogRevision: "2"
@@ -271,8 +272,10 @@ guardrails:
     failClosedRatePerSecond: 0
     # Age of the last guard decision, while requests are arriving, before GuardrailDataStale fires.
     dataAgeSeconds: 1800
-    # Profiles set to FailOpen on purpose. A fail-open request on one of them still fires
-    # GuardrailFailOpenFired, at severity info instead of warning.
+    # Profiles set to FailOpen on purpose. A fail-open request still fires GuardrailFailOpenFired.
+    # The severity is info when this list is not empty and every profile with failureMode FailOpen
+    # is in it, otherwise warning. The guard counter has no profile label, so the alert is per
+    # cluster.
     deliberateFailOpen: []
   # Grafana dashboard (templates/guardrail-dashboard.yaml). Rendered only where the
   # grafana-operator CRD exists, so a spoke without it still syncs. Same targets as the
