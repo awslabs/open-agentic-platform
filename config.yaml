@@ -57,6 +57,12 @@ agenticRepo:
 # Optional: build only these fleet spokes (kind-kro-ack). Empty or omitted builds
 # every spoke the fleet repo defines (this repo: oap-dev and oap-prod).
 # fleetSpokes: [oap-dev]
+#
+# Optional: a public domain per spoke (kind-kro-ack, insecure: false). The spoke
+# serves its agents on that domain; bring an ACM cert that covers it. Spokes not
+# listed stay internal.
+# spokeDomains:
+#   oap-dev: dev.example.com
 
 # Agent sandbox (hardware isolation for agents and per-session sandboxes)
 #
