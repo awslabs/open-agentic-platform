@@ -95,6 +95,11 @@ vars:
   # so a config without it renders exactly as before.
   FLEET_SCOPE_BY_PREFIX:
     sh: yq -r '.fleetScopeByPrefix // ""' {{.CONFIG_FILE}}
+  # Optional CIDR allowlist for the platform's public load balancer. Forwarded to
+  # the appmod platform config only when set, as a JSON array (valid YAML flow
+  # sequence). Absent or empty leaves the load balancer unchanged.
+  INGRESS_INBOUND_CIDRS:
+    sh: yq -o=json -I=0 '.ingressInboundCidrs // []' {{.CONFIG_FILE}}
   # Optional in-cluster overlay (Option A). Point at an in-cluster GitOps repo (e.g.
   # the platform fleet-config) to override OAP addon values without committing to the
   # addon repo. Resolution (agentic:bootstrap): agenticRepo.overlayUrl when set in
@@ -201,6 +206,9 @@ tasks:
           basepath: "{{.FLEET_REPO_BASEPATH}}"
         {{- if eq .FLEET_SCOPE_BY_PREFIX "true" }}
         fleetScopeByPrefix: true
+        {{- end }}
+        {{- if ne .INGRESS_INBOUND_CIDRS "[]" }}
+        ingressInboundCidrs: {{.INGRESS_INBOUND_CIDRS}}
         {{- end }}
         # Read by the appmod kind-kro-ack / kind-crossplane providers (url + revision
         # only) and stamped on the hub cluster secret as addons_repo_url /
