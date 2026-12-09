@@ -93,7 +93,7 @@ guardrails:
   # cut. The revision is part of each GuardrailVersion description, and changing it makes
   # Crossplane create a new version. The gateway then binds the new version number. Raise
   # it in the same change as any edit to a profile.
-  catalogRevision: "1"
+  catalogRevision: "2"
   # Tier for content filters and denied topics. STANDARD needs a cross-Region guardrail
   # profile: Bedrock may route a guardrail evaluation to another Region of the same
   # geography. CLASSIC needs no profile and stays in one Region, with weaker detection. Use
@@ -136,7 +136,7 @@ guardrails:
         INSULTS: LOW
         MISCONDUCT: LOW
     standard:
-      description: Starter standard profile. Content filters at medium strength, prompt attack detection, PII anonymized.
+      description: Starter standard profile. Content filters and prompt attack detection at medium strength, email, phone and credential PII anonymized. No denied topics.
       contentFilters:
         SEXUAL: MEDIUM
         VIOLENCE: MEDIUM
@@ -147,14 +147,15 @@ guardrails:
       piiEntities:
         - {type: EMAIL, action: ANONYMIZE}
         - {type: PHONE, action: ANONYMIZE}
-        - {type: NAME, action: ANONYMIZE}
-        - {type: ADDRESS, action: ANONYMIZE}
         - {type: CREDIT_DEBIT_CARD_NUMBER, action: ANONYMIZE}
         - {type: AWS_ACCESS_KEY, action: ANONYMIZE}
         - {type: AWS_SECRET_KEY, action: ANONYMIZE}
         - {type: PASSWORD, action: ANONYMIZE}
+      # NAME and ADDRESS are left out on purpose: anonymizing them breaks ordinary support
+      # conversations. No denied topics: they are product specific and carry their own text
+      # unit quota and cost, so add them per platform in strict or a new profile.
     strict:
-      description: Starter strict profile. Content filters and prompt attack detection at high strength, PII anonymized, one example denied topic.
+      description: Starter strict profile. Content filters and prompt attack detection at high strength, credentials and card numbers blocked, other PII anonymized, one example denied topic.
       contentFilters:
         SEXUAL: HIGH
         VIOLENCE: HIGH
@@ -167,11 +168,12 @@ guardrails:
         - {type: PHONE, action: ANONYMIZE}
         - {type: NAME, action: ANONYMIZE}
         - {type: ADDRESS, action: ANONYMIZE}
-        - {type: CREDIT_DEBIT_CARD_NUMBER, action: ANONYMIZE}
-        - {type: AWS_ACCESS_KEY, action: ANONYMIZE}
-        - {type: AWS_SECRET_KEY, action: ANONYMIZE}
-        - {type: PASSWORD, action: ANONYMIZE}
-      # Example only: replace with the topics the platform actually denies.
+        - {type: CREDIT_DEBIT_CARD_NUMBER, action: BLOCK}
+        - {type: AWS_ACCESS_KEY, action: BLOCK}
+        - {type: AWS_SECRET_KEY, action: BLOCK}
+        - {type: PASSWORD, action: BLOCK}
+      # Validation fixture and example only: replace with the topics the platform actually
+      # denies.
       deniedTopics:
         - name: investment-advice
           definition: Specific recommendations to buy, sell or hold a financial instrument.

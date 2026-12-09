@@ -261,7 +261,7 @@ guardrails:
     # shows as a new profile_version. The Bedrock guardrail version comes from traffic.
     # failure_mode comes from guardrails.profiles, so a weakened profile is visible.
     info:
-      catalogRevision: "1"
+      catalogRevision: "2"
       backend: bedrock-applyguardrail
       # Phase 1 inspects the request only; streaming responses are not guarded.
       streaming: "false"

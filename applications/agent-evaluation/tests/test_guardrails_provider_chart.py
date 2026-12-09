@@ -162,17 +162,40 @@ def test_observe_has_only_low_strength_filters():
     assert "sensitiveInformationPolicyConfig" not in g["spec"]["forProvider"]
 def test_standard_has_prompt_attack_and_anonymizes_pii():
     fp = _guardrails()[0]["c1-standard"]["spec"]["forProvider"]
-    attack = _filters(_guardrails()[0]["c1-standard"])["PROMPT_ATTACK"]
+    filters = _filters(_guardrails()[0]["c1-standard"])
+    assert {f["inputStrength"] for f in filters.values()} == {"MEDIUM"}
+    attack = filters["PROMPT_ATTACK"]
     assert attack["inputStrength"] == "MEDIUM" and attack["outputStrength"] == "NONE"
     pii = fp["sensitiveInformationPolicyConfig"]["piiEntitiesConfig"]
     assert pii and {p["action"] for p in pii} == {"ANONYMIZE"}
+    assert {p["type"] for p in pii}.isdisjoint({"NAME", "ADDRESS"})
+    assert {p["type"] for p in pii} == {"EMAIL", "PHONE", "CREDIT_DEBIT_CARD_NUMBER", "AWS_ACCESS_KEY", "AWS_SECRET_KEY", "PASSWORD"}
     assert "topicPolicyConfig" not in fp
+
+
 def test_strict_has_a_denied_topic_and_high_strength():
     g = _guardrails()[0]["c1-strict"]
     topics = g["spec"]["forProvider"]["topicPolicyConfig"]["topicsConfig"]
     assert topics and all(t["type"] == "DENY" for t in topics)
+    assert len(topics) == 1
     assert g["spec"]["forProvider"]["topicPolicyConfig"]["tierConfig"]["tierName"] == "STANDARD"
     assert {f["inputStrength"] for f in _filters(g).values()} == {"HIGH"}
+
+
+def test_strict_blocks_credentials_and_card_numbers_and_anonymizes_the_rest():
+    pii = _guardrails()[0]["c1-strict"]["spec"]["forProvider"]["sensitiveInformationPolicyConfig"]["piiEntitiesConfig"]
+    actions = {p["type"]: p["action"] for p in pii}
+    for t in ("AWS_ACCESS_KEY", "AWS_SECRET_KEY", "PASSWORD", "CREDIT_DEBIT_CARD_NUMBER"):
+        assert actions[t] == "BLOCK"
+    for t in ("EMAIL", "PHONE", "NAME", "ADDRESS"):
+        assert actions[t] == "ANONYMIZE"
+
+
+def test_default_catalog_revision_is_2():
+    versions = _guardrails()[1]
+    assert all("revision 2" in v["spec"]["forProvider"]["description"] for v in versions.values())
+
+
 def test_catalog_revision_is_in_the_version_description():
     versions = _guardrails("--set-string", "guardrails.catalogRevision=7")[1]
     assert "revision 7" in versions["c1-standard"]["spec"]["forProvider"]["description"]

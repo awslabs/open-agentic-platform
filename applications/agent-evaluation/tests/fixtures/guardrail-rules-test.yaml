@@ -129,9 +129,9 @@ tests:
       - expr: 'oap_agent_guardrail_info{profile="standard"}'
         eval_time: 15m
         exp_samples:
-          - labels: 'oap_agent_guardrail_info{cluster="c1", hop="model", profile="standard", guardrail_version="2", profile_version="1", failure_mode="FailClosed", backend="bedrock-applyguardrail", streaming="false"}'
+          - labels: 'oap_agent_guardrail_info{cluster="c1", hop="model", profile="standard", guardrail_version="2", profile_version="2", failure_mode="FailClosed", backend="bedrock-applyguardrail", streaming="false"}'
             value: 1
-          - labels: 'oap_agent_guardrail_info{cluster="c1", hop="model", profile="standard", guardrail_version="3", profile_version="1", failure_mode="FailClosed", backend="bedrock-applyguardrail", streaming="false"}'
+          - labels: 'oap_agent_guardrail_info{cluster="c1", hop="model", profile="standard", guardrail_version="3", profile_version="2", failure_mode="FailClosed", backend="bedrock-applyguardrail", streaming="false"}'
             value: 1
 
   # Latency comes from the gateway's request duration on the /llm routes only.
