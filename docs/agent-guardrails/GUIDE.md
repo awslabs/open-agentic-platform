@@ -49,24 +49,25 @@ spec:
 
 | Field | Default | Validation (CUE at admission) |
 |---|---|---|
-| `enabled` | `false` | bool. `false` or no block renders nothing, except in a namespace the platform requires guardrails for, where it is rejected |
-| `profile` | `standard` | must be a profile the platform lists. It can be raised and never lowered below the namespace minimum |
+| `enabled` | `false` | bool. `false` or no block renders nothing, except in a namespace the platform requires guardrails for. There an absent block means on, at the namespace minimum profile, and only an explicit `enabled: false` is rejected |
+| `profile` | `standard` (the namespace minimum when the block is absent in a required namespace) | must be a profile the platform lists. It can be raised and never lowered below the namespace minimum |
 
 There is no threshold, tool list or `onViolation` key. The profile owns what is detected.
 With guardrails on, `modelConfig.llmGatewayUrl` is ignored: the model URL becomes
 `http://agentgateway-proxy.<gateway-namespace>.svc.cluster.local:8080/llm/<profile>/v1`.
 
 Prerequisites: the cluster runs agent guardrails (section 3.1) and your agent image is
-v1.8.0 or later. An older image sends no token on model calls and the gateway answers 401.
+v1.8.0 or later. An older image sends no token on model calls and the gateway answers 401. The v1.8.0 image must be built and pushed first (section 3.3), or no guarded call succeeds.
 
 ### 2.2 Profiles
 | Profile | Meaning in the starter catalog | Who may use it |
 |---|---|---|
 | `observe` | content filters at LOW, recorded and never rejected (`Audit`) | only agents the platform lists in `guardrailAccess` |
-| `standard` | content filters at MEDIUM, prompt attack detection, PII anonymized | every agent |
-| `strict` | content filters and prompt attack at HIGH, PII anonymized, one example denied topic | every agent |
+| `standard` | content filters and prompt attack at MEDIUM, email, phone, card number, AWS keys and password anonymized. Names and addresses are not anonymized. No denied topics | every agent |
+| `strict` | content filters and prompt attack at HIGH. AWS keys, password and card number are blocked, other PII is anonymized. One example denied topic, kept as a validation fixture | every agent |
 
-The starter catalog is a working default. The platform maintainers own the final contents.
+The catalog follows the design maintainer's recommendation, and @shapirov103 can overrule it.
+Denied topics are product-specific, so only `strict` carries the example. The platform maintainers own the final contents.
 Ask your platform operator what a profile detects on your cluster.
 
 ### 2.3 What a refusal looks like
@@ -82,7 +83,10 @@ Ask your platform operator what a profile detects on your cluster.
 With guardrails on, the `agent` component mounts its projected `agentgateway`
 ServiceAccount token and sets `LLM_GATEWAY_AUTH_MODE=workload-token`. The v1.8.0 image sends
 the token as the bearer on every model call and re-reads the file, so a rotated token is
-picked up without a restart. You do not add the `gateway-identity` trait for this.
+picked up without a restart. You do not add the `gateway-identity` trait for this. The
+volume is the same one the trait mounts, so an agent with both gets one volume.
+The gateway removes the bearer after it validates it, because `preserveToken` is not set in
+the chart, so the token is expected not to reach Bifrost. **Not verified** on a cluster.
 
 ### 2.5 `observe` grants
 `observe` records findings without rejecting. Because it is weaker than the default, an
@@ -97,8 +101,10 @@ guardrailAccess:
 ```
 
 ### 2.6 See what is happening
-The Agent Guardrails dashboard in Grafana shows outcomes by profile and by agent, refusals
-caused by guard failures, latency and the configuration in use. Series are
+The Agent Guardrails dashboard in Grafana shows allowed, blocked and `error_blocked`
+requests by profile and by agent, refusals caused by guard failures, latency and the
+configuration in use. The cluster-wide mix of masked, audited and fail-open requests has its own
+panel. It has no agent, because the gateway's guard counter carries none. Series are
 `oap_agent_guardrail_*` with `hop="model"`. An agent with no traffic has no series. A
 violation is a product signal for you. A guard failure (`error_blocked`) is a platform
 problem, not a sign your agent misbehaved.
@@ -122,7 +128,6 @@ turns it into `guardrails.enabled` on `agent-gateway`, `crossplane-agentcore` an
 overlay by default. With the flag off nothing guardrail-related renders and an agent that
 sets `enabled: true` is rejected at admission with a message naming the flag.
 
-For per-agent outcomes the collector also needs `enable_otel_collector`. See section 3.6.
 
 ### 3.2 The profile catalog and who owns it
 Two charts name the same profiles in the same order, and a test fails if they differ:
@@ -138,8 +143,9 @@ new version and the binder writes it into the gateway policy.
 
 `oam-agent-components` takes `global.guardrails.defaultProfile` and `global.guardrails.order`
 (the same values as the gateway) and `global.guardrails.requiredNamespaces`
-(`team-payments=strict,team-b=standard`), which makes guardrails mandatory in a namespace with
-a minimum profile.
+(`team-payments=strict\,team-b=standard`, with the comma escaped when set with
+`helm --set-string`), which makes guardrails mandatory in a namespace with a minimum profile.
+In such a namespace an agent with no `guardrails` block runs with guardrails on at the minimum.
 
 ### 3.3 Image build and push
 Agents need `strands-agent-base` v1.8.0 or later. `global.agentImage` in
@@ -155,32 +161,39 @@ cluster name come from cluster-secret annotations):
 
 | Piece | Where |
 |---|---|
-| `provider-aws-bedrock` (v2.9.0 or later, first with `GuardrailVersion`), its ServiceAccount, `DeploymentRuntimeConfig`, Pod Identity role and association | `crossplane-agentcore` |
+| `provider-aws-bedrock` pinned at v2.9.0 (the first with `GuardrailVersion`), its ServiceAccount, `DeploymentRuntimeConfig`, Pod Identity role and association. The role is limited to guardrails tagged for this cluster | `crossplane-agentcore` |
 | `Guardrail` and `GuardrailVersion` per profile, tagged with the cluster | `crossplane-agentcore` |
 | IAM role and Pod Identity association for the gateway proxy ServiceAccount, allowing only `bedrock:ApplyGuardrail` on `guardrail/*` in the account and Region with a cluster tag condition, plus the cross-Region guardrail profile | `agent-gateway` |
 | The `llm` AI backend (custom provider, `Completions`, aimed at Bifrost), one `HTTPRoute` and access policy per profile, one `promptGuard` policy per profile | `agent-gateway` |
-| The guardrail binder: a PostSync Job and a repair CronJob that write each guardrail's generated ID and version into its policy | `agent-gateway` |
+| The guardrail binder: a PostSync Job and a repair CronJob that write each guardrail's generated ID and version into its policy. Its image is pinned by digest | `agent-gateway` |
+| An `AgentgatewayPolicy` that adds the `agent` label to the proxy's request metrics | `agent-gateway` |
 | A ClusterIP metrics Service for the proxy, scraped on port 15020 | `agent-gateway` |
 
 The policies render with the identifier `pending`, which fails closed. Until the binder has
 run, every request on a profile is refused. Check the binder Job if you see that.
 
-**Not verified:** that the shared ProviderConfig `default` of the v2.7.0 provider family works
-with the v2.10.0 `provider-aws-bedrock` package. If a cluster rejects the pairing, raise the
-family version in appmod-blueprints to the same tag.
+**Not verified:** that a `Guardrail` and a `GuardrailVersion` both reach `Synced` and `Ready`
+through the shared ProviderConfig `default` of the v2.7.0 provider family. A newer member on an
+older family is not covered by Upbound's guidance, which is why the chart pins v2.9.0 and not
+v2.10.0. If a cluster rejects the pairing, raising the family version is an appmod-blueprints
+change. Ask the design maintainer before opening that pull request.
 
 ### 3.5 Standard tier, cross-Region profile, quotas and cost
-The catalog uses the Standard tier, which needs a cross-Region guardrail profile
-(`guardrails.crossRegion.profileId`, for example `us.guardrail.v1:0` for the US Regions). Bedrock
-may route an evaluation to another Region of the same geography. Both charts carry the same
-value and a test pins that. Where cross-Region routing is not allowed, set `tier: CLASSIC` and
-an empty `profileId`. Classic has weaker detection and a lower denied-topics quota (50 text
+The catalog uses the Standard tier, which needs a cross-Region guardrail profile. When
+`guardrails.crossRegion.profileId` is empty, both charts derive it from `global.awsRegion`
+(`us.guardrail.v1:0` for us-east-1, us-east-2, us-west-1 and us-west-2). In any other Region the
+render fails until you set `guardrails.crossRegion.profileId` from the AWS cross-Region support
+page, or set `tier: CLASSIC`. Bedrock may route an evaluation to another Region of the same
+geography. A test pins that both charts resolve the same ID. Where cross-Region routing is not
+allowed, set `tier: CLASSIC`. Classic has weaker detection and a lower denied-topics quota (50 text
 units per second against 200 on Standard).
 
 Quotas are per account and Region, shared by every cluster in it. In the US West (Oregon)
 Region on the Standard tier, content filters and denied topics allow 200 text units per
 second with a burst of 1,000. A 20,000-character request is 20 text units, so about 10 guarded
-model calls per second across all clusters. All quotas are adjustable.
+model calls per second across all clusters. All quotas are adjustable. Do not run a quota test
+in a shared account: it throttles every Guardrails user in that account and Region. If you need
+one, agree an account and a time window with the design maintainer first.
 
 Cost is $0.15 per 1,000 text units for content filters and denied topics and $0.10 for PII,
 one text unit per 1,000 characters, charged per model call on the text the profile's `scope`
@@ -190,21 +203,17 @@ not been measured yet.
 
 ### 3.6 Observability and alerts
 Per-agent outcomes cannot come from the gateway's own guardrail counter, which has only
-`phase` and `action`. They come from the gateway access log:
-
-1. A frontend `AgentgatewayPolicy` on the Gateway exports one OTLP log record per `/llm`
-   request, with only `agent`, `route`, `status`, `reason`, `guardrail` and
-   `guardrail_version`. No prompt text, completion or guard response body is exported.
-2. The OTel collector counts the records and writes the counters to AMP. The collector that
-   writes to AMP runs a pinned OpenTelemetry Collector contrib image while the flag is on,
-   because the ADOT build does not include the count connector. The image applies to every
-   pipeline of that collector. On first enablement, re-check that traces and Langfuse export
-   still arrive.
-3. Recording rules turn the counters and the proxy metrics into `oap_agent_guardrail_*`.
-
-Both `agent-gateway` and `otel-collector` take `guardrails.accessLog.enabled`, derived in
-the registry from the same labels. The gateway side also needs `enable_otel_collector`.
-
+`phase` and `action`. They come from the proxy's request counter, `agentgateway_requests_total`:
+1. An `AgentgatewayPolicy` on the Gateway adds an `agent` attribute to the request metrics. Its
+   value is the caller's `jwt.sub` when it is a ServiceAccount subject and `other` otherwise,
+   so a human token never becomes a label value. The label name is `guardrails.metrics.agentLabel`.
+2. Recording rules select the `llm-*` routes and build `oap_agent_guardrail_*`. Per agent they
+   give `allowed` (status below 400), `blocked` (403, reason `Guardrail`) and `error_blocked`
+   (503, reason `Internal`).
+3. The cluster-wide mix of masked, audited and fail-open requests comes from
+   `agentgateway_guardrail_checks_total`, with no agent. Per-agent `redacted` and `reported`
+   wait on an upstream label.
+No collector change is needed, and no request content is exported.
 | Rendered object | Needs |
 |---|---|
 | `PrometheusRule` (rules and alerts) | `guardrails.alerts.enabled` and the `monitoring.coreos.com/v1` CRD |
@@ -217,17 +226,16 @@ Alerts, all about the platform and none about a rising block rate:
 | Alert | Fires when |
 |---|---|
 | `GuardrailFailClosedRefusals` | `error_blocked` per second is above `guardrails.alerts.failClosedRatePerSecond` for 5 minutes. The guard failed and the request was refused |
-| `GuardrailFailOpenFired` | a request went through unchecked because a profile fails open. Severity warning, or info for profiles in `guardrails.alerts.deliberateFailOpen`, which still alert |
+| `GuardrailFailOpenFired` | a request went through unchecked because a profile fails open. One alert per cluster. Severity is info when `guardrails.alerts.deliberateFailOpen` is set and lists every profile that fails open, and warning otherwise. It always alerts |
 | `GuardrailDataStale` | requests reach `/llm` and no guard decision has been counted for `guardrails.alerts.dataAgeSeconds`. It cannot fire if no guard ever decided a request (for example every call is refused right after enabling), so `GuardrailFailClosedRefusals` covers that case |
-| `GuardrailConfigSkew` | more than one guardrail version checked one profile for over 15 minutes |
 
-`error_blocked` is derived from a 503 with reason `Internal` and no guard action, because
+`error_blocked` is derived from a 503 with reason `Internal` on an `/llm` route, because
 agentgateway v1.7.0 has no `FailClosed` metric action. Another internal fault on an `/llm`
 route is counted the same way.
 
 ### 3.7 Rollback
 Set `agent_guardrails: false` for the environment. The flag turns off all three charts and
-the collector pipeline. Agents that still set `guardrails.enabled: true` are then rejected at
+the metrics attribute policy. Agents that still set `guardrails.enabled: true` are then rejected at
 the next render, so remove the block (or the namespace requirement) in the same change. Agents
 already running keep their old `LLM_GATEWAY_URL` until they re-render, and the route is gone
 by then, so roll the agents in the same window. Existing Bedrock guardrails stay in the
@@ -244,7 +252,7 @@ account until the `Guardrail` objects are deleted.
   streaming trade-off are Phase 2.
 - **An agent can still bypass by hand.** It can set `llmGatewayUrl` to Bifrost until a
   default-deny egress policy or mandatory virtual keys land in Phase 2.
-- **No content in logs or labels.** The access log export is an allowlist of metadata.
+- **No content in logs or labels.** The only added label is the service account subject.
 
 ## 5. Troubleshooting
 | Symptom | Cause and fix |
@@ -255,5 +263,5 @@ account until the `Guardrail` objects are deleted.
 | 503 on every request | `identifier: pending` means the binder has not run. Check the `guardrail-binder` Job in the namespace the `agent-gateway` app installs to and the `Guardrail` status. Otherwise check Bedrock throttling and the gateway logs |
 | The agent is rejected at admission with a flag message | `agent_guardrails` is not on for this cluster. See section 3.1 |
 | The agent is rejected as below the minimum | raise `profile` to the namespace minimum named in the message |
-| No per-agent series | check `guardrails.accessLog.enabled` on both charts, the `otel-collector-guardrail` Service and the collector pipeline, in that order |
+| No per-agent series | check that the metrics attribute policy rendered and is accepted, that the proxy metrics Service has targets, and that the agent calls with a ServiceAccount token (other callers read `other`) |
 | `agentgateway-proxy-metrics` has no targets | the metrics Service selects the proxy pods by the Gateway name. Check the labels on the proxy pod |
