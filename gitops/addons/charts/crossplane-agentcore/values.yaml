@@ -94,19 +94,25 @@ guardrails:
   # Crossplane create a new version. The gateway then binds the new version number. Raise
   # it in the same change as any edit to a profile.
   catalogRevision: "1"
-  # Tier for content filters and denied topics. STANDARD needs the cross-Region guardrail
-  # profile below: Bedrock may route a guardrail evaluation to another Region of the same
-  # geography. CLASSIC needs no profile and stays in one Region, with weaker detection. Set
-  # CLASSIC and an empty crossRegion.profileId where cross-Region routing is not allowed.
+  # Tier for content filters and denied topics. STANDARD needs a cross-Region guardrail
+  # profile: Bedrock may route a guardrail evaluation to another Region of the same
+  # geography. CLASSIC needs no profile and stays in one Region, with weaker detection. Use
+  # CLASSIC where cross-Region routing is not allowed. agent-gateway has the same key (a
+  # test pins both).
   tier: STANDARD
   crossRegion:
-    # System-defined guardrail profile for the cluster's Region. Pick the profile of the
-    # geography that contains awsRegion, from
+    # System-defined guardrail profile. Empty means derive it from global.awsRegion with
+    # derivedFor below, and fail the render for a Region that has no entry. A value here
+    # always wins. Pick the profile of the geography that contains the Region, from
     # https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-cross-region-support.html
-    # (us.guardrail.v1:0 for us-east-1, us-east-2, us-west-1 and us-west-2;
-    # eu.guardrail.v1:0 for the EU Regions listed there). The gateway role needs the same ID,
-    # so agent-gateway has the same key and a test pins both.
-    profileId: "us.guardrail.v1:0"
+    # (for example eu.guardrail.v1:0 for the EU Regions listed there, which differ per source
+    # Region). The gateway role needs the same ID, so agent-gateway has the same keys and a
+    # test pins both.
+    profileId: ""
+    # Profile ID -> source Regions it fits, from the page above. Only the US profile is
+    # listed, so a cluster elsewhere must set profileId or use the CLASSIC tier.
+    derivedFor:
+      us.guardrail.v1:0: [us-east-1, us-east-2, us-west-1, us-west-2]
   # Text returned to the caller when a guardrail blocks. The Bedrock API requires both.
   blockedInputMessaging: "This request was blocked by the platform guardrail."
   blockedOutputsMessaging: "This response was blocked by the platform guardrail."

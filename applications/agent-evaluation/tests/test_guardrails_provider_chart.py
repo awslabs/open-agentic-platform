@@ -183,9 +183,42 @@ def test_classic_tier_omits_the_cross_region_config():
     g = _guardrails("--set", "guardrails.tier=CLASSIC", "--set", "guardrails.crossRegion.profileId=")[0]["c1-standard"]
     fp = g["spec"]["forProvider"]
     assert "crossRegionConfig" not in fp and "tierConfig" not in fp["contentPolicyConfig"]
-def test_standard_tier_without_a_profile_fails():
-    out = run("crossplane-agentcore", *ON, "--set", "guardrails.crossRegion.profileId=")
-    assert out.returncode != 0 and "profileId" in out.stderr
+EU = ["--set-string", "global.awsRegion=eu-central-1"]
+
+
+def _profile_id(*extra):
+    return next(iter(_guardrails(*extra)[0].values()))["spec"]["forProvider"]["crossRegionConfig"]["guardrailProfileIdentifier"]
+
+
+def test_us_region_derives_the_us_profile():
+    assert _profile_id() == "us.guardrail.v1:0"
+    assert _profile_id("--set-string", "global.awsRegion=us-east-1") == "us.guardrail.v1:0"
+
+
+def test_eu_region_without_a_profile_fails_and_names_the_region():
+    out = run("crossplane-agentcore", *ON, *EU)
+    assert out.returncode != 0
+    assert "eu-central-1" in out.stderr and "guardrails.crossRegion.profileId" in out.stderr
+    assert "CLASSIC" in out.stderr
+
+
+def test_eu_region_with_an_explicit_profile_renders():
+    assert _profile_id(*EU, "--set", "guardrails.crossRegion.profileId=eu.guardrail.v1:0") == "eu.guardrail.v1:0"
+    docs = render("crossplane-agentcore", *ON, *EU, "--set", "guardrails.crossRegion.profileId=eu.guardrail.v1:0")
+    role = next(d for d in of_kind(docs, "Role") if d["metadata"]["name"] == "c1-bedrock-provider-role")
+    policy = json.loads(role["spec"]["forProvider"]["inlinePolicy"][0]["policy"])["Statement"]
+    assert _sid(policy, "UseGuardrailProfile")["Resource"] == ["arn:aws:bedrock:eu-central-1:111122223333:guardrail-profile/eu.guardrail.v1:0"]
+
+
+def test_classic_tier_in_an_eu_region_renders_without_a_profile():
+    docs = render("crossplane-agentcore", *ON, *EU, "--set", "guardrails.tier=CLASSIC")
+    for g in of_kind(docs, "Guardrail"):
+        assert "crossRegionConfig" not in g["spec"]["forProvider"]
+    role = next(d for d in of_kind(docs, "Role") if d["metadata"]["name"] == "c1-bedrock-provider-role")
+    policy = json.loads(role["spec"]["forProvider"]["inlinePolicy"][0]["policy"])["Statement"]
+    assert "UseGuardrailProfile" not in {st["Sid"] for st in policy}
+
+
 def test_unknown_profile_name_fails():
     out = run("crossplane-agentcore", *ON, "--set", "guardrails.profiles.extra.contentFilters.HATE=LOW")
     assert out.returncode != 0 and "guardrails.profiles.extra is not listed in guardrails.order" in out.stderr

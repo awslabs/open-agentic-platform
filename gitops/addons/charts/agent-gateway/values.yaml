@@ -177,12 +177,18 @@ guardrails:
     # same name.
     gatewayName: agentgateway-proxy
     clusterDomain: cluster.local
-  # Same cross-Region guardrail profile as crossplane-agentcore guardrails.crossRegion.profileId
-  # (a test pins both). With a cross-Region guardrail, ApplyGuardrail also needs the profile
-  # resource in every destination Region, so the policy allows it in any Region of the account.
-  # Empty for a CLASSIC tier guardrail.
+  # Same tier as crossplane-agentcore guardrails.tier (a test pins both). STANDARD needs a
+  # cross-Region guardrail profile, and ApplyGuardrail then also needs the profile resource
+  # in every destination Region, so the policy allows it in any Region of the account.
+  # CLASSIC renders no profile statement.
+  tier: STANDARD
+  # Same keys and values as crossplane-agentcore guardrails.crossRegion (a test pins both).
+  # profileId empty means derive the profile from global.awsRegion with derivedFor, and fail
+  # the render for a Region that has no entry. A value here always wins.
   crossRegion:
-    profileId: "us.guardrail.v1:0"
+    profileId: ""
+    derivedFor:
+      us.guardrail.v1:0: [us-east-1, us-east-2, us-west-1, us-west-2]
   # Profile routing. The same profile names, in the same order, as crossplane-agentcore
   # guardrails.order (a test pins both). That chart holds what each profile detects; this
   # chart holds how the gateway enforces it. Order runs from the weakest profile to the

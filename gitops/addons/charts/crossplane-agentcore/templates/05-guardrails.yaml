@@ -18,9 +18,7 @@
 {{- if not (has $g.tier (list "STANDARD" "CLASSIC")) }}
 {{- fail (printf "crossplane-agentcore: guardrails.tier %q must be STANDARD or CLASSIC" $g.tier) }}
 {{- end }}
-{{- if and (eq $g.tier "STANDARD") (not $g.crossRegion.profileId) }}
-{{- fail "crossplane-agentcore: guardrails.tier STANDARD needs guardrails.crossRegion.profileId (the cross-Region guardrail profile)" }}
-{{- end }}
+{{- $profileId := include "crossplane-agentcore.guardrailProfileId" . }}
 {{- range $name, $_ := $g.profiles }}
 {{-   if not (has $name $g.order) }}
 {{-     fail (printf "crossplane-agentcore: guardrails.profiles.%s is not listed in guardrails.order" $name) }}
@@ -74,7 +72,7 @@ spec:
     blockedOutputsMessaging: {{ $g.blockedOutputsMessaging | quote }}
     {{- if eq $g.tier "STANDARD" }}
     crossRegionConfig:
-      guardrailProfileIdentifier: {{ $g.crossRegion.profileId | quote }}
+      guardrailProfileIdentifier: {{ $profileId | quote }}
     {{- end }}
     {{- if $p.contentFilters }}
     contentPolicyConfig:

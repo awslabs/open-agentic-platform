@@ -35,7 +35,7 @@ def test_policy_allows_the_cross_region_profile_and_drops_it_for_classic():
     policy = _policy(render(CHART, *ON))
     profile = policy["Statement"][1]["Resource"]
     assert profile == ["arn:aws:bedrock:*:111122223333:guardrail-profile/us.guardrail.v1:0"]
-    classic = _policy(render(CHART, *ON, "--set", "guardrails.crossRegion.profileId="))
+    classic = _policy(render(CHART, *ON, "--set", "guardrails.tier=CLASSIC"))
     assert len(classic["Statement"]) == 1
 def test_missing_account_fails_when_enabled():
     from tests._guardrails_helm import run
@@ -46,11 +46,61 @@ def test_template_has_no_literal_account_or_region():
     text = (CHARTS / "agent-gateway/templates/guardrail-iam.yaml").read_text(encoding="utf-8")
     assert not re.search(r"\b\d{12}\b", text)
     assert not re.search(r"\b(us|eu|ap|sa|ca|me|af)-[a-z]+-\d\b", text)
-def test_both_charts_name_the_same_cross_region_profile():
+EU = ["--set-string", "global.awsRegion=eu-central-1"]
+
+
+def _profile_statement(*extra):
+    st = _policy(render(CHART, *ON, *extra))["Statement"]
+    return [s for s in st if s["Sid"] == "ApplyGuardrailProfile"]
+
+
+def test_us_region_derives_the_us_profile():
+    assert _profile_statement()[0]["Resource"] == ["arn:aws:bedrock:*:111122223333:guardrail-profile/us.guardrail.v1:0"]
+
+
+def test_eu_region_without_a_profile_fails_and_names_the_region():
+    from tests._guardrails_helm import run
+    out = run(CHART, *ON, *EU)
+    assert out.returncode != 0
+    assert "eu-central-1" in out.stderr and "guardrails.crossRegion.profileId" in out.stderr
+    assert "CLASSIC" in out.stderr
+
+
+def test_eu_region_with_an_explicit_profile_renders():
+    st = _profile_statement(*EU, "--set", "guardrails.crossRegion.profileId=eu.guardrail.v1:0")
+    assert st[0]["Resource"] == ["arn:aws:bedrock:*:111122223333:guardrail-profile/eu.guardrail.v1:0"]
+
+
+def test_classic_tier_in_an_eu_region_renders_without_a_profile():
+    assert _profile_statement(*EU, "--set", "guardrails.tier=CLASSIC") == []
+
+
+def test_both_charts_agree_on_tier_and_cross_region_profile():
     import yaml
-    gw = yaml.safe_load((CHARTS / "agent-gateway/values.yaml").read_text())
-    xp = yaml.safe_load((CHARTS / "crossplane-agentcore/values.yaml").read_text())
-    assert gw["guardrails"]["crossRegion"]["profileId"] == xp["guardrails"]["crossRegion"]["profileId"]
+    gw = yaml.safe_load((CHARTS / "agent-gateway/values.yaml").read_text())["guardrails"]
+    xp = yaml.safe_load((CHARTS / "crossplane-agentcore/values.yaml").read_text())["guardrails"]
+    assert gw["tier"] == xp["tier"]
+    assert gw["crossRegion"] == xp["crossRegion"]
+
+
+def test_both_charts_resolve_the_same_profile_for_the_same_region():
+    from tests._guardrails_helm import render as render_chart
+    for region in ("us-west-2", "us-east-1"):
+        xp = render_chart("crossplane-agentcore", "--set", "global.eksClusterName=c1",
+                          "--set-string", f"global.awsRegion={region}",
+                          "--set-string", "guardrails.enabled=true", "--set-string", "guardrails.awsAccountId=111122223333")
+        want = of_kind(xp, "Guardrail")[0]["spec"]["forProvider"]["crossRegionConfig"]["guardrailProfileIdentifier"]
+        gw = render_chart(CHART, *ON, "--set-string", f"global.awsRegion={region}")
+        st = [s for s in _policy(gw)["Statement"] if s["Sid"] == "ApplyGuardrailProfile"][0]
+        assert st["Resource"][0].endswith("/" + want)
+    ex = "guardrails.crossRegion.profileId=eu.guardrail.v1:0"
+    xp = render_chart("crossplane-agentcore", "--set", "global.eksClusterName=c1", "--set-string", "global.awsRegion=eu-west-1",
+                      "--set-string", "guardrails.enabled=true", "--set-string", "guardrails.awsAccountId=111122223333", "--set", ex)
+    assert of_kind(xp, "Guardrail")[0]["spec"]["forProvider"]["crossRegionConfig"]["guardrailProfileIdentifier"] == "eu.guardrail.v1:0"
+    st = [s for s in _policy(render_chart(CHART, *ON, "--set-string", "global.awsRegion=eu-west-1", "--set", ex))["Statement"] if s["Sid"] == "ApplyGuardrailProfile"][0]
+    assert st["Resource"][0].endswith("/eu.guardrail.v1:0")
+
+
 # AI backend and per-profile routes (llm-backend.yaml, guardrail-routes.yaml).
 import yaml  # noqa: E402
 from tests._guardrails_helm import run  # noqa: E402

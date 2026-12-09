@@ -24,10 +24,11 @@
         "Action" (list "bedrock:ApplyGuardrail")
         "Resource" (list (printf "arn:%s:bedrock:%s:%s:guardrail/*" $g.arnPartition $region $account))
         "Condition" (dict "StringEquals" (dict "aws:ResourceTag/platform.gitops.io/cluster" $cluster))) }}
-{{- if $g.crossRegion.profileId }}
+{{- $profileId := include "agent-gateway.guardrailProfileId" . }}
+{{- if $profileId }}
 {{-   $statements = append $statements (dict "Sid" "ApplyGuardrailProfile" "Effect" "Allow"
         "Action" (list "bedrock:ApplyGuardrail")
-        "Resource" (list (printf "arn:%s:bedrock:*:%s:guardrail-profile/%s" $g.arnPartition $account $g.crossRegion.profileId))) }}
+        "Resource" (list (printf "arn:%s:bedrock:*:%s:guardrail-profile/%s" $g.arnPartition $account $profileId))) }}
 {{- end }}
 {{- $policy := dict "Version" "2012-10-17" "Statement" $statements }}
 apiVersion: iam.aws.upbound.io/v1beta1

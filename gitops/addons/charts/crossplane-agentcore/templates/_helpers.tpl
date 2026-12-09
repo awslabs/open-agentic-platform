@@ -45,3 +45,30 @@
     limits:
       memory: {{ $r.memoryLimit }}
 {{- end -}}
+
+{{/*
+  The cross-Region guardrail profile ID for this cluster, or "" for a CLASSIC tier guardrail.
+  An explicit guardrails.crossRegion.profileId always wins. Otherwise the ID is looked up
+  from global.awsRegion in guardrails.crossRegion.derivedFor. A Region with no entry fails
+  the render, because the profile is chosen per source Region and a guess could route
+  guardrail evaluation outside the geography the operator allows.
+  agent-gateway has the same helper and the same derivedFor map, and a test pins both.
+*/}}
+{{- define "crossplane-agentcore.guardrailProfileId" -}}
+{{- $g := .Values.guardrails -}}
+{{- if eq (toString $g.tier) "STANDARD" -}}
+{{-   if $g.crossRegion.profileId -}}
+{{-     $g.crossRegion.profileId -}}
+{{-   else -}}
+{{-     $region := toString .Values.global.awsRegion -}}
+{{-     $found := "" -}}
+{{-     range $id, $regions := $g.crossRegion.derivedFor -}}
+{{-       if has $region $regions -}}{{- $found = $id -}}{{- end -}}
+{{-     end -}}
+{{-     if not $found -}}
+{{-       fail (printf "crossplane-agentcore: guardrails.tier is STANDARD and Region %q has no default cross-Region guardrail profile. Set guardrails.crossRegion.profileId from https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-cross-region-support.html, or set guardrails.tier to CLASSIC where cross-Region routing is not allowed" $region) -}}
+{{-     end -}}
+{{-     $found -}}
+{{-   end -}}
+{{- end -}}
+{{- end -}}
