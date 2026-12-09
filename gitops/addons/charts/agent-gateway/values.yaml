@@ -225,9 +225,15 @@ guardrails:
   # 15020 is the proxy's default stats address in v1.7.0 (config.rs, STATS_ADDR), path
   # /metrics. The guardrail counter is agentgateway_guardrail_checks_total with labels
   # phase (Request or Response) and action (Allow, FailOpen, Audit, Mask, Reject). It has no
-  # profile or agent label, so per-agent outcomes come from the access log instead.
+  # profile or agent label, so per-agent outcomes come from agentgateway_requests_total with the
+  # agent label below.
   metrics:
     port: 15020
+    # Request metrics label that names the calling agent (templates/guardrail-metrics-attributes.yaml).
+    # The recording rules and the dashboard read the same name from here. It must not collide with
+    # a built-in label of agentgateway_requests_total (backend, protocol, method, status, reason,
+    # bind, gateway, listener, route, route_rule).
+    agentLabel: agent
   # Binder (templates/guardrail-binder.yaml): writes each guardrail's generated ID and
   # version into its AgentgatewayPolicy once Crossplane has created them. A PostSync hook
   # does it after a sync and a CronJob repairs it later, for example after a catalog
