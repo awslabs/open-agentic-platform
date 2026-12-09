@@ -63,6 +63,13 @@ def test_provider_package_uses_the_values_version_and_skips_dependency_resolutio
     assert provider["spec"]["package"] == "xpkg.upbound.io/upbound/provider-aws-bedrock:v2.9.0"
     assert provider["spec"]["skipDependencyResolution"] is True
     assert provider["spec"]["runtimeConfigRef"]["name"] == "bedrock-provider-runtime"
+def test_default_provider_is_v2_9_0_and_skips_dependency_resolution():
+    docs = render("crossplane-agentcore", *ON)
+    provider = next(d for d in of_kind(docs, "Provider") if d["metadata"]["name"] == "provider-aws-bedrock")
+    assert provider["spec"]["package"] == "xpkg.upbound.io/upbound/provider-aws-bedrock:v2.9.0"
+    assert provider["spec"]["skipDependencyResolution"] is True
+
+
 def test_provider_below_v2_9_0_is_rejected():
     out = run("crossplane-agentcore", *ON, "--set", "guardrails.provider.version=v2.8.0")
     assert out.returncode != 0 and "v2.9.0" in out.stderr

@@ -63,11 +63,15 @@ guardrails:
     # CRDs and the Role and PodIdentityAssociation kinds. This package is a separate member
     # at a newer tag, so the Provider keeps skipDependencyResolution: true (as the
     # bedrockagentcore Provider already does) and Crossplane does not try to align it with
-    # the family. The Guardrail kinds use the ProviderConfig named "default" that the family
-    # provider already supplies. If a cluster rejects that pairing (for example a changed
-    # ProviderConfig schema), the fallback is to raise the family in appmod-blueprints to the
-    # same tag.
-    version: "v2.10.0"
+    # the family. Upbound's provider-families page calls an older member beside a newer
+    # family "expected and safe to ignore". It does not cover a newer member on an older
+    # family, so the pin is v2.9.0, the minimum that has the GuardrailVersion CRD (v2.7.0
+    # and v2.8.0 do not), and not the newest tag. The Guardrail kinds use the ProviderConfig
+    # named "default" that the family provider already supplies. The live test checks that a
+    # Guardrail and a GuardrailVersion both reach Synced and Ready through it. If they do
+    # not, the fallback is to raise the family in appmod-blueprints, which is a change to
+    # that repository.
+    version: "v2.9.0"
   podIdentity:
     # ServiceAccount the provider-aws-bedrock pod runs as. Its own Pod Identity role keeps
     # guardrail management separate from the AgentCore provider role. The namespace is
