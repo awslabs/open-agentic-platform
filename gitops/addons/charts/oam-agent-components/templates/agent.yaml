@@ -285,11 +285,25 @@ spec:
 
         // GUARDRAILS (optional). Declared here, not next to the parameter, because the
         // Rollout env and the checks below both read it. An absent block behaves like
-        // enabled: false, so an Application that never mentions guardrails renders what it
-        // rendered before.
-        _gEnabled: *false | bool
+        // enabled: false outside a required namespace, so an Application that never
+        // mentions guardrails renders what it rendered before. In a required namespace an
+        // absent block means on, at the namespace minimum profile (_gMinimum below). Only
+        // an explicit enabled: false is rejected there.
+        _gEnabled: bool
         if parameter.guardrails != _|_ {
         	_gEnabled: parameter.guardrails.enabled
+        }
+        if parameter.guardrails == _|_ {
+        	_gEnabled: len(_gRequiredHere) > 0
+        }
+
+        // The profile in use: the block's own, else the minimum for the namespace.
+        _gProfile: string
+        if parameter.guardrails != _|_ {
+        	_gProfile: parameter.guardrails.profile
+        }
+        if parameter.guardrails == _|_ {
+        	_gProfile: _gMinimum
         }
 
         // Platform policy, substituted as text like the harness switch above. The order
@@ -312,22 +326,23 @@ spec:
         	_guardrailsPlatformRequired: "set" & "guardrails.enabled: true needs agent guardrails on this cluster: agent_guardrails: true in the environment enabled-addons.yaml, with agent_gateway and agent_core (the enable_agent_guardrails, enable_agent_gateway and enable_agent_core cluster-secret labels, which set global.guardrails.enabled). Without it the agent's model calls have no route. Remove the guardrails block or enable guardrails on this cluster."
         }
 
-        // In a required namespace guardrails cannot be off or absent.
-        if !_gEnabled && len(_gRequiredHere) > 0 {
-        	_guardrailsRequired: "set" & "namespace \(context.namespace) requires guardrails (minimum profile \(_gRequiredHere[0])): set guardrails: {enabled: true, profile: \(_gRequiredHere[0])} or a stronger profile. enabled: false and an absent guardrails block are rejected here."
+        // In a required namespace an absent block is on at the minimum profile. An
+        // explicit enabled: false is rejected.
+        if parameter.guardrails != _|_ && !_gEnabled && len(_gRequiredHere) > 0 {
+        	_guardrailsRequired: "set" & "namespace \(context.namespace) requires guardrails (minimum profile \(_gRequiredHere[0])): guardrails.enabled: false is rejected here. Remove the guardrails block to get the minimum profile, or set guardrails: {enabled: true, profile: \(_gRequiredHere[0])} or a stronger profile."
         }
         if _gEnabled {
-        	if !list.Contains(_gOrder, parameter.guardrails.profile) {
-        		_guardrailsUnknownProfile: "set" & "guardrails.profile \(parameter.guardrails.profile) is not a profile on this platform. Known profiles, weakest first: \(strings.Join(_gOrder, ", "))."
+        	if !list.Contains(_gOrder, _gProfile) {
+        		_guardrailsUnknownProfile: "set" & "guardrails.profile \(_gProfile) is not a profile on this platform. Known profiles, weakest first: \(strings.Join(_gOrder, ", "))."
         	}
         	if !list.Contains(_gOrder, _gMinimum) {
         		_guardrailsMinimumUnknown: "set" & "the platform minimum profile \(_gMinimum) for namespace \(context.namespace) is not in the profile order \(strings.Join(_gOrder, ", ")): fix global.guardrails.defaultProfile and requiredNamespaces."
         	}
-        	if list.Contains(_gOrder, parameter.guardrails.profile) && list.Contains(_gOrder, _gMinimum) {
+        	if list.Contains(_gOrder, _gProfile) && list.Contains(_gOrder, _gMinimum) {
         		// Profile position in the order: weakest is 0.
         		_gRank: {for i, p in _gOrder {"\(p)": i}}
-        		if _gRank[parameter.guardrails.profile] < _gRank[_gMinimum] {
-        			_guardrailsBelowMinimum: "set" & "guardrails.profile \(parameter.guardrails.profile) is below the minimum \(_gMinimum) for namespace \(context.namespace). A profile can be raised, not lowered: use \(_gMinimum) or stronger (order: \(strings.Join(_gOrder, " < ")))."
+        		if _gRank[_gProfile] < _gRank[_gMinimum] {
+        			_guardrailsBelowMinimum: "set" & "guardrails.profile \(_gProfile) is below the minimum \(_gMinimum) for namespace \(context.namespace). A profile can be raised, not lowered: use \(_gMinimum) or stronger (order: \(strings.Join(_gOrder, " < ")))."
         		}
         	}
         }
@@ -338,7 +353,7 @@ spec:
         // developer's modelConfig value, as before.
         _llmUrl: [
         		if _gEnabled {
-        		"http://agentgateway-proxy.{{ .Values.global.agentGateway.namespace }}.svc.cluster.local:8080/llm/" + parameter.guardrails.profile + "/v1"
+        		"http://agentgateway-proxy.{{ .Values.global.agentGateway.namespace }}.svc.cluster.local:8080/llm/" + _gProfile + "/v1"
         	},
         	parameter.modelConfig.llmGatewayUrl,
         ][0]
@@ -1375,7 +1390,7 @@ spec:
         		mode: *"report" | "gate"
         	}
 
-        	// +usage=Send this agent's model calls through the agent gateway's guardrail route for a profile. The profile is checked against the platform's order: it cannot be lower than the minimum for the namespace, and enabled: false is rejected in a namespace the platform requires guardrails for. Needs agent_guardrails on the cluster. With guardrails on, modelConfig.llmGatewayUrl is ignored. There is no threshold or tools key: the profile owns what is detected.
+        	// +usage=Send this agent's model calls through the agent gateway's guardrail route for a profile. The profile is checked against the platform's order: it cannot be lower than the minimum for the namespace, an absent block in a namespace the platform requires guardrails for is on at that namespace's minimum profile, and an explicit enabled: false is rejected there. Needs agent_guardrails on the cluster. With guardrails on, modelConfig.llmGatewayUrl is ignored. There is no threshold or tools key: the profile owns what is detected.
         	guardrails?: {
         		// +usage=Turn guardrails on for this agent.
         		enabled: *false | bool

@@ -18,6 +18,9 @@
 # backend is unreachable. It also sets each namespace's minimum profile, and can
 # require guardrails in a namespace. That keeps every agent held to one
 # definition of "standard", and keeps those definitions reviewed in one place.
+# In a namespace the platform requires guardrails for, an agent with no
+# `guardrails` block is on at that namespace's minimum profile. An explicit
+# `enabled: false` or a weaker profile is rejected at admission.
 # There is no account, region, ARN, endpoint or API key in this file. With
 # guardrails on, modelConfig.llmGatewayUrl is ignored: the model URL is the
 # profile's route on the agent gateway.

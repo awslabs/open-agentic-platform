@@ -54,7 +54,8 @@ def off(tmp_path_factory):
 def required(tmp_path_factory):
     return _renderer(
         tmp_path_factory.mktemp("gr-req"), *ON,
-        "--set-string", "global.guardrails.requiredNamespaces=team-payments=strict,team-b=standard",
+        # Helm splits --set values on commas, so the pair separator is escaped.
+        "--set-string", r"global.guardrails.requiredNamespaces=team-payments=strict\,team-b=standard",
     )
 
 
@@ -130,11 +131,19 @@ def test_a_namespace_not_listed_uses_the_default_minimum(required):
         "LLM_GATEWAY_URL"] == ROUTE.format("standard")
 
 
-@pytest.mark.parametrize("gr", [{"enabled": False}, None])
-def test_a_required_namespace_rejects_off_and_an_absent_block(required, gr):
-    _rejected(required.fails(_app(gr, namespace="team-payments")), "requires guardrails", "strict")
-
-
+def test_a_required_namespace_rejects_an_explicit_enabled_false(required):
+    _rejected(required.fails(_app({"enabled": False}, namespace="team-payments")),
+              "requires guardrails", "strict", "enabled: false")
+def test_a_required_namespace_with_an_absent_block_is_on_at_the_minimum(required):
+    for ns, minimum in (("team-payments", "strict"), ("team-b", "standard")):
+        docs = required(_app(None, namespace=ns))
+        env = _env(docs)
+        assert env["LLM_GATEWAY_URL"] == ROUTE.format(minimum)
+        assert {k: env.get(k) for k in TOKEN_ENV} == TOKEN_ENV
+        assert _pod(docs)["volumes"][0]["name"] == "agentgateway-token"
+def test_an_enabled_block_without_a_profile_in_a_required_namespace_is_below_the_minimum(required):
+    _rejected(required.fails(_app({"enabled": True}, namespace="team-payments")),
+              "below the minimum strict")
 def test_a_namespace_that_is_not_required_may_leave_guardrails_off(required):
     assert _env(required(_app({"enabled": False}, namespace="elsewhere")))["LLM_GATEWAY_URL"] == BIFROST
 
