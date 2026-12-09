@@ -95,6 +95,10 @@ vars:
   # so a config without it renders exactly as before.
   FLEET_SCOPE_BY_PREFIX:
     sh: yq -r '.fleetScopeByPrefix // ""' {{.CONFIG_FILE}}
+  # Optional. Spokes to build, e.g. [oap-dev]; empty builds every fleet spoke. Passed
+  # to the platform as fleetSpokes (kind-kro-ack only). JSON flow list, "[]" when unset.
+  FLEET_SPOKES:
+    sh: yq -o=json -I=0 '.fleetSpokes // []' {{.CONFIG_FILE}}
   # Optional in-cluster overlay (Option A). Point at an in-cluster GitOps repo (e.g.
   # the platform fleet-config) to override OAP addon values without committing to the
   # addon repo. Resolution (agentic:bootstrap): agenticRepo.overlayUrl when set in
@@ -186,6 +190,10 @@ tasks:
     deps: [platform:clone]
     cmds:
       - |
+        if [ '{{.FLEET_SPOKES}}' != '[]' ] && [ "{{.CLUSTER_PROVIDER}}" != "kind-kro-ack" ]; then
+          printf 'fleetSpokes is supported only with clusterProvider kind-kro-ack (got "%s").\n' "{{.CLUSTER_PROVIDER}}" >&2
+          exit 1
+        fi
         cat > {{.PLATFORM_DIR}}/config.local.yaml <<EOF
         clusterProvider: "{{.CLUSTER_PROVIDER}}"
         repo:
@@ -214,6 +222,9 @@ tasks:
           basepath: "{{.FLEET_REPO_BASEPATH}}"
         {{- if eq .FLEET_SCOPE_BY_PREFIX "true" }}
         fleetScopeByPrefix: true
+        {{- end }}
+        {{- if ne .FLEET_SPOKES "[]" }}
+        fleetSpokes: {{.FLEET_SPOKES}}
         {{- end }}
         # Read by the appmod kind-kro-ack / kind-crossplane providers (url + revision
         # only) and stamped on the hub cluster secret as addons_repo_url /
