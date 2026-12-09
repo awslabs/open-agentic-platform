@@ -696,6 +696,8 @@ template: {
 					// The projected ServiceAccount token the agent sends to the agent gateway.
 					// Identical to the gateway-identity trait's volume (name, audience, expiry,
 					// path), so the trait and this block never produce two volumes.
+					// The audience here (global.agentIdentity.workloadAudience) and the trait's
+					// default audience (agentgateway) must stay equal, or the two volumes differ.
 					if _gEnabled {
 						volumes: [{
 							name: "agentgateway-token"

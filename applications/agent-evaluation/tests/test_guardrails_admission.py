@@ -179,6 +179,22 @@ def test_guardrails_plus_the_gateway_identity_trait_merge_to_one_volume_and_env(
     assert names.count("WORKLOAD_TOKEN_PATH") == 1 and names.count("LLM_GATEWAY_AUTH_MODE") == 1
 
 
+def test_the_guardrails_token_volume_matches_the_gateway_identity_trait(on):
+    """Drift guard: the block and the trait must produce the same volume, mount and path."""
+    trait_app = _app(None)
+    trait_app["spec"]["components"][0]["traits"] = [{"type": "gateway-identity", "properties": {}}]
+    from_trait = on(trait_app)
+    from_block = on(_app({"enabled": True}))
+    pod_t, pod_b = _pod(from_trait), _pod(from_block)
+    assert pod_t["volumes"][0] == pod_b["volumes"][0]
+    assert pod_t["containers"][0]["volumeMounts"][0] == pod_b["containers"][0]["volumeMounts"][0]
+    assert _env(from_trait)["WORKLOAD_TOKEN_PATH"] == _env(from_block)["WORKLOAD_TOKEN_PATH"]
+    assert _env(from_block)["LLM_GATEWAY_AUTH_MODE"] == TOKEN_ENV["LLM_GATEWAY_AUTH_MODE"]
+    assert "LLM_GATEWAY_AUTH_MODE" not in _env(from_trait)
+def test_a_trait_and_the_block_together_keep_the_same_volume_as_either_alone(on):
+    both = _app({"enabled": True})
+    both["spec"]["components"][0]["traits"] = [{"type": "gateway-identity", "properties": {}}]
+    assert _pod(on(both))["volumes"] == _pod(on(_app({"enabled": True})))["volumes"]
 def test_a_confidential_agent_still_renders_with_static_token_env(on):
     docs = on(_app({"enabled": True}, sandbox=True, sandboxMode="confidential",
                          cedarPolicy="A" * 64))
