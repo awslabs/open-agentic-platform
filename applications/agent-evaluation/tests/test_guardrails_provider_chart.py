@@ -39,24 +39,78 @@ def test_bedrock_role_is_separate_from_the_agentcore_role():
     assoc = next(d for d in of_kind(docs, "PodIdentityAssociation") if d["metadata"]["name"] == "c1-bedrock-provider")
     selector = assoc["spec"]["forProvider"]["roleArnSelector"]["matchLabels"]
     assert selector["platform.gitops.io/role"] == "bedrock-provider"
-def test_provider_policy_is_scoped():
+def _policy():
     docs = render("crossplane-agentcore", *ON)
     role = next(d for d in of_kind(docs, "Role") if d["metadata"]["name"] == "c1-bedrock-provider-role")
-    policy = json.loads(role["spec"]["forProvider"]["inlinePolicy"][0]["policy"])
+    return json.loads(role["spec"]["forProvider"]["inlinePolicy"][0]["policy"])["Statement"]
+
+
+def _sid(statements, sid):
+    return next(st for st in statements if st["Sid"] == sid)
+
+
+def test_provider_policy_is_scoped():
     seen = set()
-    for st in policy["Statement"]:
+    for st in _policy():
         for action in st["Action"]:
             assert action != "bedrock:*" and not action.endswith(":*")
             seen.add(action)
-        if st["Action"] != ["bedrock:ListGuardrails"]:
-            resources = st["Resource"] if isinstance(st["Resource"], list) else [st["Resource"]]
-            assert "*" not in resources
-            assert all(r.startswith("arn:aws:bedrock:us-west-2:111122223333:guardrail") for r in resources)
+        if st["Sid"] in ("CreateClusterGuardrail", "ListGuardrails"):
+            assert st["Resource"] == "*"
+            continue
+        assert all(r.startswith("arn:aws:bedrock:us-west-2:111122223333:guardrail") for r in st["Resource"])
     assert seen == {
         "bedrock:CreateGuardrail", "bedrock:CreateGuardrailVersion", "bedrock:GetGuardrail",
         "bedrock:UpdateGuardrail", "bedrock:DeleteGuardrail", "bedrock:ListGuardrails",
         "bedrock:ListTagsForResource", "bedrock:TagResource", "bedrock:UntagResource",
     }
+
+
+def test_provider_policy_conditions_on_the_cluster_tag():
+    st = _sid(_policy(), "ManageClusterGuardrails")
+    assert st["Effect"] == "Allow"
+    assert set(st["Action"]) == {
+        "bedrock:GetGuardrail", "bedrock:UpdateGuardrail", "bedrock:DeleteGuardrail",
+        "bedrock:CreateGuardrailVersion", "bedrock:TagResource", "bedrock:UntagResource",
+        "bedrock:ListTagsForResource",
+    }
+    assert st["Resource"] == ["arn:aws:bedrock:us-west-2:111122223333:guardrail/*"]
+    assert st["Condition"] == {"StringEquals": {"aws:ResourceTag/platform.gitops.io/cluster": "c1"}}
+
+
+def test_every_tag_action_on_a_guardrail_is_conditioned():
+    for st in _policy():
+        if st["Effect"] != "Allow" or "bedrock:TagResource" not in st["Action"]:
+            continue
+        assert st["Condition"], "an unconditioned TagResource would let the role tag a guardrail into scope"
+
+
+def test_create_guardrail_is_on_star_with_request_tag():
+    st = _sid(_policy(), "CreateClusterGuardrail")
+    assert st["Action"] == ["bedrock:CreateGuardrail"] and st["Resource"] == "*"
+    assert st["Condition"] == {"StringEquals": {"aws:RequestTag/platform.gitops.io/cluster": "c1"}}
+
+
+def test_untag_of_the_cluster_key_is_denied():
+    st = _sid(_policy(), "DenyUntagClusterTag")
+    assert st["Effect"] == "Deny" and st["Action"] == ["bedrock:UntagResource"]
+    assert st["Resource"] == ["arn:aws:bedrock:us-west-2:111122223333:guardrail/*"]
+    assert st["Condition"] == {"ForAnyValue:StringEquals": {"aws:TagKeys": ["platform.gitops.io/cluster"]}}
+
+
+def test_guardrail_profile_statement_has_no_tag_condition():
+    st = _sid(_policy(), "UseGuardrailProfile")
+    assert set(st["Action"]) == {"bedrock:CreateGuardrail", "bedrock:UpdateGuardrail"}
+    assert st["Resource"] == ["arn:aws:bedrock:us-west-2:111122223333:guardrail-profile/us.guardrail.v1:0"]
+    assert "Condition" not in st
+
+
+def test_guardrails_are_created_with_the_cluster_tag():
+    guardrails, _ = _guardrails()
+    for g in guardrails.values():
+        assert g["spec"]["forProvider"]["tags"]["platform.gitops.io/cluster"] == "c1"
+
+
 def test_provider_package_uses_the_values_version_and_skips_dependency_resolution():
     docs = render("crossplane-agentcore", *ON, "--set", "guardrails.provider.version=v2.9.0")
     provider = next(d for d in of_kind(docs, "Provider") if d["metadata"]["name"] == "provider-aws-bedrock")
@@ -123,10 +177,7 @@ def test_catalog_revision_is_in_the_version_description():
     versions = _guardrails("--set-string", "guardrails.catalogRevision=7")[1]
     assert "revision 7" in versions["c1-standard"]["spec"]["forProvider"]["description"]
 def test_provider_role_can_use_the_cross_region_profile():
-    docs = render("crossplane-agentcore", *ON)
-    role = next(d for d in of_kind(docs, "Role") if d["metadata"]["name"] == "c1-bedrock-provider-role")
-    policy = json.loads(role["spec"]["forProvider"]["inlinePolicy"][0]["policy"])
-    resources = policy["Statement"][0]["Resource"]
+    resources = [r for st in _policy() for r in (st["Resource"] if isinstance(st["Resource"], list) else [st["Resource"]])]
     assert "arn:aws:bedrock:us-west-2:111122223333:guardrail-profile/us.guardrail.v1:0" in resources
 def test_classic_tier_omits_the_cross_region_config():
     g = _guardrails("--set", "guardrails.tier=CLASSIC", "--set", "guardrails.crossRegion.profileId=")[0]["c1-standard"]
