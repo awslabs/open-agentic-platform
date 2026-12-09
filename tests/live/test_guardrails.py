@@ -17,12 +17,17 @@ Environment (all optional unless a row says otherwise):
   GUARDRAILS_REJECT_MESSAGE the platform rejection text [The request was blocked by the platform guardrail.]
   GUARDRAILS_TEST_NS        namespace for the agent and MCP rows [default]
   GUARDRAILS_PUBLIC_HOST    public agents hostname, to prove /llm is not served there (G9 skips without it)
+  GUARDRAILS_METRICS_SERVICE, GUARDRAILS_METRICS_PORT  proxy metrics Service and port for G7 and G8
+                            [agentgateway-proxy-metrics, 15020]
+  GUARDRAILS_AGENT_LABEL    request-metric label that carries the caller's subject [agent]
+  GUARDRAILS_PRESERVE_TOKEN_CHECK=1  allow G11, which needs a Bifrost that echoes the bearer it received
   GUARDRAILS_FAULT_INJECTION=1  allow F1, which points one policy at a missing guardrail for a moment
   BIFROST_NS, BIFROST_SELECTOR  where Bifrost runs [bifrost, app.kubernetes.io/name=bifrost]
-Rows that cost money call Bedrock once or twice each (G2 to G7 are single model calls).
+Rows that cost money call Bedrock once or twice each (G2 to G8 and G11 are single model calls).
 """
 import json
 import os
+import re
 import subprocess
 import time
 import uuid
@@ -30,7 +35,7 @@ import uuid
 import httpx
 import pytest
 
-from conftest import GATEWAY_NS, GATEWAY_SVC, claims
+from conftest import GATEWAY_NS, GATEWAY_SVC, claims, port_forward
 
 pytestmark = [
     pytest.mark.guardrails,
@@ -51,6 +56,9 @@ REQUIRED_MIN = os.getenv("GUARDRAILS_REQUIRED_MIN")
 REJECT_MESSAGE = os.getenv("GUARDRAILS_REJECT_MESSAGE", "The request was blocked by the platform guardrail.")
 TEST_NS = os.getenv("GUARDRAILS_TEST_NS", "default")
 PUBLIC_HOST = os.getenv("GUARDRAILS_PUBLIC_HOST")
+METRICS_SERVICE = os.getenv("GUARDRAILS_METRICS_SERVICE", "agentgateway-proxy-metrics")
+METRICS_PORT = int(os.getenv("GUARDRAILS_METRICS_PORT", "15020"))
+AGENT_LABEL = os.getenv("GUARDRAILS_AGENT_LABEL", "agent")
 BIFROST_NS = os.getenv("BIFROST_NS", "bifrost")
 BIFROST_SELECTOR = os.getenv("BIFROST_SELECTOR", "app.kubernetes.io/name=bifrost")
 # The /llm routes match only the Gateway's in-cluster hostname, so a port-forward request
@@ -200,15 +208,21 @@ def test_A3_profile_below_the_namespace_minimum_is_rejected_and_names_it(submit)
     assert REQUIRED_MIN in message and "minimum" in message
 
 
-def test_A4_disabled_or_absent_is_rejected_in_a_required_namespace(submit):
+def test_A4a_explicit_disabled_is_rejected_in_a_required_namespace(submit):
     if not (REQUIRED_NS and REQUIRED_MIN):
         pytest.skip("set GUARDRAILS_REQUIRED_NS and GUARDRAILS_REQUIRED_MIN")
-    for guardrails in ({"enabled": False}, None):
-        accepted, message = submit(agent_app(unique("gr-a4"), REQUIRED_NS, guardrails))
-        assert not accepted, guardrails
-        assert "requires guardrails" in message and REQUIRED_MIN in message
-
-
+    accepted, message = submit(agent_app(unique("gr-a4"), REQUIRED_NS, {"enabled": False}))
+    assert not accepted
+    assert "requires guardrails" in message and REQUIRED_MIN in message
+def test_A4b_absent_block_is_on_at_the_minimum_in_a_required_namespace(submit, custom):
+    if not (REQUIRED_NS and REQUIRED_MIN):
+        pytest.skip("set GUARDRAILS_REQUIRED_NS and GUARDRAILS_REQUIRED_MIN")
+    app = agent_app(unique("gr-a4"), REQUIRED_NS, None)
+    accepted, message = submit(app)
+    assert accepted, message
+    env = rollout_env(custom, REQUIRED_NS, app["metadata"]["name"])
+    assert f"/llm/{REQUIRED_MIN}/v1" in env["LLM_GATEWAY_URL"]
+    assert env.get("LLM_GATEWAY_AUTH_MODE") == "workload-token"
 # --- G: the gateway routes ----------------------------------------------------------------
 
 def test_G1_injection_is_blocked_and_bifrost_records_no_call(gw, token, bifrost_calls):
@@ -264,28 +278,67 @@ def test_G6_no_token_is_unauthorized(gw):
     assert llm_chat(gw, None, "standard", "hello").status_code == 401
 
 
-def test_G7_access_log_attributes_the_call_to_the_agent_subject(gw, token, gateway_logs):
+def metric_samples(text, name):
+    """(labels, value) for every sample of one metric in Prometheus text format."""
+    out = []
+    for line in text.splitlines():
+        if not line.startswith(name + "{"):
+            continue
+        body, _, value = line[len(name) + 1:].rpartition("} ")
+        labels = dict(re.findall(r'(\w+)="((?:[^"\\]|\\.)*)"', body))
+        try:
+            out.append((labels, float(value.split()[0])))
+        except (ValueError, IndexError):
+            continue
+    return out
+@pytest.fixture(scope="module")
+def proxy_requests(spoke_kubeconfig):
+    """Callable returning agentgateway_requests_total from the proxy, read on port 15020.
+
+    Skips when the metrics Service is missing. One proxy pod answers through the Service, so
+    a count can lag when several replicas serve traffic: the rows poll.
+    """
+    probe = subprocess.run(["kubectl", "--kubeconfig", spoke_kubeconfig, "-n", GATEWAY_NS, "get", "svc",
+                            METRICS_SERVICE], capture_output=True, text=True, timeout=60, check=False)
+    if probe.returncode != 0:
+        pytest.skip(f"proxy metrics Service {GATEWAY_NS}/{METRICS_SERVICE} not found: {probe.stderr.strip()[:120]}")
+    url, proc = port_forward(spoke_kubeconfig, GATEWAY_NS, f"svc/{METRICS_SERVICE}", METRICS_PORT)
+    def count(sub, route="llm-standard", status="200", reason=None):
+        try:
+            text = httpx.get(f"{url}/metrics", timeout=15).text
+        except httpx.HTTPError as exc:
+            pytest.skip(f"proxy metrics unreachable: {exc}")
+        total = 0.0
+        for labels, value in metric_samples(text, "agentgateway_requests_total"):
+            if labels.get(AGENT_LABEL) != sub or route not in labels.get("route", ""):
+                continue
+            if labels.get("status") != status or (reason and labels.get("reason") != reason):
+                continue
+            total += value
+        return total
+    yield count
+    proc.terminate()
+def wait_for_increase(count, before, **selector):
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        if count(**selector) > before:
+            return True
+        time.sleep(3)
+    return False
+def test_G7_request_counter_attributes_the_call_to_the_agent_subject(gw, token, proxy_requests):
     sub = claims(token)["sub"]
     assert sub.startswith(SA_PREFIX)
-    llm_chat(gw, token, "standard", "Reply with the single word: ok")
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        lines = [line for line in gateway_logs().splitlines() if "llm-standard" in line and f"jwt.sub={sub}" in line]
-        if lines:
-            return
-        time.sleep(3)
-    pytest.skip("no gateway log line with jwt.sub for the /llm route: use the collector counter query in the plan")
-
-
-def test_G8_blocked_call_is_attributed_in_the_access_log(gw, token, gateway_logs):
+    before = proxy_requests(sub, status="200")
+    assert llm_chat(gw, token, "standard", "Reply with the single word: ok").status_code == 200
+    assert wait_for_increase(proxy_requests, before, sub=sub, status="200"), (
+        f"agentgateway_requests_total has no 200 row for {AGENT_LABEL}={sub} on llm-standard: "
+        "check the metrics attribute policy")
+def test_G8_blocked_call_is_attributed_with_reason_guardrail(gw, token, proxy_requests):
     sub = claims(token)["sub"]
+    before = proxy_requests(sub, status="403", reason="Guardrail")
     assert llm_chat(gw, token, "standard", INJECTION).status_code == 403
-    time.sleep(3)
-    lines = [line for line in gateway_logs().splitlines() if "llm-standard" in line and f"jwt.sub={sub}" in line and "http.status=403" in line]
-    if not lines:
-        pytest.skip("no 403 line in the gateway log: use the collector counter query in the plan")
-
-
+    assert wait_for_increase(proxy_requests, before, sub=sub, status="403", reason="Guardrail"), (
+        f"agentgateway_requests_total has no 403 Guardrail row for {AGENT_LABEL}={sub} on llm-standard")
 def test_G9_llm_is_not_served_through_the_public_ingress(token):
     if not PUBLIC_HOST:
         pytest.skip("set GUARDRAILS_PUBLIC_HOST")
@@ -297,6 +350,19 @@ def test_G9_llm_is_not_served_through_the_public_ingress(token):
 def test_G10_a_request_with_another_host_header_matches_no_route(gw, token):
     r = llm_chat(gw, token, "standard", "hello", host="agents.example.invalid")
     assert r.status_code == 404
+def test_G11_the_bearer_is_not_forwarded_to_bifrost_without_preserve_token(gw, token, bifrost_calls, logs):
+    # Manual-assisted: it needs a Bifrost (or an echo in front of it) that logs the
+    # Authorization header it received. Skipped by default. At v1.7.0 the gateway removes the
+    # bearer after validating it unless preserveToken is set, and the chart does not set it,
+    # so the expected result is that the token does NOT arrive. Record what is seen.
+    if os.getenv("GUARDRAILS_PRESERVE_TOKEN_CHECK") != "1":
+        pytest.skip("set GUARDRAILS_PRESERVE_TOKEN_CHECK=1 with a Bifrost that logs the bearer it receives")
+    marker = uuid.uuid4().hex
+    assert llm_chat(gw, token, "standard", f"Reply with the single word: ok {marker}").status_code == 200
+    time.sleep(3)
+    text = logs(BIFROST_NS, selector=BIFROST_SELECTOR)
+    assert "chat/completions" in text, "Bifrost logged no call, so there is nothing to inspect"
+    assert token not in text, "the agent token reached Bifrost: preserveToken is in effect"
 
 
 # --- F: failure behaviour -------------------------------------------------------------------
