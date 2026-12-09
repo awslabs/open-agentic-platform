@@ -70,7 +70,7 @@ enabledAddons:
   # oam-agent-components global.guardrails.enabled, read from the
   # enable_agent_guardrails label by all three registry entries. Does nothing
   # unless agent_gateway and agent_core are also true here. Off by default.
-  agent_guardrails: false
+  agent_guardrails: true
   agent_core: true
   agent_gateway: true
   oam_components: true
