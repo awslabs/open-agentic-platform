@@ -10,10 +10,15 @@
 
   Least privilege: the ServiceAccount can get only the named Guardrail and GuardrailVersion
   objects and get and patch only the named policies. Script: files/bind-guardrails.py.
+  The pod can patch the guard policy, so the image is pinned by digest. The render fails
+  for an image without an @sha256:<64 hex> digest.
 */}}
 {{- if eq (toString .Values.guardrails.enabled) "true" }}
 {{- include "agent-gateway.guardrailsValidate" . }}
 {{- $g := .Values.guardrails }}
+{{- if not (regexMatch "@sha256:[0-9a-f]{64}$" (toString $g.binder.image)) }}
+{{-   fail (printf "agent-gateway: guardrails.binder.image %q must be pinned by digest (image@sha256:<64 hex>). Resolve it with: TOKEN=$(curl -s 'https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/python:pull' | jq -r .token); curl -sI -H \"Authorization: Bearer $TOKEN\" -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' https://registry-1.docker.io/v2/library/python/manifests/3.12-alpine | grep -i docker-content-digest" (toString $g.binder.image)) }}
+{{- end }}
 {{- $cluster := required "global.clusterName is required when guardrails are enabled" .Values.global.clusterName }}
 {{- $ns := .Release.Namespace }}
 {{- $profiles := list }}

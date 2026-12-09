@@ -231,9 +231,15 @@ guardrails:
   # Binder (templates/guardrail-binder.yaml): writes each guardrail's generated ID and
   # version into its AgentgatewayPolicy once Crossplane has created them. A PostSync hook
   # does it after a sync and a CronJob repairs it later, for example after a catalog
-  # revision bump creates a new GuardrailVersion. The image only needs Python.
+  # revision bump creates a new GuardrailVersion. The image only needs Python. The pod can
+  # patch the guard policy, so the image is pinned by digest (the tag is kept for reading) and
+  # the render fails for one without a digest. This is the image index digest of the tag,
+  # resolved from the Docker Hub registry API: take a token from auth.docker.io for
+  # repository:library/python:pull, then HEAD /v2/library/python/manifests/3.12-alpine with
+  # the OCI index and Docker manifest list Accept headers and read docker-content-digest.
+  # Re-resolve it when you bump the tag.
   binder:
-    image: python:3.12-alpine
+    image: python:3.12-alpine@sha256:f78d4aeebc7903c6a445e7480e2d765dc0f67e6d235564e66f1f556172e60612
     schedule: "*/15 * * * *"
     deadlineSeconds: 600
     pollSeconds: 10

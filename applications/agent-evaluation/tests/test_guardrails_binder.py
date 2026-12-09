@@ -2,6 +2,7 @@
 from __future__ import annotations
 import importlib.util
 import json
+import re
 from pathlib import Path
 import pytest
 import yaml
@@ -190,3 +191,27 @@ def test_log_lines_carry_no_guardrail_id(capsys):
     b.run(_ready_kube(), [PROFILE], 10, 1)
     out = capsys.readouterr().out
     assert "abc123" not in out and "bound profile standard to guardrail version 3" in out
+
+
+@needs_helm
+def test_binder_image_is_pinned_by_digest_in_the_hook_and_the_cronjob():
+    docs = render(CHART, *ON)
+    for kind in ("Job", "CronJob"):
+        d = next(x for x in of_kind(docs, kind) if x["metadata"]["name"] == "guardrail-binder")
+        pod = d["spec"]["template"]["spec"] if kind == "Job" else d["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+        assert re.search(r"@sha256:[0-9a-f]{64}$", pod["containers"][0]["image"]), kind
+
+
+@needs_helm
+def test_binder_image_without_a_digest_fails_the_render():
+    from tests._guardrails_helm import run
+    for image in ("python:3.12-alpine", "python:3.12-alpine@sha256:abc"):
+        out = run(CHART, *ON, "--set", f"guardrails.binder.image={image}")
+        assert out.returncode != 0 and "pinned by digest" in out.stderr, image
+
+
+@needs_helm
+def test_binder_image_is_not_checked_when_the_flag_is_off():
+    from tests._guardrails_helm import run
+    out = run(CHART, *OFF, "--set", "guardrails.binder.image=python:3.12-alpine")
+    assert out.returncode == 0 and "guardrail-binder" not in out.stdout
