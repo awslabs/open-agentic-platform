@@ -1,0 +1,77 @@
+{
+    "Statement": [
+        {
+            "Action": [
+                "bedrock:GetGuardrail",
+                "bedrock:ListGuardrails",
+                "bedrock:ListTagsForResource"
+            ],
+            "Effect": "Allow",
+            "Resource": [
+                "arn:aws:bedrock:us-west-2:****2816:guardrail/*"
+            ],
+            "Sid": "ReadGuardrailsWithoutTagCondition"
+        },
+        {
+            "Action": [
+                "bedrock:UpdateGuardrail",
+                "bedrock:DeleteGuardrail",
+                "bedrock:CreateGuardrailVersion",
+                "bedrock:TagResource",
+                "bedrock:UntagResource"
+            ],
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/platform.gitops.io/cluster": "hub"
+                }
+            },
+            "Effect": "Allow",
+            "Resource": [
+                "arn:aws:bedrock:us-west-2:****2816:guardrail/*"
+            ],
+            "Sid": "ManageClusterGuardrails"
+        },
+        {
+            "Action": [
+                "bedrock:CreateGuardrail"
+            ],
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/platform.gitops.io/cluster": "hub"
+                }
+            },
+            "Effect": "Allow",
+            "Resource": "*",
+            "Sid": "CreateClusterGuardrail"
+        },
+        {
+            "Action": [
+                "bedrock:CreateGuardrail",
+                "bedrock:UpdateGuardrail"
+            ],
+            "Effect": "Allow",
+            "Resource": [
+                "arn:aws:bedrock:us-west-2:****2816:guardrail-profile/us.guardrail.v1:0"
+            ],
+            "Sid": "UseGuardrailProfile"
+        },
+        {
+            "Action": [
+                "bedrock:UntagResource"
+            ],
+            "Condition": {
+                "ForAnyValue:StringEquals": {
+                    "aws:TagKeys": [
+                        "platform.gitops.io/cluster"
+                    ]
+                }
+            },
+            "Effect": "Deny",
+            "Resource": [
+                "arn:aws:bedrock:us-west-2:****2816:guardrail/*"
+            ],
+            "Sid": "DenyUntagClusterTag"
+        }
+    ],
+    "Version": "2012-10-17"
+}

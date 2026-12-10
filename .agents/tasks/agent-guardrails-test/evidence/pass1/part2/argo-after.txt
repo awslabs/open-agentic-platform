@@ -1,0 +1,4 @@
+agent-gateway-hub                      OutOfSync   Healthy
+agent-gateway-oap-dev                  OutOfSync   Healthy
+crossplane-agentcore-hub               OutOfSync   Degraded
+crossplane-agentcore-oap-dev           OutOfSync   Degraded

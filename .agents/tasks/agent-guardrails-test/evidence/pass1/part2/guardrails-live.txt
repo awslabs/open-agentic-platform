@@ -1,0 +1,23 @@
+OutOfSync Degraded op=Running rev=a3526677bf96489290aaf6833b1cf1206edd2d7f
+NAME           SYNCED   READY   EXTERNAL-NAME   AGE
+hub-observe    False                            18h
+hub-standard   False                            18h
+hub-strict     False                            18h
+No resources found
+  Conditions:
+    Last Transition Time:  2026-12-10T13:07:01Z
+    Message:               observe failed: cannot calculate diff: plan resource change request failed: Invalid ARN Value: The provided value cannot be parsed as an ARN.
+
+Path: cross_region_config[0].guardrail_profile_identifier
+Value: us.guardrail.v1:0
+    Observed Generation:  2
+    Reason:               ReconcileError
+    Status:               False
+    Type:                 Synced
+Events:
+  Type     Reason                         Age                     From                                                    Message
+  ----     ------                         ----                    ----                                                    -------
+  Warning  CannotObserveExternalResource  4m34s (x113 over 117m)  managed/bedrock.aws.upbound.io/v1beta1, kind=guardrail  cannot calculate diff: plan resource change request failed: Invalid ARN Value: The provided value cannot be parsed as an ARN.
+
+Path: cross_region_config[0].guardrail_profile_identifier
+Value: us.guardrail.v1:0

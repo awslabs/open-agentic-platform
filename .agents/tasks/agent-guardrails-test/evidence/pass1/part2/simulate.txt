@@ -1,0 +1,10 @@
+GetGuardrail untagged: allowed
+ListTagsForResource untagged: allowed
+UpdateGuardrail untagged: implicitDeny
+DeleteGuardrail untagged: implicitDeny
+TagResource untagged: implicitDeny
+UpdateGuardrail tag cluster=hub: allowed
+CreateGuardrailVersion tag cluster=hub: allowed
+TagResource tag cluster=hub: allowed
+CreateGuardrail RequestTag=hub: allowed
+CreateGuardrail untagged: implicitDeny
