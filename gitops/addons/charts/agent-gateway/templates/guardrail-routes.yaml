@@ -59,6 +59,8 @@ spec:
         - group: agentgateway.dev
           kind: AgentgatewayBackend
           name: {{ $g.backend.name }}
+          # The API server defaults weight to 1; set it so Argo CD sees no drift.
+          weight: 1
 ---
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
