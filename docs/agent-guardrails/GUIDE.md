@@ -184,7 +184,10 @@ The catalog uses the Standard tier, which needs a cross-Region guardrail profile
 (`us.guardrail.v1:0` for us-east-1, us-east-2, us-west-1 and us-west-2). In any other Region the
 render fails until you set `guardrails.crossRegion.profileId` from the AWS cross-Region support
 page, or set `tier: CLASSIC`. Bedrock may route an evaluation to another Region of the same
-geography. A test pins that both charts resolve the same ID. Where cross-Region routing is not
+geography. A test pins that both charts resolve the same ID. The `Guardrail` object carries the
+profile as an ARN (`arn:aws:bedrock:<region>:<account>:guardrail-profile/<id>`) because
+provider-aws-bedrock rejects the plain ID. `profileId` takes an ID, which the chart expands, or a
+full ARN, which the chart uses unchanged. Where cross-Region routing is not
 allowed, set `tier: CLASSIC`. Classic has weaker detection and a lower denied-topics quota (50 text
 units per second against 200 on Standard).
 
