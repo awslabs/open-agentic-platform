@@ -1,0 +1,13 @@
+2026-12-10T15:42:35Z CreateGuardrail OK oap-dev-bedrock-provider-role null HIDDEN_DUE_TO_SECURITY_REASONS None
+2026-12-10T15:41:35Z CreateGuardrail OK oap-dev-bedrock-provider-role null HIDDEN_DUE_TO_SECURITY_REASONS None
+2026-12-10T15:40:35Z CreateGuardrail OK oap-dev-bedrock-provider-role null HIDDEN_DUE_TO_SECURITY_REASONS None
+2026-12-10T15:39:35Z CreateGuardrail OK hub-bedrock-provider-role null HIDDEN_DUE_TO_SECURITY_REASONS None
+2026-12-10T15:39:34Z CreateGuardrail OK hub-bedrock-provider-role null HIDDEN_DUE_TO_SECURITY_REASONS None
+2026-12-10T15:39:33Z CreateGuardrail OK hub-bedrock-provider-role null HIDDEN_DUE_TO_SECURITY_REASONS None
+-- UpdateGuardrail
+-- CreateGuardrailVersion
+('CreateGuardrailVersion', 'OK', 'oap-dev-bedrock-provider-role') 3
+('CreateGuardrailVersion', 'OK', 'hub-bedrock-provider-role') 3
+-- GetGuardrail
+('GetGuardrail', 'OK', 'oap-dev-bedrock-provider-role') 26
+('GetGuardrail', 'OK', 'hub-bedrock-provider-role') 24

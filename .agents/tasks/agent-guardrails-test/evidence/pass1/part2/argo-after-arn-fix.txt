@@ -1,0 +1,5 @@
+crossplane-agentcore-hub Synced Healthy
+crossplane-agentcore-oap-dev Synced Healthy
+agent-gateway-hub OutOfSync Healthy
+agent-gateway-oap-dev OutOfSync Healthy
+denied events on hub: 0

@@ -1,0 +1,25 @@
+oap-dev-standard	4d60q8wayiu8	READY	DRAFT
+hub-observe	4xg83dcv98ee	READY	DRAFT
+oap-dev-observe	83fbolxw36rd	READY	DRAFT
+hub-standard	jrhifcmaxloj	READY	DRAFT
+oap-dev-strict	pmdsayt7yiq1	READY	DRAFT
+hub-strict	r3zvkyugmubx	READY	DRAFT
+arn:aws:bedrock:us-west-2:****2816:guardrail/4d60q8wayiu8
+[{"key":"platform.gitops.io/cluster","value":"oap-dev"}]
+arn:aws:bedrock:us-west-2:****2816:guardrail/4xg83dcv98ee
+[{"key":"platform.gitops.io/cluster","value":"hub"}]
+arn:aws:bedrock:us-west-2:****2816:guardrail/83fbolxw36rd
+[{"key":"platform.gitops.io/cluster","value":"oap-dev"}]
+arn:aws:bedrock:us-west-2:****2816:guardrail/jrhifcmaxloj
+[{"key":"platform.gitops.io/cluster","value":"hub"}]
+arn:aws:bedrock:us-west-2:****2816:guardrail/pmdsayt7yiq1
+[{"key":"platform.gitops.io/cluster","value":"oap-dev"}]
+arn:aws:bedrock:us-west-2:****2816:guardrail/r3zvkyugmubx
+[{"key":"platform.gitops.io/cluster","value":"hub"}]
+{
+    "tier": "STANDARD",
+    "x": {
+        "guardrailProfileId": "us.guardrail.v1:0",
+        "guardrailProfileArn": "arn:aws:bedrock:us-west-2:****2816:guardrail-profile/us.guardrail.v1:0"
+    }
+}
