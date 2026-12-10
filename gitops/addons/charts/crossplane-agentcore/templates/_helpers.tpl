@@ -72,3 +72,19 @@
 {{-   end -}}
 {{- end -}}
 {{- end -}}
+{{/*
+  The guardrail profile as an ARN, or "" for a CLASSIC tier guardrail. The Crossplane
+  provider (provider-aws-bedrock) takes an ARN for guardrailProfileIdentifier, although the
+  Bedrock API also accepts the plain ID. A profileId override that already starts with
+  arn: is used unchanged. Otherwise the ARN is built from guardrails.arnPartition,
+  global.awsRegion and guardrails.awsAccountId, the same parts the UseGuardrailProfile
+  IAM statement uses.
+*/}}
+{{- define "crossplane-agentcore.guardrailProfileArn" -}}
+{{- $id := include "crossplane-agentcore.guardrailProfileId" . -}}
+{{- if hasPrefix "arn:" $id -}}
+{{-   $id -}}
+{{- else if $id -}}
+{{-   printf "arn:%s:bedrock:%s:%s:guardrail-profile/%s" .Values.guardrails.arnPartition .Values.global.awsRegion (toString .Values.guardrails.awsAccountId) $id -}}
+{{- end -}}
+{{- end -}}
