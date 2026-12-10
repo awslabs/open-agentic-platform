@@ -651,13 +651,21 @@ The chart keeps `skipDependencyResolution: true`. The live run must show a
 `Guardrail` and a `GuardrailVersion` both `Synced` and `Ready` through `default`.
 If they do not, raising the family version is a change in appmod-blueprints, and
 the maintainer is asked before that pull request is opened.
-**The provider role is limited by tag** (answer 4). `Get`, `Update`, `Delete`,
-`CreateGuardrailVersion`, `TagResource`, `UntagResource` and `ListTagsForResource`
+**The provider role is limited by tag** (answer 4), except for three reads. `Update`,
+`Delete`, `CreateGuardrailVersion`, `TagResource` and `UntagResource`
 are allowed on `guardrail/*` only when `aws:ResourceTag/platform.gitops.io/cluster`
 equals this cluster. `CreateGuardrail` lists no `guardrail` resource type, so it is
 allowed on `*` with `aws:RequestTag/platform.gitops.io/cluster` equal to this cluster.
 A `Deny` on `UntagResource` when `aws:TagKeys` contains the cluster key stops a
-guardrail from being untagged out of scope. `ListGuardrails` stays on `*`. In
+guardrail from being untagged out of scope. The three reads `GetGuardrail`,
+`ListTagsForResource` and `ListGuardrails` carry no tag condition. `GetGuardrail` and
+`ListTagsForResource` are allowed on `guardrail/*` in the account and Region (statement
+`ReadGuardrailsWithoutTagCondition`). `ListGuardrails` stays in its own statement on `*`,
+because it takes no guardrail ID. The live install showed why: the provider's first call
+is `GetGuardrail` on a placeholder name that does not exist, a nonexistent resource has no
+tag, and AWS answered AccessDenied, so `CreateGuardrail` was never reached. This deviates
+from answer 4, which asked for a tag condition on `Get`. The reads only return data about
+guardrails and tags in this account and Region. In
 Standard tier the role also gets `CreateGuardrail` and `UpdateGuardrail` on the
 guardrail-profile ARN. One risk is open: creating a tagged guardrail needs
 `bedrock:TagResource`, and AWS does not document a create-time tag condition for
@@ -1839,6 +1847,7 @@ v2.9.0 and v2.10.0 CRDs, and AWS documentation. Upstream was followed every time
 | `custom` provider aimed at Bifrost with a `backendRef` | `custom.backendRef` may target only a Service in the backend's own namespace | `custom` with `host` and `port` |
 | `ApplyGuardrail` scoped to the catalog's guardrail ARNs | The ID is generated, so ARNs are unknown at render. `aws:ResourceTag/${TagKey}` is supported for `ApplyGuardrail` | `guardrail/*` plus a cluster tag condition (GAP-2) |
 | Nothing about the cross-Region profile in IAM | A Standard tier guardrail needs `ApplyGuardrail` on `guardrail-profile/<id>` in every destination Region, and the provider needs the profile ARN to create it | Profile statement on the gateway role, profile ARN on the provider role |
+| Answer 4: condition `GetGuardrail` (and `ListTagsForResource`) on `aws:ResourceTag` | Live install: `GetGuardrail` on a not-yet-created name returns AccessDenied because the resource has no tag, so `CreateGuardrail` is never called | `GetGuardrail`, `ListTagsForResource` on `guardrail/*` and `ListGuardrails` on `*`, no tag condition. Deviates from answer 4 by the user's decision. Every write stays tag-conditioned |
 | `ListGuardrails` has no resource type | The Service Authorization Reference lists a `guardrail` resource type | Kept as its own list-only statement on `*`, so a scoping mismatch cannot block the provider |
 | Bind the guardrail ID by server-side apply | A second field manager conflicts with Argo CD without the force option | JSON patch with `test` operations on the old values |
 | `jwt.sub` added to `guardrail_checks` through `metrics.attributes` | The counter's label struct is `{phase, action}`. The attribute reaches `agentgateway_requests_total` instead | The `agent` attribute on the request counter (OPEN-2) |
