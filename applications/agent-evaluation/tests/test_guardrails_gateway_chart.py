@@ -92,11 +92,11 @@ def test_both_charts_resolve_the_same_profile_for_the_same_region():
         want = of_kind(xp, "Guardrail")[0]["spec"]["forProvider"]["crossRegionConfig"]["guardrailProfileIdentifier"]
         gw = render_chart(CHART, *ON, "--set-string", f"global.awsRegion={region}")
         st = [s for s in _policy(gw)["Statement"] if s["Sid"] == "ApplyGuardrailProfile"][0]
-        assert st["Resource"][0].endswith("/" + want)
+        assert want.endswith("/" + st["Resource"][0].split("/")[-1])
     ex = "guardrails.crossRegion.profileId=eu.guardrail.v1:0"
     xp = render_chart("crossplane-agentcore", "--set", "global.eksClusterName=c1", "--set-string", "global.awsRegion=eu-west-1",
                       "--set-string", "guardrails.enabled=true", "--set-string", "guardrails.awsAccountId=111122223333", "--set", ex)
-    assert of_kind(xp, "Guardrail")[0]["spec"]["forProvider"]["crossRegionConfig"]["guardrailProfileIdentifier"] == "eu.guardrail.v1:0"
+    assert of_kind(xp, "Guardrail")[0]["spec"]["forProvider"]["crossRegionConfig"]["guardrailProfileIdentifier"].endswith("/eu.guardrail.v1:0")
     st = [s for s in _policy(render_chart(CHART, *ON, "--set-string", "global.awsRegion=eu-west-1", "--set", ex))["Statement"] if s["Sid"] == "ApplyGuardrailProfile"][0]
     assert st["Resource"][0].endswith("/eu.guardrail.v1:0")
 
@@ -243,3 +243,8 @@ def test_the_primary_ingress_never_forwards_llm():
     primary = [d for d in of_kind(docs, "Ingress") if d["metadata"]["name"] == "agentgateway"][0]
     paths = [p["path"] for r in primary["spec"]["rules"] for p in r["http"]["paths"]]
     assert paths and not any(p == "/" or p.startswith("/llm") for p in paths)
+def test_gateway_profile_override_that_is_an_arn_is_used_unchanged():
+    arn = "arn:aws:bedrock:eu-west-1:111122223333:guardrail-profile/eu.guardrail.v1:0"
+    docs = render(CHART, *ON, "--set-string", "global.awsRegion=eu-west-1", "--set", f"guardrails.crossRegion.profileId={arn}")
+    st = [s for s in _policy(docs)["Statement"] if s["Sid"] == "ApplyGuardrailProfile"][0]
+    assert st["Resource"] == [arn]

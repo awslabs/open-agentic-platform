@@ -28,7 +28,7 @@
 {{- if $profileId }}
 {{-   $statements = append $statements (dict "Sid" "ApplyGuardrailProfile" "Effect" "Allow"
         "Action" (list "bedrock:ApplyGuardrail")
-        "Resource" (list (printf "arn:%s:bedrock:*:%s:guardrail-profile/%s" $g.arnPartition $account $profileId))) }}
+        "Resource" (list (ternary $profileId (printf "arn:%s:bedrock:*:%s:guardrail-profile/%s" $g.arnPartition $account $profileId) (hasPrefix "arn:" $profileId)))) }}
 {{- end }}
 {{- $policy := dict "Version" "2012-10-17" "Statement" $statements }}
 apiVersion: iam.aws.upbound.io/v1beta1

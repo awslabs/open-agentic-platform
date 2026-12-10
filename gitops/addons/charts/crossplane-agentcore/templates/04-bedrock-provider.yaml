@@ -57,7 +57,7 @@
        has no ResourceTag key, so this statement has no tag condition. */}}
 {{- $profileId := include "crossplane-agentcore.guardrailProfileId" . }}
 {{- if $profileId }}
-{{-   $profileArn := printf "arn:%s:bedrock:%s:%s:guardrail-profile/%s" $g.arnPartition .Values.global.awsRegion $account $profileId }}
+{{-   $profileArn := include "crossplane-agentcore.guardrailProfileArn" . }}
 {{-   $statements = append $statements (dict "Sid" "UseGuardrailProfile" "Effect" "Allow" "Action" (list "bedrock:CreateGuardrail" "bedrock:UpdateGuardrail") "Resource" (list $profileArn)) }}
 {{- end }}
 {{- $statements = append $statements (dict "Sid" "DenyUntagClusterTag" "Effect" "Deny"

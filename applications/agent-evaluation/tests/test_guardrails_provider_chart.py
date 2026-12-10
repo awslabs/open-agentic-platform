@@ -163,7 +163,7 @@ def test_flag_on_renders_one_guardrail_and_version_per_profile():
         assert fp["region"] == "us-west-2"
         assert fp["blockedInputMessaging"] and fp["blockedOutputsMessaging"]
         assert fp["tags"]["platform.gitops.io/cluster"] == "c1"
-        assert fp["crossRegionConfig"]["guardrailProfileIdentifier"] == "us.guardrail.v1:0"
+        assert fp["crossRegionConfig"]["guardrailProfileIdentifier"] == "arn:aws:bedrock:us-west-2:111122223333:guardrail-profile/us.guardrail.v1:0"
         assert fp["contentPolicyConfig"]["tierConfig"]["tierName"] == "STANDARD"
         v = versions[name]["spec"]["forProvider"]
         assert v["guardrailArnRef"]["name"] == name
@@ -229,8 +229,8 @@ def _profile_id(*extra):
 
 
 def test_us_region_derives_the_us_profile():
-    assert _profile_id() == "us.guardrail.v1:0"
-    assert _profile_id("--set-string", "global.awsRegion=us-east-1") == "us.guardrail.v1:0"
+    assert _profile_id() == "arn:aws:bedrock:us-west-2:111122223333:guardrail-profile/us.guardrail.v1:0"
+    assert _profile_id("--set-string", "global.awsRegion=us-east-1") == "arn:aws:bedrock:us-east-1:111122223333:guardrail-profile/us.guardrail.v1:0"
 
 
 def test_eu_region_without_a_profile_fails_and_names_the_region():
@@ -241,13 +241,20 @@ def test_eu_region_without_a_profile_fails_and_names_the_region():
 
 
 def test_eu_region_with_an_explicit_profile_renders():
-    assert _profile_id(*EU, "--set", "guardrails.crossRegion.profileId=eu.guardrail.v1:0") == "eu.guardrail.v1:0"
+    assert _profile_id(*EU, "--set", "guardrails.crossRegion.profileId=eu.guardrail.v1:0") == "arn:aws:bedrock:eu-central-1:111122223333:guardrail-profile/eu.guardrail.v1:0"
     docs = render("crossplane-agentcore", *ON, *EU, "--set", "guardrails.crossRegion.profileId=eu.guardrail.v1:0")
     role = next(d for d in of_kind(docs, "Role") if d["metadata"]["name"] == "c1-bedrock-provider-role")
     policy = json.loads(role["spec"]["forProvider"]["inlinePolicy"][0]["policy"])["Statement"]
     assert _sid(policy, "UseGuardrailProfile")["Resource"] == ["arn:aws:bedrock:eu-central-1:111122223333:guardrail-profile/eu.guardrail.v1:0"]
 
 
+def test_profile_override_that_is_an_arn_is_used_unchanged():
+    arn = "arn:aws:bedrock:eu-central-1:111122223333:guardrail-profile/eu.guardrail.v1:0"
+    assert _profile_id(*EU, "--set", f"guardrails.crossRegion.profileId={arn}") == arn
+    docs = render("crossplane-agentcore", *ON, *EU, "--set", f"guardrails.crossRegion.profileId={arn}")
+    role = next(d for d in of_kind(docs, "Role") if d["metadata"]["name"] == "c1-bedrock-provider-role")
+    policy = json.loads(role["spec"]["forProvider"]["inlinePolicy"][0]["policy"])["Statement"]
+    assert _sid(policy, "UseGuardrailProfile")["Resource"] == [arn]
 def test_classic_tier_in_an_eu_region_renders_without_a_profile():
     docs = render("crossplane-agentcore", *ON, *EU, "--set", "guardrails.tier=CLASSIC")
     for g in of_kind(docs, "Guardrail"):

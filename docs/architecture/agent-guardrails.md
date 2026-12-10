@@ -1603,7 +1603,9 @@ describes its prompt-attack detection as more robust. The higher denied-topic
 quota is documented for the Regions in the quota table, so check the Region you
 run in. The chart derives the profile ID from the Region (`us.guardrail.v1:0` for
 the four US Regions) and fails at render in any other Region until
-`guardrails.crossRegion.profileId` is set or the tier is `CLASSIC`.
+`guardrails.crossRegion.profileId` is set or the tier is `CLASSIC`. The `Guardrail`
+object carries the profile as an ARN, because provider-aws-bedrock rejects the plain ID
+(the Bedrock API accepts either).
 So a profile with content filters is capped at **200 text units per second**
 for the whole account in that Region. A 20,000-character multi-turn request is
 20 text units, which means roughly **10 guarded model calls per second across
