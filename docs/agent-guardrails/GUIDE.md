@@ -161,7 +161,7 @@ cluster name come from cluster-secret annotations):
 
 | Piece | Where |
 |---|---|
-| `provider-aws-bedrock` pinned at v2.9.0 (the first with `GuardrailVersion`), its ServiceAccount, `DeploymentRuntimeConfig`, Pod Identity role and association. The role is limited to guardrails tagged for this cluster | `crossplane-agentcore` |
+| `provider-aws-bedrock` pinned at v2.9.0 (the first with `GuardrailVersion`), its ServiceAccount, `DeploymentRuntimeConfig`, Pod Identity role and association. Writes are limited to guardrails tagged for this cluster. The reads `GetGuardrail`, `ListTagsForResource` and `ListGuardrails` sit in one statement on `guardrail/*` with no tag condition, because the first `GetGuardrail` targets a guardrail that does not exist yet | `crossplane-agentcore` |
 | `Guardrail` and `GuardrailVersion` per profile, tagged with the cluster | `crossplane-agentcore` |
 | IAM role and Pod Identity association for the gateway proxy ServiceAccount, allowing only `bedrock:ApplyGuardrail` on `guardrail/*` in the account and Region with a cluster tag condition, plus the cross-Region guardrail profile | `agent-gateway` |
 | The `llm` AI backend (custom provider, `Completions`, aimed at Bifrost), one `HTTPRoute` and access policy per profile, one `promptGuard` policy per profile | `agent-gateway` |
