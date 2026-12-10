@@ -10,8 +10,8 @@
 
   Tag scoping. Update, Delete, CreateGuardrailVersion, TagResource and UntagResource list the
   guardrail resource type with aws:ResourceTag, so they carry that condition. The reads are
-  the exception (see the ReadGuardrails statement below). CreateGuardrail lists no guardrail resource type, so it sits on "*" with
-  an aws:RequestTag condition. A Deny stops the cluster tag from being removed, so a
+  the exception (see the ReadGuardrailsWithoutTagCondition statement below). CreateGuardrail
+  lists no guardrail resource type, so it sits on "*" with an aws:RequestTag condition. A Deny stops the cluster tag from being removed, so a
   guardrail cannot be untagged out of scope. bedrock:TagResource is needed to create a
   tagged guardrail, and how the create-time tag call meets the ResourceTag condition is not
   documented. The live test checks it. Do not add an unconditioned TagResource to work
@@ -36,12 +36,13 @@
 {{- /* Reads carry no tag condition. The provider's first call is GetGuardrail on a name that
        does not exist yet, and a nonexistent resource has no tag, so a tag condition makes
        AWS answer AccessDenied and the provider never reaches CreateGuardrail (found in the
-       live install). These actions only read: GetGuardrail on guardrail/* in this account
-       and Region, ListTagsForResource on the same guardrail ARN. ListGuardrails takes no
-       guardrail ID and sits in its own statement on "*" at the end. */}}
+       live install). One statement holds the three read actions. Per the Service Authorization
+       Reference for Amazon Bedrock, GetGuardrail and ListTagsForResource take the guardrail
+       resource type and ListGuardrails lists it as an optional resource type, so all three
+       sit on guardrail/* in this account and Region. */}}
 {{- $statements := list
       (dict "Sid" "ReadGuardrailsWithoutTagCondition" "Effect" "Allow"
-        "Action" (list "bedrock:GetGuardrail" "bedrock:ListTagsForResource")
+        "Action" (list "bedrock:GetGuardrail" "bedrock:ListGuardrails" "bedrock:ListTagsForResource")
         "Resource" (list $guardrailArn))
       (dict "Sid" "ManageClusterGuardrails" "Effect" "Allow"
         "Action" (list "bedrock:UpdateGuardrail" "bedrock:DeleteGuardrail" "bedrock:CreateGuardrailVersion" "bedrock:TagResource" "bedrock:UntagResource")
@@ -63,9 +64,6 @@
       "Action" (list "bedrock:UntagResource")
       "Resource" (list $guardrailArn)
       "Condition" (dict "ForAnyValue:StringEquals" (dict "aws:TagKeys" (list $tagKey)))) }}
-{{- /* ListGuardrails is a list action that the provider calls without a guardrail ID, so it
-       gets its own statement on "*". It returns names and ARNs only. */}}
-{{- $statements = append $statements (dict "Sid" "ListGuardrails" "Effect" "Allow" "Action" (list "bedrock:ListGuardrails") "Resource" "*") }}
 {{- $policy := dict "Version" "2012-10-17" "Statement" $statements }}
 apiVersion: v1
 kind: ServiceAccount

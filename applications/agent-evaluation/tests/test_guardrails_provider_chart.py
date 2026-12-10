@@ -55,7 +55,7 @@ def test_provider_policy_is_scoped():
         for action in st["Action"]:
             assert action != "bedrock:*" and not action.endswith(":*")
             seen.add(action)
-        if st["Sid"] in ("CreateClusterGuardrail", "ListGuardrails"):
+        if st["Sid"] == "CreateClusterGuardrail":
             assert st["Resource"] == "*"
             continue
         assert all(r.startswith("arn:aws:bedrock:us-west-2:111122223333:guardrail") for r in st["Resource"])
@@ -79,12 +79,10 @@ def test_reads_are_not_tag_conditioned_and_scoped_to_guardrails():
     # A nonexistent guardrail has no tag, so a tag condition on a read gives AccessDenied.
     st = _sid(_policy(), "ReadGuardrailsWithoutTagCondition")
     assert st["Effect"] == "Allow"
-    assert set(st["Action"]) == {"bedrock:GetGuardrail", "bedrock:ListTagsForResource"}
+    assert set(st["Action"]) == {"bedrock:GetGuardrail", "bedrock:ListGuardrails", "bedrock:ListTagsForResource"}
     assert st["Resource"] == ["arn:aws:bedrock:us-west-2:111122223333:guardrail/*"]
     assert "Condition" not in st
-    lst = _sid(_policy(), "ListGuardrails")
-    assert lst["Action"] == ["bedrock:ListGuardrails"] and lst["Resource"] == "*"
-    assert "Condition" not in lst
+    assert not [x for x in _policy() if x["Sid"] == "ListGuardrails"]
 def test_only_the_three_reads_are_unconditioned_on_guardrails():
     reads = {"bedrock:GetGuardrail", "bedrock:ListGuardrails", "bedrock:ListTagsForResource"}
     for st in _policy():
