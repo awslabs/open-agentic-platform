@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""Analyze step of the attribution pipeline.
+
+Resolves the application dependency tree of one component and writes, in a work
+directory:
+
+  analyzer-result.json  subset of the ORT analyzer result format
+  src/<type>/<namespace>/<name>/<version>/  licence files, ORT downloader layout
+  extras.json           components the image ships outside that tree
+  meta.json             base image of the final stage, read from the Dockerfile
+
+The renderer (attribution/render.py) reads only these files, so ORT can replace
+this script without changes to the renderer.
+
+Usage: scan.py <repo_root> <component> <work_dir>
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+from email.parser import Parser
+from pathlib import Path
+
+LICENSE_FILE_RE = re.compile(r"^(LICEN[CS]E|COPYING|NOTICE)([.\-_].*)?$", re.IGNORECASE)
+
+# Trove classifiers seen in Python metadata, mapped to SPDX identifiers. Used only
+# when a package declares neither License-Expression nor a short License field.
+CLASSIFIER_SPDX = {
+    "License :: OSI Approved :: Apache Software License": "Apache-2.0",
+    "License :: OSI Approved :: MIT License": "MIT",
+    "License :: OSI Approved :: BSD License": "BSD",
+    "License :: OSI Approved :: ISC License (ISCL)": "ISC",
+    "License :: OSI Approved :: Python Software Foundation License": "PSF-2.0",
+    "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)": "MPL-2.0",
+    "License :: OSI Approved :: GNU Lesser General Public License v2 or later (LGPLv2+)": "LGPL-2.0-or-later",
+    "License :: OSI Approved :: GNU Lesser General Public License v3 (LGPLv3)": "LGPL-3.0-only",
+    "License :: Public Domain": "LicenseRef-Public-Domain",
+    "License :: OSI Approved :: The Unlicense (Unlicense)": "Unlicense",
+}
+
+
+def die(msg: str) -> None:
+    print(f"scan.py: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def run(cmd: list[str], cwd: Path | None = None) -> None:
+    print("+ " + " ".join(cmd), file=sys.stderr)
+    result = subprocess.run(cmd, cwd=cwd)
+    if result.returncode != 0:
+        die(f"command failed with exit code {result.returncode}: {' '.join(cmd)}")
+
+
+def normalize_pypi(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+# --------------------------------------------------------------------------- Dockerfile
+
+
+def dockerfile_stages(dockerfile: Path) -> list[str]:
+    """Return the image reference of every FROM line, in order."""
+    images = []
+    for line in dockerfile.read_text().splitlines():
+        m = re.match(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)", line, re.IGNORECASE)
+        if m:
+            images.append(m.group(1))
+    if not images:
+        die(f"no FROM line in {dockerfile}")
+    return images
+
+
+def dockerfile_arg(dockerfile: Path, name: str) -> str:
+    m = re.search(rf"^\s*ARG\s+{re.escape(name)}=(\S+)", dockerfile.read_text(), re.MULTILINE)
+    if not m:
+        die(f"ARG {name} with a default value not found in {dockerfile}")
+    return m.group(1).strip("\"'")
+
+
+def builder_uv_version(dockerfile: Path) -> str:
+    for image in dockerfile_stages(dockerfile):
+        m = re.match(r"^ghcr\.io/astral-sh/uv:(\d+\.\d+\.\d+)", image)
+        if m:
+            return m.group(1)
+    die(f"no ghcr.io/astral-sh/uv:<version> stage in {dockerfile}")
+    return ""  # unreachable
+
+
+# --------------------------------------------------------------------------- helpers
+
+
+def copy_license_files(files: list[tuple[Path, str]], dest: Path) -> None:
+    """Copy (source, relative name) pairs into dest, creating it only if needed."""
+    for src, rel in files:
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, target)
+
+
+def ort_package(pkg_type: str, namespace: str, name: str, version: str,
+                license_expr: str | None, homepage: str, vcs: str) -> dict:
+    return {
+        "id": f"{pkg_type}:{namespace}:{name}:{version}",
+        "homepage_url": homepage or "",
+        "source_artifact": {"url": ""},
+        "vcs_processed": {"url": vcs or ""},
+        "declared_licenses_processed": (
+            {"spdx_expression": license_expr} if license_expr else {}
+        ),
+    }
+
+
+# --------------------------------------------------------------------------- Python
+
+
+def python_license(meta) -> str | None:
+    expr = meta.get("License-Expression")
+    if expr:
+        return expr.strip()
+    lic = (meta.get("License") or "").strip()
+    if lic and "\n" not in lic and len(lic) <= 60 and lic.upper() != "UNKNOWN":
+        return lic
+    spdx = sorted({CLASSIFIER_SPDX[c] for c in meta.get_all("Classifier") or []
+                   if c in CLASSIFIER_SPDX})
+    if spdx:
+        return " OR ".join(spdx) if len(spdx) > 1 else spdx[0]
+    return None
+
+
+def python_urls(meta) -> tuple[str, str]:
+    homepage = meta.get("Home-page") or ""
+    vcs = ""
+    for entry in meta.get_all("Project-URL") or []:
+        label, _, url = entry.partition(",")
+        label = label.strip().lower()
+        url = url.strip()
+        if not homepage and label in ("homepage", "home", "documentation"):
+            homepage = url
+        if not vcs and label in ("source", "source code", "repository", "code", "github"):
+            vcs = url
+    return homepage, vcs
+
+
+def scan_site_packages(site: Path, work: Path, skip: set[str]) -> list[dict]:
+    packages = []
+    for dist_info in sorted(site.glob("*.dist-info")):
+        meta = Parser().parsestr((dist_info / "METADATA").read_text(encoding="utf-8"))
+        name, version = meta["Name"], meta["Version"]
+        if normalize_pypi(name) in skip:
+            continue
+        files = []
+        for path in sorted(dist_info.rglob("*")):
+            if path.is_file() and (
+                "licenses" in path.relative_to(dist_info).parts
+                or LICENSE_FILE_RE.match(path.name)
+            ):
+                files.append((path, str(path.relative_to(dist_info))))
+        copy_license_files(files, work / "src" / "PyPI" / "unknown" / name / version)
+        homepage, vcs = python_urls(meta)
+        packages.append(ort_package("PyPI", "", name, version, python_license(meta),
+                                    homepage, vcs))
+    return packages
+
+
+def uv_install(target: Path, python_version: str, extra_args: list[str],
+               requirement: str) -> None:
+    run(["uv", "pip", "install", "--quiet", "--target", str(target),
+         "--python", python_version, "--python-platform", "linux",
+         *extra_args, requirement])
+
+
+def analyze_python_uv(repo: Path, comp: dict, work: Path) -> tuple[list[dict], list[dict]]:
+    app = repo / comp["path"]
+    pyproject = (app / "pyproject.toml").read_text()
+    m = re.search(r'^name\s*=\s*"([^"]+)"', pyproject, re.MULTILINE)
+    if not m:
+        die(f"project name not found in {app / 'pyproject.toml'}")
+    own_name = normalize_pypi(m.group(1))
+
+    site = work / "site-packages"
+    uv_install(site, comp["python_version"], comp.get("uv_install_args", []), str(app))
+    packages = scan_site_packages(site, work, {own_name})
+
+    extras = []
+    for extra in comp.get("extras", []):
+        if extra["kind"] == "pypi":
+            if extra["version_from"] != "builder-image-tag":
+                die(f"unsupported version_from: {extra['version_from']}")
+            version = builder_uv_version(app / "Dockerfile")
+            extra_site = work / f"extra-{extra['name']}"
+            uv_install(extra_site, comp["python_version"], [],
+                       f"{extra['name']}=={version}")
+            pkgs = [p for p in scan_site_packages(extra_site, work, set())
+                    if normalize_pypi(p["id"].split(":")[2]) == normalize_pypi(extra["name"])]
+            extras.append({"name": extra["name"], "note": extra["note"], "packages": pkgs})
+        elif extra["kind"] == "static":
+            extras.append({k: extra[k] for k in ("name", "version", "license", "url", "note")})
+        else:
+            die(f"unsupported extra kind for python-uv: {extra['kind']}")
+    return packages, extras
+
+
+# --------------------------------------------------------------------------- npm
+
+
+def npm_name_from_key(key: str) -> str:
+    return key.rsplit("node_modules/", 1)[-1]
+
+
+def npm_split(name: str) -> tuple[str, str]:
+    if name.startswith("@"):
+        scope, _, base = name.partition("/")
+        return scope, base
+    return "", name
+
+
+def npm_urls(pkg_json: dict) -> tuple[str, str]:
+    homepage = pkg_json.get("homepage") or ""
+    repo = pkg_json.get("repository") or ""
+    if isinstance(repo, dict):
+        repo = repo.get("url") or ""
+    return homepage, repo
+
+
+def scan_npm_tree(project: Path, work: Path) -> list[dict]:
+    """Read the lockfile of an installed project; licence files from node_modules."""
+    lock = json.loads((project / "package-lock.json").read_text())
+    if lock.get("lockfileVersion", 0) < 2:
+        die(f"{project / 'package-lock.json'}: lockfileVersion 2 or later is required")
+    seen = {}
+    for key, entry in sorted(lock["packages"].items()):
+        if not key or entry.get("dev") or entry.get("link"):
+            continue
+        name = entry.get("name") or npm_name_from_key(key)
+        version = entry["version"]
+        if (name, version) in seen:
+            continue
+        pkg_dir = project / key
+        pkg_json = {}
+        if (pkg_dir / "package.json").is_file():
+            pkg_json = json.loads((pkg_dir / "package.json").read_text())
+        files = [(p, p.name) for p in sorted(pkg_dir.iterdir())
+                 if p.is_file() and LICENSE_FILE_RE.match(p.name)] if pkg_dir.is_dir() else []
+        namespace, base = npm_split(name)
+        copy_license_files(files, work / "src" / "NPM" / (namespace or "unknown") / base / version)
+        homepage, vcs = npm_urls(pkg_json)
+        seen[(name, version)] = ort_package("NPM", namespace, base, version,
+                                            entry.get("license"), homepage, vcs)
+    return [seen[k] for k in sorted(seen)]
+
+
+def analyze_npm(repo: Path, comp: dict, work: Path) -> tuple[list[dict], list[dict]]:
+    app = repo / comp["path"]
+    project = work / "npm-app"
+    project.mkdir(parents=True)
+    for name in ("package.json", "package-lock.json"):
+        shutil.copyfile(app / name, project / name)
+    run(["npm", "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund",
+         "--loglevel=error"], cwd=project)
+    packages = scan_npm_tree(project, work)
+
+    extras = []
+    for extra in comp.get("extras", []):
+        if extra["kind"] != "npm-global":
+            die(f"unsupported extra kind for npm: {extra['kind']}")
+        prefix, _, arg = extra["version_from"].partition(":")
+        if prefix != "dockerfile-arg":
+            die(f"unsupported version_from: {extra['version_from']}")
+        version = dockerfile_arg(app / "Dockerfile", arg)
+        gproj = work / f"extra-{extra['name']}"
+        gproj.mkdir(parents=True)
+        (gproj / "package.json").write_text(json.dumps(
+            {"name": "attribution-extra", "private": True,
+             "dependencies": {extra["name"]: version}}))
+        run(["npm", "install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund",
+             "--loglevel=error"], cwd=gproj)
+        extras.append({"name": f"{extra['name']}@{version}", "note": extra["note"],
+                       "packages": scan_npm_tree(gproj, work)})
+    return packages, extras
+
+
+# --------------------------------------------------------------------------- main
+
+ANALYZERS = {"python-uv": analyze_python_uv, "npm": analyze_npm}
+
+
+def main() -> None:
+    if len(sys.argv) != 4:
+        die("usage: scan.py <repo_root> <component> <work_dir>")
+    repo, component, work = Path(sys.argv[1]).resolve(), sys.argv[2], Path(sys.argv[3])
+    components = json.loads((repo / "oss" / "components.json").read_text())
+    if component not in components:
+        die(f"unknown component '{component}'; known: {', '.join(sorted(components))}")
+    comp = components[component]
+    if comp["ecosystem"] not in ANALYZERS:
+        die(f"unsupported ecosystem: {comp['ecosystem']}")
+    if work.exists() and any(work.iterdir()):
+        die(f"work directory {work} is not empty")
+    work.mkdir(parents=True, exist_ok=True)
+
+    packages, extras = ANALYZERS[comp["ecosystem"]](repo, comp, work)
+
+    stages = dockerfile_stages(repo / comp["path"] / "Dockerfile")
+    (work / "analyzer-result.json").write_text(json.dumps(
+        {"analyzer": {"result": {"packages": packages}}}, indent=2, sort_keys=True))
+    (work / "extras.json").write_text(json.dumps(extras, indent=2, sort_keys=True))
+    (work / "meta.json").write_text(json.dumps(
+        {"component": component, "path": comp["path"], "base_image": stages[-1],
+         "ecosystem": comp["ecosystem"]}, indent=2, sort_keys=True))
+    print(f"scan.py: {len(packages)} packages, {len(extras)} extra components", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
