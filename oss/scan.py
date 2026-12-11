@@ -43,6 +43,19 @@ CLASSIFIER_SPDX = {
 }
 
 
+# Free-text licence names seen in package metadata, mapped to SPDX identifiers.
+# This mirrors the declared-licence mapping that the ORT analyzer applies.
+DECLARED_SPDX = {
+    "Apache 2.0": "Apache-2.0",
+    "Apache License 2.0": "Apache-2.0",
+    "Apache License, Version 2.0": "Apache-2.0",
+    "Apache Software License": "Apache-2.0",
+    "MIT License": "MIT",
+    "3-Clause BSD License": "BSD-3-Clause",
+    "BSD 3-Clause License": "BSD-3-Clause",
+}
+
+
 def die(msg: str) -> None:
     print(f"scan.py: {msg}", file=sys.stderr)
     sys.exit(1)
@@ -103,6 +116,8 @@ def copy_license_files(files: list[tuple[Path, str]], dest: Path) -> None:
 
 def ort_package(pkg_type: str, namespace: str, name: str, version: str,
                 license_expr: str | None, homepage: str, vcs: str) -> dict:
+    if license_expr:
+        license_expr = DECLARED_SPDX.get(license_expr, license_expr)
     return {
         "id": f"{pkg_type}:{namespace}:{name}:{version}",
         "homepage_url": homepage or "",
@@ -283,6 +298,28 @@ def analyze_npm(repo: Path, comp: dict, work: Path) -> tuple[list[dict], list[di
     return packages, extras
 
 
+# --------------------------------------------------------------------------- curations
+
+
+def load_curations(path: Path) -> dict[str, dict]:
+    """Read oss/ort/curations.yml (ORT package curation format)."""
+    if not path.is_file():
+        return {}
+    import yaml  # provided by run.sh through `uv run --with pyyaml`
+    entries = yaml.safe_load(path.read_text()) or []
+    return {e["id"]: e["curations"] for e in entries}
+
+
+def apply_curations(packages: list[dict], curations: dict[str, dict]) -> set[str]:
+    used = set()
+    for pkg in packages:
+        cur = curations.get(pkg["id"])
+        if cur and cur.get("concluded_license"):
+            pkg["concluded_license"] = cur["concluded_license"]
+            used.add(pkg["id"])
+    return used
+
+
 # --------------------------------------------------------------------------- main
 
 ANALYZERS = {"python-uv": analyze_python_uv, "npm": analyze_npm}
@@ -303,6 +340,10 @@ def main() -> None:
     work.mkdir(parents=True, exist_ok=True)
 
     packages, extras = ANALYZERS[comp["ecosystem"]](repo, comp, work)
+    curations = load_curations(repo / "oss" / "ort" / "curations.yml")
+    apply_curations(packages, curations)
+    for extra in extras:
+        apply_curations(extra.get("packages", []), curations)
 
     stages = dockerfile_stages(repo / comp["path"] / "Dockerfile")
     (work / "analyzer-result.json").write_text(json.dumps(

@@ -65,7 +65,8 @@ parse_params() {
 # Analyze step: writes analyzer-result.json, src/ and extras.json into $2.
 # This is the only function to replace in order to run ORT instead of scan.py.
 analyze() {
-  python3 "$script_dir/scan.py" "$repo_root" "$1" "$2"
+  uv run --quiet --no-project --with pyyaml==6.0.2 \
+    python3 "$script_dir/scan.py" "$repo_root" "$1" "$2"
 }
 
 render() {

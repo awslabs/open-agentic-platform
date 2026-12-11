@@ -5,9 +5,10 @@
 # Ported from oss/attribution/src/main.ts in aws-containers/retail-store-sample-app
 # (https://github.com/aws-containers/retail-store-sample-app), licensed MIT-0.
 # Kept from that file: the analyzer-result.json input, the package id parsing, the
-# src/<type>/<namespace>/<name>/<version>/ lookup, the licence file name patterns
-# and the per-package section layout. Changed here: Python standard library instead
-# of TypeScript and npm packages; no licence text fetched over the network (a package
+# src/<type>/<namespace>/<name>/<version>/ lookup, concluded licence before declared
+# licence, and the per-package section layout. Changed here: Python standard library
+# instead of TypeScript and npm packages; every licence file of a package is included,
+# not only the first match; no licence text fetched over the network (a package
 # without a licence file gets a link to its SPDX licence page instead), so the output
 # depends only on the input files; stable sort order; a scope header, a summary table
 # and a section for components shipped outside the package manager tree.
@@ -21,14 +22,9 @@ import re
 import sys
 from pathlib import Path
 
-LICENSE_RE = re.compile(r"^(LICENSE|LICENCE)($|\.md|\.txt)", re.IGNORECASE)
+LICENSE_RE = re.compile(r"^(LICENSE|LICENCE|COPYING)([.\-_].*)?$", re.IGNORECASE)
 NOTICE_RE = re.compile(r"^NOTICE($|\.md|\.txt)", re.IGNORECASE)
 ECOSYSTEM_LABEL = {"python-uv": "PyPI", "npm": "npm"}
-
-
-def license_specific_re(license_name: str) -> re.Pattern:
-    return re.compile(
-        rf"^(LICENSE|LICENCE)([.\-]{re.escape(license_name)})(\.md|\.txt)?", re.IGNORECASE)
 
 
 def parse_id(pkg_id: str) -> tuple[str, str, str, str]:
@@ -52,16 +48,16 @@ def read_text(path: Path) -> str:
     return "\n".join(line.rstrip() for line in text.split("\n")).strip("\n")
 
 
-def find_license_files(pkg_dir: Path, lic: str | None) -> list[Path]:
-    """Licence files first (a licence-specific file wins, as upstream), then NOTICE."""
+def find_license_files(pkg_dir: Path) -> list[Path]:
+    """Every licence file of the package (LICENSE, LICENSE-MIT, ...), then NOTICE.
+
+    Upstream keeps only the first file matching the declared licence. A package
+    with LICENSE-APACHE and LICENSE-MIT is listed here with both texts.
+    """
     if not pkg_dir.is_dir():
         return []
     files = sorted(p for p in pkg_dir.rglob("*") if p.is_file())
-    chosen = []
-    if lic:
-        chosen = [p for p in files if license_specific_re(lic).match(p.name)][:1]
-    if not chosen:
-        chosen = [p for p in files if LICENSE_RE.match(p.name)]
+    chosen = [p for p in files if LICENSE_RE.match(p.name)]
     if not chosen:
         # Files recorded under a dist-info licenses/ directory, or COPYING etc.
         chosen = [p for p in files if not NOTICE_RE.match(p.name)]
@@ -85,10 +81,15 @@ def package_section(pkg: dict, src: Path) -> tuple[dict, str]:
     lic = license_name(pkg)
     url = pkg.get("homepage_url") or pkg.get("vcs_processed", {}).get("url") or ""
     pkg_dir = src / pkg_type / (namespace or "unknown") / name / version
-    files = find_license_files(pkg_dir, lic)
+    files = find_license_files(pkg_dir)
 
     out = ["----", "", f"### {shown} @{version}" + (f" - {url}" if url else ""), ""]
-    out.append(f"Declared licence: `{lic or 'not declared'}`")
+    declared = pkg.get("declared_licenses_processed", {}).get("spdx_expression")
+    out.append(f"Declared licence: `{declared or 'not declared'}`")
+    if pkg.get("concluded_license"):
+        out.append("")
+        out.append(f"Concluded licence: `{pkg['concluded_license']}` "
+                   "(curated in `oss/ort/curations.yml`)")
     out.append("")
     if files:
         for path in files:

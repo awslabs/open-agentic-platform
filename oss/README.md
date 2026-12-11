@@ -20,8 +20,8 @@ bash oss/run.sh -s browser-mcp
 bash oss/run.sh -a            # every component in oss/components.json
 ```
 
-Requirements: `python3` (3.9 or later), `uv`, `node` and `npm`, and network access to
-PyPI and the npm registry. No JVM and no container runtime are needed.
+Requirements: `python3`, `uv`, `node` and `npm`, and network access to PyPI and the
+npm registry. No JVM and no container runtime are needed.
 
 ## How it works
 
@@ -43,6 +43,10 @@ The analyzer per ecosystem:
 |---|---|---|
 | Python (`uv`) | `uv pip install --target` of the component's `pyproject.toml`, with the same flags as its Dockerfile | `*.dist-info/METADATA` and the licence files in each `*.dist-info` |
 | npm | `package-lock.json`, runtime entries only (`dev` entries dropped) | `license` field of the lockfile, licence files from `npm ci --omit=dev --ignore-scripts` |
+
+Free-text licence names such as `Apache 2.0` are mapped to SPDX identifiers in
+`scan.py`. When a package's metadata has no usable licence value, add a curation to
+`ort/curations.yml` (ORT package curation format) with the file that supports it.
 
 ### Swapping in ORT
 
