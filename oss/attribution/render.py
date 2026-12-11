@@ -126,8 +126,10 @@ def summary_table(rows: list[dict]) -> str:
 
 def os_layer_note(base_image: str) -> str:
     note = (f"The final stage of the Dockerfile is based on `{base_image}`. The operating "
-            "system packages of that base image are not listed in this document: they ship "
-            "their own licence notices inside the image.")
+            "system packages of that base image, installed by its distribution's package "
+            "manager, are not listed in this document: they ship their own licence notices "
+            "inside the image. Runtimes that the base image installs outside the package "
+            "manager are listed under Additional components.")
     if re.search(r"bookworm|bullseye|trixie|debian", base_image):
         note += (" On this Debian-based image the notice of each package is in "
                  "`/usr/share/doc/<package>/copyright`.")
