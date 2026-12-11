@@ -1,0 +1,44 @@
+{
+  "strands-agent-base": {
+    "path": "applications/strands-agent-base",
+    "ecosystem": "python-uv",
+    "uv_install_args": ["--prerelease=allow"],
+    "python_version": "3.13",
+    "extras": [
+      {
+        "kind": "pypi",
+        "name": "uv",
+        "version_from": "builder-image-tag",
+        "note": "The `uv` and `uvx` binaries, copied from the builder stage by `COPY --from=builder /usr/local/bin /usr/local/bin`. The licence files come from the `uv` wheel of the same version on PyPI."
+      },
+      {
+        "kind": "static",
+        "name": "CPython",
+        "version": "3.13 (patch release of the builder image)",
+        "license": "PSF-2.0",
+        "url": "https://docs.python.org/3.13/license.html",
+        "note": "The Python interpreter binaries in `/usr/local/bin`, also copied from the builder stage."
+      },
+      {
+        "kind": "static",
+        "name": "pip",
+        "version": "as bundled by the builder image",
+        "license": "MIT",
+        "url": "https://github.com/pypa/pip/blob/main/LICENSE.txt",
+        "note": "Part of the builder image's `site-packages`, which the Dockerfile copies into the final image."
+      }
+    ]
+  },
+  "browser-mcp": {
+    "path": "applications/browser-mcp",
+    "ecosystem": "npm",
+    "extras": [
+      {
+        "kind": "npm-global",
+        "name": "chrome-devtools-mcp",
+        "version_from": "dockerfile-arg:CDP_MCP_VERSION",
+        "note": "Installed with `npm install -g` in the Dockerfile. Its dependency tree is resolved by npm at generation time and listed with it."
+      }
+    ]
+  }
+}
