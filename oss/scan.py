@@ -130,6 +130,11 @@ def ort_package(pkg_type: str, namespace: str, name: str, version: str,
     }
 
 
+def static_extra(extra: dict) -> dict:
+    """A component described in components.json, with a link to its licence text."""
+    return {k: extra[k] for k in ("name", "version", "license", "url", "note")}
+
+
 # --------------------------------------------------------------------------- Python
 
 
@@ -214,7 +219,7 @@ def analyze_python_uv(repo: Path, comp: dict, work: Path) -> tuple[list[dict], l
                     if normalize_pypi(p["id"].split(":")[2]) == normalize_pypi(extra["name"])]
             extras.append({"name": extra["name"], "note": extra["note"], "packages": pkgs})
         elif extra["kind"] == "static":
-            extras.append({k: extra[k] for k in ("name", "version", "license", "url", "note")})
+            extras.append(static_extra(extra))
         else:
             die(f"unsupported extra kind for python-uv: {extra['kind']}")
     return packages, extras
@@ -288,6 +293,9 @@ def analyze_npm(repo: Path, comp: dict, work: Path) -> tuple[list[dict], list[di
 
     extras = []
     for extra in comp.get("extras", []):
+        if extra["kind"] == "static":
+            extras.append(static_extra(extra))
+            continue
         if extra["kind"] != "npm-global":
             die(f"unsupported extra kind for npm: {extra['kind']}")
         prefix, _, arg = extra["version_from"].partition(":")

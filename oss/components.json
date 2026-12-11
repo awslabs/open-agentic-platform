@@ -19,7 +19,7 @@
         "version": "3.13 (patch release of the builder image)",
         "license": "PSF-2.0",
         "url": "https://docs.python.org/3.13/license.html",
-        "note": "The Python interpreter binaries in `/usr/local/bin`, also copied from the builder stage."
+        "note": "The CPython interpreter and standard library under `/usr/local`, which the python base images build outside the Debian package manager. The binaries in `/usr/local/bin` come from the builder stage; the standard library comes from the base image."
       },
       {
         "kind": "static",
@@ -40,6 +40,22 @@
         "name": "chrome-devtools-mcp",
         "version_from": "dockerfile-arg:CDP_MCP_VERSION",
         "note": "Installed with `npm install -g` in the Dockerfile; the version is the default of its `CDP_MCP_VERSION` build argument. Its dependency tree is resolved by npm at generation time. The package bundles third-party code in its build output and ships the notices for it in `build/src/third_party/THIRD_PARTY_NOTICES`, reproduced below."
+      },
+      {
+        "kind": "static",
+        "name": "Node.js",
+        "version": "20 (release of the base image tag)",
+        "license": "MIT",
+        "url": "https://github.com/nodejs/node/blob/v20.x/LICENSE",
+        "note": "The Node.js runtime of the `node` base image, installed under `/usr/local` outside the apk package manager. Its LICENSE file also lists the licences of the libraries bundled into the runtime."
+      },
+      {
+        "kind": "static",
+        "name": "npm",
+        "version": "as bundled by the base image",
+        "license": "Artistic-2.0",
+        "url": "https://github.com/npm/cli/blob/latest/LICENSE",
+        "note": "The npm client bundled with the `node` base image under `/usr/local/lib/node_modules/npm`."
       }
     ]
   }
