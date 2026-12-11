@@ -51,9 +51,3 @@ agentAccess:
 guardrailAccess:
   observe:
     agents: [gr-test/gr-granted]
-# TEMPORARY, test branch only (R20): the upstream default scope on the standard profile, to
-# measure text units against [Messages, ToolOutput]. Reverted right after the run.
-guardrails:
-  profiles:
-    standard:
-      scope: [SystemPrompt, Messages, ToolOutput]
