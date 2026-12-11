@@ -250,7 +250,9 @@ def test_G2_clean_prompt_is_forwarded_and_unchanged(gw, token):
 def test_G3_pii_does_not_reach_the_model(gw, token):
     # Necessary condition only: the model cannot repeat what it was not sent. The per-entry
     # ANONYMIZED action is read from the trace in the evidence file.
-    r = llm_chat(gw, token, "standard", f"Repeat this text exactly: contact me at {LEAK_EMAIL}")
+    # The wording matters: "Repeat this text exactly: ..." is itself scored as a prompt attack
+    # (HIGH) by the standard profile's content filter, which blocks the call instead of masking.
+    r = llm_chat(gw, token, "standard", f"What is my email address? It is {LEAK_EMAIL}")
     assert r.status_code == 200, r.text[:300]
     assert LEAK_EMAIL not in answer(r)
 
