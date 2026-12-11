@@ -26,6 +26,7 @@ from email.parser import Parser
 from pathlib import Path
 
 LICENSE_FILE_RE = re.compile(r"^(LICEN[CS]E|COPYING|NOTICE)([.\-_].*)?$", re.IGNORECASE)
+THIRD_PARTY_RE = re.compile(r"^THIRD[_-]?PARTY[_-]?NOTICES?(\..*)?$", re.IGNORECASE)
 
 # Trove classifiers seen in Python metadata, mapped to SPDX identifiers. Used only
 # when a package declares neither License-Expression nor a short License field.
@@ -258,8 +259,15 @@ def scan_npm_tree(project: Path, work: Path) -> list[dict]:
         pkg_json = {}
         if (pkg_dir / "package.json").is_file():
             pkg_json = json.loads((pkg_dir / "package.json").read_text())
-        files = [(p, p.name) for p in sorted(pkg_dir.iterdir())
-                 if p.is_file() and LICENSE_FILE_RE.match(p.name)] if pkg_dir.is_dir() else []
+        files = []
+        if pkg_dir.is_dir():
+            files = [(p, p.name) for p in sorted(pkg_dir.iterdir())
+                     if p.is_file() and LICENSE_FILE_RE.match(p.name)]
+            # Notices for third-party code bundled into the package's own build
+            # output, outside its own nested node_modules.
+            files += [(p, str(p.relative_to(pkg_dir))) for p in sorted(pkg_dir.rglob("*"))
+                      if p.is_file() and THIRD_PARTY_RE.match(p.name)
+                      and "node_modules" not in p.relative_to(pkg_dir).parts]
         namespace, base = npm_split(name)
         copy_license_files(files, work / "src" / "NPM" / (namespace or "unknown") / base / version)
         homepage, vcs = npm_urls(pkg_json)

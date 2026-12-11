@@ -2,14 +2,16 @@
   "strands-agent-base": {
     "path": "applications/strands-agent-base",
     "ecosystem": "python-uv",
-    "uv_install_args": ["--prerelease=allow"],
+    "uv_install_args": [
+      "--prerelease=allow"
+    ],
     "python_version": "3.13",
     "extras": [
       {
         "kind": "pypi",
         "name": "uv",
         "version_from": "builder-image-tag",
-        "note": "The `uv` and `uvx` binaries, copied from the builder stage by `COPY --from=builder /usr/local/bin /usr/local/bin`. The licence files come from the `uv` wheel of the same version on PyPI."
+        "note": "The `uv` and `uvx` binaries, copied from the builder stage by `COPY --from=builder /usr/local/bin /usr/local/bin`. The version is the tag of the builder image. The licence files come from the `uv` wheel of the same version on PyPI; the Rust crates compiled into the binaries are not listed separately."
       },
       {
         "kind": "static",
@@ -37,7 +39,7 @@
         "kind": "npm-global",
         "name": "chrome-devtools-mcp",
         "version_from": "dockerfile-arg:CDP_MCP_VERSION",
-        "note": "Installed with `npm install -g` in the Dockerfile. Its dependency tree is resolved by npm at generation time and listed with it."
+        "note": "Installed with `npm install -g` in the Dockerfile; the version is the default of its `CDP_MCP_VERSION` build argument. Its dependency tree is resolved by npm at generation time. The package bundles third-party code in its build output and ships the notices for it in `build/src/third_party/THIRD_PARTY_NOTICES`, reproduced below."
       }
     ]
   }

@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 LICENSE_RE = re.compile(r"^(LICENSE|LICENCE|COPYING)([.\-_].*)?$", re.IGNORECASE)
-NOTICE_RE = re.compile(r"^NOTICE($|\.md|\.txt)", re.IGNORECASE)
+NOTICE_RE = re.compile(r"^(NOTICE|THIRD[_-]?PARTY[_-]?NOTICES?)($|\..*)", re.IGNORECASE)
 ECOSYSTEM_LABEL = {"python-uv": "PyPI", "npm": "npm"}
 
 
