@@ -100,6 +100,10 @@ vars:
   # sequence). Absent or empty leaves the load balancer unchanged.
   INGRESS_INBOUND_CIDRS:
     sh: yq -o=json -I=0 '.ingressInboundCidrs // []' {{.CONFIG_FILE}}
+  # Optional managed prefix list ids for the same load balancer, ORed with the CIDRs.
+  # Forwarded only when set, same format as above. Absent or empty changes nothing.
+  INGRESS_INBOUND_PREFIX_LISTS:
+    sh: yq -o=json -I=0 '.ingressInboundPrefixLists // []' {{.CONFIG_FILE}}
   # Optional in-cluster overlay (Option A). Point at an in-cluster GitOps repo (e.g.
   # the platform fleet-config) to override OAP addon values without committing to the
   # addon repo. Resolution (agentic:bootstrap): agenticRepo.overlayUrl when set in
@@ -222,6 +226,9 @@ tasks:
         {{- end }}
         {{- if ne .INGRESS_INBOUND_CIDRS "[]" }}
         ingressInboundCidrs: {{.INGRESS_INBOUND_CIDRS}}
+        {{- end }}
+        {{- if ne .INGRESS_INBOUND_PREFIX_LISTS "[]" }}
+        ingressInboundPrefixLists: {{.INGRESS_INBOUND_PREFIX_LISTS}}
         {{- end }}
         # Read by the appmod kind-kro-ack / kind-crossplane providers (url + revision
         # only) and stamped on the hub cluster secret as addons_repo_url /
