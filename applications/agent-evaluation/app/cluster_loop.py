@@ -143,6 +143,12 @@ _SUFFIX_RESERVE_PART = 99
 CATALOG_CONFIGMAP = "agent-evaluation-catalog"
 
 
+def _is_sibling_of(name: str, base: str) -> bool:
+    """True for `<base>-2`, `<base>-3`, ... (RuleGroup.name for part >= 2)."""
+    suffix = name[len(base) + 1 :] if name.startswith(f"{base}-") else ""
+    return suffix.isdigit()
+
+
 def body_bytes(payload: dict) -> int:
     """Size of a rule request body exactly as httpx sends it.
 
@@ -213,8 +219,12 @@ class RuleGroup:
     # which would leave traces arriving in between unscored).
     part: int = 1
 
+    def base_name(self, cluster: str) -> str:
+        """The group's name: part 1's rule name, and the prefix of its siblings."""
+        return rule_name(cluster, self.evaluator, self.judge, self.sampling)
+
     def name(self, cluster: str) -> str:
-        base = rule_name(cluster, self.evaluator, self.judge, self.sampling)
+        base = self.base_name(cluster)
         return base if self.part == 1 else f"{base}-{self.part}"
 
     def payload(self, cluster: str) -> dict:
@@ -484,6 +494,42 @@ class ClusterLoop:
             message,
         )
 
+    def _report_rule_cap(
+        self,
+        base: str,
+        parts: list[RuleGroup],
+        missing: list[RuleGroup],
+        room: int,
+        mine: dict,
+        others: int,
+    ) -> None:
+        """Say that a group was left unchanged because its rules do not fit the cap.
+
+        Reporting the cap is better than letting Langfuse 409 part-way through a
+        pass, and leaving the group untouched is better than applying part of
+        it: agents already in an existing rule keep being scored.
+        """
+        first = parts[0]
+        message = (
+            f"evaluator {first.evaluator_object!r} (judge {first.judge}, sampling "
+            f"{first.sampling}) needs {len(parts)} rule(s) for "
+            f"{sum(len(p.tags) for p in parts)} agents on this cluster, "
+            f"{len(missing)} of them new, but the project's cap of "
+            f"{self._settings.max_active_rules} active rules leaves room for "
+            f"{max(room, 0)} (this cluster owns {len(mine)}, other clusters "
+            f"{others}). Its existing rules were left unchanged, so agents already "
+            "being scored still are; agents not yet in a rule are not scored "
+            "until there is room."
+        )
+        logger.error("%s", message)
+        self._metrics.errors.labels(self._settings.cluster, "rules").inc()
+        self._events.warn(
+            self._settings.namespace,
+            CATALOG_CONFIGMAP,
+            events.REASON_RULE_LIMIT,
+            message,
+        )
+
     # ── applying ──────────────────────────────────────────────────────────
 
     def run_once(self) -> bool:
@@ -573,71 +619,115 @@ class ClusterLoop:
 
         desired = {g.name(cluster): g for g in plan.groups.values()}
 
-        for name, group in sorted(desired.items()):
-            payload = group.payload(cluster)
-            current = mine.get(name)
-            if current is None:
-                if len(mine) + 1 > self._settings.max_active_rules - others:
-                    # Reporting the cap is better than letting Langfuse 409
-                    # part-way through a pass, which would leave some agents
-                    # evaluated and some not with nothing saying why.
-                    ok = False
-                    logger.error(
-                        "not creating rule %s: the project is at its active-rule "
-                        "cap (%d). This cluster owns %d and other clusters own %d.",
-                        name,
-                        self._settings.max_active_rules,
-                        len(mine),
-                        others,
-                    )
-                    self._metrics.errors.labels(cluster, "rules").inc()
-                    continue
+        # A GROUP IS APPLIED WHOLE OR NOT AT ALL.
+        #
+        # Splitting changes an existing rule's agent list: part 1 shrinks to its
+        # first chunk and the rest move to siblings. If part 1 were patched and a
+        # sibling then refused (the project at max_active_rules, or a failed
+        # create), every agent in that sibling would stop being scored, with
+        # nothing but a log line to say so. So each group's missing rules are
+        # counted against the cap up front, created before any of its existing
+        # rules is touched, and the existing rules are patched only once every
+        # sibling exists. A group that cannot be applied whole is left exactly
+        # as it is in Langfuse: agents already scored keep being scored.
+        by_group: dict[str, list[RuleGroup]] = defaultdict(list)
+        for group in plan.groups.values():
+            by_group[group.base_name(cluster)].append(group)
+
+        room = self._settings.max_active_rules - others - len(mine)
+        held: set[str] = set()  # group base names left untouched this pass
+        for base, parts in sorted(by_group.items()):
+            parts.sort(key=lambda g: g.part)
+            missing = [g for g in parts if g.name(cluster) not in mine]
+
+            if len(missing) > room:
+                ok = False
+                held.add(base)
+                self._report_rule_cap(base, parts, missing, room, mine, others)
+                continue
+
+            failed = False
+            for group in missing:
+                name = group.name(cluster)
+                payload = group.payload(cluster)
                 try:
                     self._client.create_evaluation_rule(payload)
-                    mine[name] = payload
-                    logger.info(
-                        "created rule %s (evaluator=%s judge=%s sampling=%s agents=%d)",
-                        name,
-                        group.evaluator_object,
-                        group.judge,
-                        group.sampling,
-                        len(group.tags),
-                    )
+                except LangfuseError as exc:
+                    ok = False
+                    failed = True
+                    self._metrics.errors.labels(cluster, "rules").inc()
+                    logger.error("could not create rule %s: %s", name, exc)
+                    continue
+                mine[name] = payload
+                room -= 1
+                logger.info(
+                    "created rule %s (evaluator=%s judge=%s sampling=%s agents=%d)",
+                    name,
+                    group.evaluator_object,
+                    group.judge,
+                    group.sampling,
+                    len(group.tags),
+                )
+            if failed:
+                # Some sibling does not exist, so shrinking an existing rule now
+                # would drop its agents. Retried on the next pass; meanwhile the
+                # siblings that were created overlap the unshrunk rule, which
+                # scores a trace twice rather than not at all.
+                held.add(base)
+                logger.error(
+                    "not updating the existing rules of %s until every sibling "
+                    "exists; retrying next pass",
+                    base,
+                )
+                continue
+
+            created = {g.name(cluster) for g in missing}
+            for group in parts:
+                name = group.name(cluster)
+                if name in created:
+                    continue
+                current = mine[name]
+                payload = group.payload(cluster)
+                if self._rule_matches(current, payload):
+                    continue
+                rule_id = current.get("id")
+                if not rule_id:
+                    continue
+                try:
+                    self._client.update_evaluation_rule(rule_id, payload)
+                    logger.info("updated rule %s (agents=%d)", name, len(group.tags))
                 except LangfuseError as exc:
                     ok = False
                     self._metrics.errors.labels(cluster, "rules").inc()
-                    logger.error("could not create rule %s: %s", name, exc)
-                continue
-
-            if self._rule_matches(current, payload):
-                continue
-            rule_id = current.get("id")
-            if not rule_id:
-                continue
-            try:
-                self._client.update_evaluation_rule(rule_id, payload)
-                logger.info("updated rule %s (agents=%d)", name, len(group.tags))
-            except LangfuseError as exc:
-                ok = False
-                self._metrics.errors.labels(cluster, "rules").inc()
-                logger.error("could not update rule %s: %s", name, exc)
+                    logger.error("could not update rule %s: %s", name, exc)
 
         for name, rule in sorted(mine.items()):
             if name in desired or not rule.get("id"):
                 continue
+            # A held group keeps every rule it has, including a sibling the new
+            # plan no longer wants: deleting it would drop its agents too.
+            if any(_is_sibling_of(name, base) for base in held):
+                continue
             try:
                 self._client.delete_evaluation_rule(rule["id"])
+                del mine[name]
                 logger.info("deleted rule %s: no agent needs it any more", name)
             except LangfuseError as exc:
                 ok = False
                 self._metrics.errors.labels(cluster, "rules").inc()
                 logger.error("could not delete rule %s: %s", name, exc)
 
-        self._metrics.rules_active.labels(cluster).set(len(desired))
+        # What this cluster owns in Langfuse after the pass, which differs from
+        # the plan while a group is held.
+        self._metrics.rules_active.labels(cluster).set(len(mine))
         # Replaced as a set each pass, so a rule that is gone leaves no series.
+        # Only for rules that now carry their planned payload: a held group's
+        # rules still hold their previous lists.
         self._metrics.rule_budget_ratio.clear()
         budget = self._settings.rule_body_budget_bytes
         for name, group in desired.items():
+            if name not in mine or group.base_name(cluster) in held:
+                continue
             self._metrics.rule_budget_ratio.labels(cluster, name).set(
                 body_bytes(group.payload(cluster)) / budget
             )

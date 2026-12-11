@@ -628,8 +628,19 @@ starts splitting keeps its existing rule instead of deleting and recreating it
 `…-3`, and are deleted by the usual diff when the group shrinks.
 
 **Interaction with the rule cap.** Every sibling is a rule, so it counts against
-`MAX_ACTIVE_RULES` like any other, and the cap check runs on it the same way: a
-sibling that would exceed the cap is reported and not created. The fleet ceiling
+`MAX_ACTIVE_RULES` like any other. A group is applied **whole or not at all**:
+its new rules are counted against the cap before anything is written, created
+before any of its existing rules is touched, and the existing rules are patched
+only once every sibling exists. A group that does not fit is left exactly as it
+is in Langfuse, reported as an `EvaluationRuleLimitReached` Warning Event on the
+`agent-evaluation-catalog` ConfigMap, and retried on the next pass. That matters
+when a group starts splitting with the project at the cap: shrinking the existing
+rule to its first chunk would stop scoring every agent in the siblings that could
+not be created, so **the existing rule is kept whole** instead, and only agents
+not yet in any rule wait for room. If a sibling's create fails for another reason,
+the existing rules are likewise not shrunk until a later pass creates it; in
+between, the new sibling overlaps the unshrunk rule, so a trace may be scored
+twice rather than not at all. The fleet ceiling
 for one `(evaluator, judge, sampling)` combination on one cluster is therefore
 about `MAX_ACTIVE_RULES × 3,000` worst-case agents, shared with every other
 combination and cluster. In practice the 50-rule cap binds long before any single
@@ -1313,6 +1324,7 @@ only by a unit test, and from one not yet exercised at all.
 - [x] Harness: the datasets (`example-smoke-v1`, `general-assistant-v1`) and check prompt the chart ships load through the reconciler's own loaders, including the `checks.yaml` rendered by `helm template` (`tests/test_harness_chart_files.py`)
 - [x] Harness, network: an agent with an enabled `harness` block gets one extra ingress rule on its `<agent>-gateway-only` NetworkPolicy (TCP 8083 from `harness.oap.io/run: "true"` pods in the agent-evaluation namespace); without one, or with `enabled: false`, the policy has only the gateway rule; runner pod templates carry the label (`tests/test_agent_network_policy.py`, rendered with `helm template` and `vela dry-run --offline`, skipped when either is missing)
 - [x] A group under `RULE_BODY_BUDGET_BYTES` stays one unsuffixed rule; a larger one splits into siblings that each fit the budget, with every agent in exactly one sibling, a deterministic split, no writes on a second pass, siblings removed when the group shrinks, and siblings counted against `MAX_ACTIVE_RULES` (#136)
+- [x] A group is applied whole or not at all: a split the cap cannot fit, or a sibling create that fails, leaves the existing rule whole (120 agents still covered with the cap at 1), a new group that does not fit creates no rule, an already-split group that grows past the cap keeps every sibling, and the split goes ahead once there is room (#184 review)
 
 ### Not yet exercised
 
