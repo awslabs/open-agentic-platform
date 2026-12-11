@@ -487,11 +487,13 @@ limit of 4478. That is a slow fork bomb, and the probes would never catch it, be
 the parent stays healthy. `/healthz` keeps returning 200 while the server can no
 longer fork. Same shape as the 0.1.2 failure: alive but unable to work.
 
-Fixed by installing `tini` and making it PID 1 (`ENTRYPOINT ["/sbin/tini", "--"]`),
+Fixed by installing `tini` and making it PID 1 (`ENTRYPOINT ["/usr/bin/tini", "--"]`),
 which exists precisely to reap orphans and to forward signals so graceful shutdown is
-unaffected. Verified: `PID 1 /sbin/tini -- node src/server.js`, `PID 2 node
+unaffected. Verified: `PID 1 /usr/bin/tini -- node src/server.js`, `PID 2 node
 src/server.js`, and zero zombies across a full session lifecycle where the old image
-accumulated one per session.
+accumulated one per session. (That session lifecycle was measured on the Alpine base,
+where tini lived at `/sbin/tini`; the paths above are updated to the Debian base, whose
+PID layout was re-checked but whose zombie lifecycle was not re-measured.)
 
 Note this fixes the symptom only. Each session still starts a watchdog we do not want,
 costing ~8 MB and a PID, and `chrome-devtools-mcp --help` offers no flag to disable
@@ -817,7 +819,7 @@ Remaining:
   - `src/agentcore.js` — browser resolution, session start/stop, and the SigV4
     WS-upgrade signing ported from the Python SDK reference.
   - `src/catalog.js` — boot-time browser-less tool discovery + allow/deny filter.
-  - `src/config.js`, `src/log.js`, `Dockerfile` (node:20-alpine, pinned by digest),
+  - `src/config.js`, `src/log.js`, `Dockerfile` (node:20-bookworm-slim, pinned by digest),
     `package.json` (all deps pinned).
   - `test/e2e-multisession.js`, `test/idle-eviction.js`,
     `test/abandoned-session.js`, `test/dying-agent.js` — self-timeout harnesses;
