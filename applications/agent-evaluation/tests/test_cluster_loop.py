@@ -6,11 +6,16 @@ import dataclasses
 
 import pytest
 
+from app import events
 from app.cluster_loop import (
     AGENT_TURN_FILTER,
+    CATALOG_CONFIGMAP,
     HARNESS_SESSION_EXCLUSION,
     HARNESS_TAG_EXCLUSION,
     ClusterLoop,
+    RuleGroup,
+    body_bytes,
+    split_tags,
 )
 from app.declarations import AgentDeclaration, RequestedEvaluator
 from app.events import (
@@ -492,3 +497,340 @@ def test_a_rule_without_the_harness_exclusions_is_patched_once(
     langfuse.calls.clear()
     assert loop.run_once()
     assert not [c for c in langfuse.calls if c.startswith("update_rule")]
+
+
+# ── rule body budget: splitting a large group across sibling rules (#136) ─────
+
+
+def many(n, prefix="agent"):
+    """n agents with long, DNS-label-sized names, so a small budget splits."""
+    return [
+        declaration(agent=f"{prefix}-{i:04d}-" + "x" * 50, namespace=f"team-{i % 7}")
+        for i in range(n)
+    ]
+
+
+def tags_of(rule):
+    """The agent list: the `any of` tags clause, not the harness `none of` one."""
+    return next(
+        f
+        for f in rule["filter"]
+        if f["column"] == "tags" and f["operator"] == "any of"
+    )["value"]
+
+
+def base_name(settings):
+    return rule_name(settings.cluster, "goal-completion", "judge-default", 0.1)
+
+
+def test_a_group_under_the_budget_is_exactly_one_unsuffixed_rule(
+    settings, catalog, metrics
+):
+    """The default budget must leave every existing rule exactly as it was."""
+    decls = many(40)
+    loop, langfuse, recorder = build(settings, catalog, metrics, decls)
+    assert loop.run_once()
+
+    assert [r["name"] for r in langfuse.rules] == [base_name(settings)]
+    assert len(tags_of(langfuse.rules[0])) == 40
+    assert events.REASON_RULE_SPLIT not in recorder.reasons()
+
+
+def test_a_group_over_the_budget_splits_without_dropping_an_agent(
+    settings, catalog, metrics
+):
+    small = dataclasses.replace(settings, rule_body_budget_bytes=3000)
+    decls = many(120)
+    loop, langfuse, _ = build(small, catalog, metrics, decls)
+    assert loop.run_once()
+
+    rules = sorted(langfuse.rules, key=lambda r: r["name"])
+    assert len(rules) > 1
+    base = base_name(small)
+    assert {r["name"] for r in rules} == {base} | {
+        f"{base}-{i}" for i in range(2, len(rules) + 1)
+    }
+
+    # Every agent lands in exactly one rule: none dropped, none duplicated.
+    every = [t for r in rules for t in tags_of(r)]
+    expected = sorted(d.trace_tag(small.cluster) for d in decls)
+    assert sorted(every) == expected
+    assert len(every) == len(set(every))
+
+    # Every request body fits the budget, measured as it travels on the wire.
+    for rule in rules:
+        payload = {k: v for k, v in rule.items() if k != "id"}
+        assert body_bytes(payload) <= small.rule_body_budget_bytes
+
+    # Siblings share everything but the agent list, so each judges the same
+    # way and each still excludes harness traffic.
+    def without_agents(rule):
+        return [f for f in rule["filter"] if f.get("operator") != "any of" or f["column"] != "tags"]
+
+    for rule in rules:
+        assert rule["evaluatorAssignments"] == rules[0]["evaluatorAssignments"]
+        assert rule.get("sampling") == rules[0].get("sampling")
+        assert without_agents(rule) == without_agents(rules[0])
+        assert HARNESS_TAG_EXCLUSION in rule["filter"]
+        assert HARNESS_SESSION_EXCLUSION in rule["filter"]
+
+
+def test_chunks_are_contiguous_runs_of_the_sorted_tags(settings, catalog, metrics):
+    """Deterministic: the same agents always produce the same rules."""
+    small = dataclasses.replace(settings, rule_body_budget_bytes=3000)
+    decls = many(120)
+    loop, _, _ = build(small, catalog, metrics, decls)
+    published = loop._published_evaluator_ids()
+
+    first = loop.plan(decls, published)
+    again = loop.plan(list(reversed(decls)), published)
+    payloads = lambda plan: {
+        g.name(small.cluster): g.payload(small.cluster) for g in plan.groups.values()
+    }
+    assert payloads(first) == payloads(again)
+
+    ordered = sorted(first.groups.values(), key=lambda g: g.part)
+    joined = [t for g in ordered for t in g.tags]
+    assert joined == sorted(joined)
+
+
+def test_a_split_group_reaches_a_steady_state(settings, catalog, metrics):
+    small = dataclasses.replace(settings, rule_body_budget_bytes=3000)
+    loop, langfuse, _ = build(small, catalog, metrics, many(120))
+    assert loop.run_once()
+    langfuse.calls.clear()
+
+    assert loop.run_once()
+    assert not [
+        c for c in langfuse.calls if c.startswith(("create_rule", "update_rule", "delete_rule"))
+    ]
+
+
+def test_a_group_that_shrinks_deletes_the_siblings_it_no_longer_needs(
+    settings, catalog, metrics
+):
+    small = dataclasses.replace(settings, rule_body_budget_bytes=3000)
+    loop, langfuse, _ = build(small, catalog, metrics, many(120))
+    assert loop.run_once()
+    assert len(langfuse.rules) > 1
+
+    loop._reader = FakeReader(many(3))
+    assert loop.run_once()
+
+    # Back to one rule, and it is the ORIGINAL one: updated in place, never
+    # deleted and recreated, so no trace in between goes unscored.
+    assert [r["name"] for r in langfuse.rules] == [base_name(small)]
+    assert len(tags_of(langfuse.rules[0])) == 3
+    assert f"delete_rule:{base_name(small)}" not in langfuse.calls
+
+
+def test_a_split_is_reported_on_the_catalog_configmap(settings, catalog, metrics):
+    small = dataclasses.replace(settings, rule_body_budget_bytes=3000)
+    loop, langfuse, recorder = build(small, catalog, metrics, many(120))
+    assert loop.run_once()
+
+    split = [w for w in recorder.warnings if w[2] == events.REASON_RULE_SPLIT]
+    assert len(split) == 1
+    namespace, configmap, _, message = split[0]
+    assert (namespace, configmap) == (small.namespace, CATALOG_CONFIGMAP)
+    assert f"uses {len(langfuse.rules)} rules" in message
+    assert "120 agents" in message
+
+
+def test_split_siblings_count_against_the_rule_cap(settings, catalog, metrics):
+    """A split cannot sneak past max_active_rules: it is reported, not 409'd.
+
+    And it is all or nothing per group: room for 2 of the group's rules creates
+    none of them, rather than 2 rules covering an unexplained subset of agents.
+    """
+    tight = dataclasses.replace(
+        settings, rule_body_budget_bytes=3000, max_active_rules=2
+    )
+    loop, langfuse, recorder = build(tight, catalog, metrics, many(120))
+    assert not loop.run_once()
+    assert langfuse.rules == []
+    assert events.REASON_RULE_LIMIT in recorder.reasons()
+
+    roomy = dataclasses.replace(tight, max_active_rules=50)
+    loop._settings = roomy
+    assert loop.run_once()
+    assert len(covered(langfuse)) == 120
+
+
+def test_rule_budget_ratio_is_published_per_rule(settings, catalog, metrics):
+    small = dataclasses.replace(settings, rule_body_budget_bytes=3000)
+    loop, langfuse, _ = build(small, catalog, metrics, many(120))
+    assert loop.run_once()
+
+    for rule in langfuse.rules:
+        ratio = metrics.registry.get_sample_value(
+            "oap_agent_eval_rule_budget_ratio",
+            {"cluster": small.cluster, "rule": rule["name"]},
+        )
+        assert ratio is not None and 0 < ratio <= 1
+
+    # A rule that is gone leaves no series behind.
+    loop._reader = FakeReader([])
+    assert loop.run_once()
+    assert not [
+        s
+        for m in metrics.registry.collect()
+        if m.name == "oap_agent_eval_rule_budget_ratio"
+        for s in m.samples
+    ]
+
+
+def test_split_tags_measures_the_body_exactly(settings):
+    """The incremental size estimate must agree with real serialization."""
+    group = RuleGroup(
+        evaluator="helpfulness",
+        judge="judge-default",
+        sampling=0.1,
+        evaluator_object="helpfulness",
+        evaluator_id="ev-1",
+        tags=tuple(sorted(f"agent:dev/ns-{i}/name-é-{i:05d}" for i in range(500))),
+    )
+    for budget in (1500, 4000, 20000):
+        chunks = split_tags(group, settings.cluster, budget)
+        assert [t for c in chunks for t in c] == list(group.tags)
+        for part, chunk in enumerate(chunks, start=1):
+            sized = dataclasses.replace(group, tags=chunk, part=part)
+            assert body_bytes(sized.payload(settings.cluster)) <= budget
+        # Greedy: each chunk but the last would overflow with one more tag.
+        for part, (chunk, nxt) in enumerate(zip(chunks, chunks[1:]), start=1):
+            grown = dataclasses.replace(group, tags=chunk + nxt[:1], part=99)
+            assert body_bytes(grown.payload(settings.cluster)) > budget
+
+
+def test_an_oversized_single_tag_still_gets_a_rule(settings):
+    """Fail loudly at Langfuse rather than drop the agent."""
+    group = RuleGroup(
+        evaluator="helpfulness",
+        judge="judge-default",
+        sampling=0.1,
+        evaluator_object="helpfulness",
+        evaluator_id="ev-1",
+        tags=("agent:dev/ns/" + "y" * 5000, "agent:dev/ns/z"),
+    )
+    chunks = split_tags(group, settings.cluster, 2000)
+    assert [t for c in chunks for t in c] == list(group.tags)
+
+
+# ── a split must never drop agents that are already being scored (#184 review) ─
+
+
+def covered(langfuse):
+    return {t for r in langfuse.rules for t in tags_of(r)}
+
+
+def test_a_split_refused_by_the_cap_keeps_the_existing_rule_whole(
+    settings, catalog, metrics
+):
+    """The review's reproduction: 120 agents in one rule, cap 1, budget lowered.
+
+    The group now needs several rules but the project has room for none of the
+    new siblings. Shrinking the existing rule to its first chunk would stop
+    scoring every agent in the refused siblings, so the rule must stay as it is.
+    """
+    decls = many(120)
+    loop, langfuse, recorder = build(settings, catalog, metrics, decls)
+    assert loop.run_once()
+    assert len(covered(langfuse)) == 120
+    before = [dict(r) for r in langfuse.rules]
+
+    loop._settings = dataclasses.replace(
+        settings, rule_body_budget_bytes=3000, max_active_rules=1
+    )
+    langfuse.calls.clear()
+    assert not loop.run_once()
+
+    assert len(covered(langfuse)) == 120
+    assert langfuse.rules == before
+    assert not [c for c in langfuse.calls if c.startswith(("create_rule", "update_rule", "delete_rule"))]
+    assert events.REASON_RULE_LIMIT in recorder.reasons()
+
+
+def test_a_split_is_applied_once_the_cap_has_room(settings, catalog, metrics):
+    decls = many(120)
+    loop, langfuse, _ = build(settings, catalog, metrics, decls)
+    assert loop.run_once()
+    original_id = langfuse.rules[0]["id"]
+
+    loop._settings = dataclasses.replace(
+        settings, rule_body_budget_bytes=3000, max_active_rules=1
+    )
+    assert not loop.run_once()
+
+    # Room appears (another cluster's rules went away, or the cap was raised).
+    loop._settings = dataclasses.replace(
+        settings, rule_body_budget_bytes=3000, max_active_rules=50
+    )
+    assert loop.run_once()
+    assert len(langfuse.rules) > 1
+    assert len(covered(langfuse)) == 120
+    # The original rule was updated in place, never recreated.
+    assert original_id in {r["id"] for r in langfuse.rules}
+
+
+def test_a_new_group_that_does_not_fit_the_cap_creates_no_rule(
+    settings, catalog, metrics
+):
+    """All of a group's rules or none: never a partial, unexplained subset."""
+    tight = dataclasses.replace(settings, rule_body_budget_bytes=3000, max_active_rules=2)
+    loop, langfuse, recorder = build(tight, catalog, metrics, many(120))
+    assert not loop.run_once()
+    assert langfuse.rules == []
+    assert events.REASON_RULE_LIMIT in recorder.reasons()
+
+
+def test_siblings_are_created_before_the_existing_rule_is_shrunk(
+    settings, catalog, metrics
+):
+    """If creating a sibling fails mid-pass, the existing rule is not touched."""
+    from app.langfuse_client import LangfuseError
+
+    decls = many(120)
+    loop, langfuse, _ = build(settings, catalog, metrics, decls)
+    assert loop.run_once()
+    before = [dict(r) for r in langfuse.rules]
+
+    loop._settings = dataclasses.replace(settings, rule_body_budget_bytes=3000)
+    real_create = langfuse.create_evaluation_rule
+
+    def failing_create(payload):
+        raise LangfuseError("boom", status=500)
+
+    langfuse.create_evaluation_rule = failing_create
+    assert not loop.run_once()
+    assert langfuse.rules == before
+
+    langfuse.create_evaluation_rule = real_create
+    assert loop.run_once()
+    assert len(langfuse.rules) > 1
+    assert len(covered(langfuse)) == 120
+
+
+def test_a_split_group_that_grows_past_the_cap_keeps_every_sibling(
+    settings, catalog, metrics
+):
+    """Already split, then needs one rule more than the cap allows."""
+    small = dataclasses.replace(settings, rule_body_budget_bytes=3000)
+    loop, langfuse, recorder = build(small, catalog, metrics, many(120))
+    assert loop.run_once()
+    before = sorted((r["name"], r["id"]) for r in langfuse.rules)
+    covered_before = covered(langfuse)
+
+    # Cap exactly at today's count; 60 more agents need at least one more rule.
+    loop._settings = dataclasses.replace(small, max_active_rules=len(before))
+    loop._reader = FakeReader(many(120) + many(60, prefix="late"))
+    langfuse.calls.clear()
+    assert not loop.run_once()
+
+    assert sorted((r["name"], r["id"]) for r in langfuse.rules) == before
+    assert covered(langfuse) == covered_before
+    assert not [c for c in langfuse.calls if c.startswith(("create_rule", "update_rule", "delete_rule"))]
+    assert events.REASON_RULE_LIMIT in recorder.reasons()
+    # rules_active reports what exists, not what the plan wanted.
+    assert metrics.registry.get_sample_value(
+        "oap_agent_eval_rules_active", {"cluster": small.cluster}
+    ) == len(before)
