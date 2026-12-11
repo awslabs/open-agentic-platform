@@ -47,3 +47,7 @@ agentAccess:
 # guardrailAccess:
 #   observe:
 #     agents: [default/my-agent]
+# TEMPORARY, test branch only: the agent the live test uses for R07.
+guardrailAccess:
+  observe:
+    agents: [gr-test/gr-granted]

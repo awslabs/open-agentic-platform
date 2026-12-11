@@ -126,6 +126,9 @@ oam-agent-components:
       # enable_agent_core are all "true".
       guardrails:
         enabled: '{{ if and (eq (index .metadata.labels "enable_agent_guardrails") "true") (eq (index .metadata.labels "enable_agent_gateway") "true") (eq (index .metadata.labels "enable_agent_core") "true") }}true{{ else }}false{{ end }}'
+        # TEMPORARY, test branch only: the namespace the live test uses for the
+        # required-namespace rows (R03, R04). Not for the feature branch.
+        requiredNamespaces: "gr-required=strict"
       # Namespaces admitted to agents besides the gateway's (agent component
       # NetworkPolicy). The aiops-agent addon's chat-ui and incident-bridge call the
       # agent's Service directly from its own namespace, so that namespace is admitted
