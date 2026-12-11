@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+# Render step of the attribution pipeline: turns an ORT-format analyzer result and
+# the downloaded licence files into ATTRIBUTION.md.
+#
+# Ported from oss/attribution/src/main.ts in aws-containers/retail-store-sample-app
+# (https://github.com/aws-containers/retail-store-sample-app), licensed MIT-0.
+# Kept from that file: the analyzer-result.json input, the package id parsing, the
+# src/<type>/<namespace>/<name>/<version>/ lookup, the licence file name patterns
+# and the per-package section layout. Changed here: Python standard library instead
+# of TypeScript and npm packages; no licence text fetched over the network (a package
+# without a licence file gets a link to its SPDX licence page instead), so the output
+# depends only on the input files; stable sort order; a scope header, a summary table
+# and a section for components shipped outside the package manager tree.
+#
+# Usage: render.py <work_dir> <output_file>
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+LICENSE_RE = re.compile(r"^(LICENSE|LICENCE)($|\.md|\.txt)", re.IGNORECASE)
+NOTICE_RE = re.compile(r"^NOTICE($|\.md|\.txt)", re.IGNORECASE)
+ECOSYSTEM_LABEL = {"python-uv": "PyPI", "npm": "npm"}
+
+
+def license_specific_re(license_name: str) -> re.Pattern:
+    return re.compile(
+        rf"^(LICENSE|LICENCE)([.\-]{re.escape(license_name)})(\.md|\.txt)?", re.IGNORECASE)
+
+
+def parse_id(pkg_id: str) -> tuple[str, str, str, str]:
+    pkg_type, namespace, name, version = pkg_id.split(":", 3)
+    return pkg_type, namespace, name, version
+
+
+def display_name(namespace: str, name: str, pkg_type: str) -> str:
+    if not namespace:
+        return name
+    return f"{namespace}/{name}" if pkg_type == "NPM" else f"{namespace}:{name}"
+
+
+def license_name(pkg: dict) -> str | None:
+    return pkg.get("concluded_license") or \
+        pkg.get("declared_licenses_processed", {}).get("spdx_expression")
+
+
+def read_text(path: Path) -> str:
+    text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    return "\n".join(line.rstrip() for line in text.split("\n")).strip("\n")
+
+
+def find_license_files(pkg_dir: Path, lic: str | None) -> list[Path]:
+    """Licence files first (a licence-specific file wins, as upstream), then NOTICE."""
+    if not pkg_dir.is_dir():
+        return []
+    files = sorted(p for p in pkg_dir.rglob("*") if p.is_file())
+    chosen = []
+    if lic:
+        chosen = [p for p in files if license_specific_re(lic).match(p.name)][:1]
+    if not chosen:
+        chosen = [p for p in files if LICENSE_RE.match(p.name)]
+    if not chosen:
+        # Files recorded under a dist-info licenses/ directory, or COPYING etc.
+        chosen = [p for p in files if not NOTICE_RE.match(p.name)]
+    chosen += [p for p in files if NOTICE_RE.match(p.name) and p not in chosen]
+    return chosen
+
+
+def fence(text: str) -> str:
+    longest = max((len(m) for m in re.findall(r"`+", text)), default=0)
+    marker = "`" * max(3, longest + 1)
+    return f"{marker}text\n{text}\n{marker}"
+
+
+def md_cell(value: str) -> str:
+    return value.replace("|", "\\|")
+
+
+def package_section(pkg: dict, src: Path) -> tuple[dict, str]:
+    pkg_type, namespace, name, version = parse_id(pkg["id"])
+    shown = display_name(namespace, name, pkg_type)
+    lic = license_name(pkg)
+    url = pkg.get("homepage_url") or pkg.get("vcs_processed", {}).get("url") or ""
+    pkg_dir = src / pkg_type / (namespace or "unknown") / name / version
+    files = find_license_files(pkg_dir, lic)
+
+    out = ["----", "", f"### {shown} @{version}" + (f" - {url}" if url else ""), ""]
+    out.append(f"Declared licence: `{lic or 'not declared'}`")
+    out.append("")
+    if files:
+        for path in files:
+            out.append(f"`{path.relative_to(pkg_dir)}`:")
+            out.append("")
+            out.append(fence(read_text(path)))
+            out.append("")
+    else:
+        msg = "The package does not include a licence file."
+        if lic and re.fullmatch(r"[A-Za-z0-9.\-+]+", lic):
+            msg += f" Licence text: https://spdx.org/licenses/{lic}.html"
+        print(f"render.py: warning: no licence file for {pkg['id']}", file=sys.stderr)
+        out.append(msg)
+        out.append("")
+    source = pkg.get("source_artifact", {}).get("url") or pkg.get("vcs_processed", {}).get("url")
+    if source:
+        out.append(f"[Source code]({source})")
+        out.append("")
+    row = {"name": shown, "version": version, "license": lic or "not declared"}
+    return row, "\n".join(out)
+
+
+def sort_key(pkg: dict) -> tuple:
+    pkg_type, namespace, name, version = parse_id(pkg["id"])
+    return (display_name(namespace, name, pkg_type).lower(), version)
+
+
+def summary_table(rows: list[dict]) -> str:
+    lines = ["| Package | Version | Licence |", "|---|---|---|"]
+    lines += [f"| {md_cell(r['name'])} | {md_cell(r['version'])} | {md_cell(r['license'])} |"
+              for r in rows]
+    return "\n".join(lines)
+
+
+def os_layer_note(base_image: str) -> str:
+    note = (f"The final stage of the Dockerfile is based on `{base_image}`. The operating "
+            "system packages of that base image are not listed in this document: they ship "
+            "their own licence notices inside the image.")
+    if re.search(r"bookworm|bullseye|trixie|debian", base_image):
+        note += (" On this Debian-based image the notice of each package is in "
+                 "`/usr/share/doc/<package>/copyright`.")
+    elif "alpine" in base_image:
+        note += (" On this Alpine-based image the licence of each package is recorded in "
+                 "the apk database, `/lib/apk/db/installed` (the `L:` field of each entry).")
+    return note
+
+
+def main() -> None:
+    if len(sys.argv) != 3:
+        print("Usage: render.py <work_dir> <output_file>", file=sys.stderr)
+        sys.exit(1)
+    work, output = Path(sys.argv[1]), Path(sys.argv[2])
+    analyzer_path = work / "analyzer-result.json"
+    if not analyzer_path.is_file():
+        print("Failed to find results file", file=sys.stderr)
+        sys.exit(1)
+    packages = json.loads(analyzer_path.read_text())["analyzer"]["result"]["packages"]
+    extras = json.loads((work / "extras.json").read_text())
+    meta = json.loads((work / "meta.json").read_text())
+    src = work / "src"
+
+    rows, sections = [], []
+    for pkg in sorted(packages, key=sort_key):
+        row, section = package_section(pkg, src)
+        rows.append(row)
+        sections.append(section)
+
+    eco = ECOSYSTEM_LABEL.get(meta["ecosystem"], meta["ecosystem"])
+    doc = [
+        f"# Open Source Software Attribution: {meta['component']}",
+        "",
+        f"Generated by `bash oss/run.sh -s {meta['component']}`. Do not edit by hand.",
+        "",
+        "## Scope",
+        "",
+        f"This document lists the {len(rows)} packages that the image installs from "
+        f"{eco} for the application in `{meta['path']}`, and the components listed under "
+        "[Additional components](#additional-components) that the Dockerfile adds outside "
+        "that package tree.",
+        "",
+        os_layer_note(meta["base_image"]),
+        "",
+        "## Summary",
+        "",
+        summary_table(rows),
+        "",
+        "## Licences",
+        "",
+        "This software depends on external packages and source code.",
+        "The applicable license information is listed below:",
+        "",
+        *sections,
+        "## Additional components",
+        "",
+    ]
+    if not extras:
+        doc += ["None.", ""]
+    for extra in sorted(extras, key=lambda e: e["name"].lower()):
+        doc += [f"### {extra['name']}", "", extra["note"], ""]
+        if "packages" in extra:
+            extra_pkgs = sorted(extra["packages"], key=sort_key)
+            extra_rows, extra_sections = [], []
+            for pkg in extra_pkgs:
+                row, section = package_section(pkg, src)
+                extra_rows.append(row)
+                extra_sections.append(section)
+            doc += [summary_table(extra_rows), "", *extra_sections]
+        else:
+            doc += [f"- Version: {extra['version']}",
+                    f"- Licence: `{extra['license']}`",
+                    f"- Licence text: {extra['url']}", ""]
+
+    output.write_text("\n".join(doc).rstrip("\n") + "\n", encoding="utf-8")
+    print(f"render.py: wrote {output} ({output.stat().st_size} bytes)", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
