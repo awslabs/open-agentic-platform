@@ -9,8 +9,21 @@ COPY pyproject.toml ./
 # Install dependencies using uv (much faster than pip)
 RUN uv pip install --system --no-cache --prerelease=allow .
 
-# Final stage
-FROM python:3.13-slim-bookworm@sha256:9d7f287598e1a5a978c015ee176d8216435aaf335ed69ac3c38dd1bbb10e8d64
+# Final stage.
+#
+# Same image, same digest, from the ECR Public mirror of the Docker official
+# images instead of docker.io. The bits are identical, so this is a provenance
+# change only: the mirror is served by AWS, so anonymous pulls are not subject
+# to Docker Hub's anonymous pull limit. The base stays Debian bookworm, which
+# carries the per-package notice texts under /usr/share/doc/*/copyright that
+# this published image redistributes.
+#
+# The builder stage above still pulls from ghcr.io. Its layers do not ship, but
+# the COPY --from=builder lines below carry /usr/local/bin and site-packages
+# into this image, so uv, uvx and the builder's own Python interpreter do ship
+# with it. Narrowing that copy is a behaviour change and belongs in its own
+# commit.
+FROM public.ecr.aws/docker/library/python:3.13-slim-bookworm@sha256:9d7f287598e1a5a978c015ee176d8216435aaf335ed69ac3c38dd1bbb10e8d64
 
 # Patch CVEs in base image system packages
 RUN apt-get update && \

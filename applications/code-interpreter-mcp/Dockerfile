@@ -15,7 +15,12 @@
 #   - the PUPPETEER_SKIP_DOWNLOAD guards that stop a local Chromium from being bundled.
 #
 # Pinned base by digest for supply-chain immutability. Same digest browser-mcp uses.
-FROM node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293
+#
+# Debian bookworm from the ECR Public mirror, same base and same reasons as
+# browser-mcp: Debian carries the per-package notice texts that this published
+# image redistributes, and the mirror is not subject to Docker Hub's anonymous
+# pull limit.
+FROM public.ecr.aws/docker/library/node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
 
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false \
     NODE_ENV=production
@@ -29,8 +34,12 @@ RUN npm ci --omit=dev --no-audit --no-fund \
 
 COPY src ./src
 
-# Non-root.
-RUN addgroup -g 10001 -S app && adduser -u 10001 -S -G app app
+# Non-root. groupadd/useradd rather than busybox addgroup/adduser; -r is the
+# system-account equivalent of busybox -S. -m recreates the home directory
+# busybox adduser made: useradd -r never creates it on its own, whatever
+# login.defs says.
+RUN groupadd -r -g 10001 app \
+    && useradd -r -m -u 10001 -g app -s /usr/sbin/nologin app
 USER 10001
 
 ENV MCP_PORT=8000 \

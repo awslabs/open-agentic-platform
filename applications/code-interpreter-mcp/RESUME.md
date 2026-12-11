@@ -64,8 +64,8 @@ MATRIX PASS, and a real agent executing code whose output could not be guessed.
 ### Follow-ups worth filing separately
 
 - The AWS SDK warns that versions published after early January 2027 will require node >= 22,
-  and both this image and browser-mcp are on `node:20-alpine`. A base image bump is a shared
-  change, not specific to this server.
+  and both this image and browser-mcp are on `node:20-bookworm-slim`. A base image bump is a
+  shared change, not specific to this server.
 - `test/tool-matrix.js` should ideally run in CI, since it is the guard against advertising a
   tool that fails when called the way its schema permits.
 
