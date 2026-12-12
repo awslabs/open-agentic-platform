@@ -47,7 +47,7 @@
         "version": "20 (release of the base image tag)",
         "license": "MIT",
         "url": "https://github.com/nodejs/node/blob/v20.x/LICENSE",
-        "note": "The Node.js runtime of the `node` base image, installed under `/usr/local` outside the apk package manager. Its LICENSE file also lists the licences of the libraries bundled into the runtime."
+        "note": "The Node.js runtime of the `node` base image, installed under `/usr/local` outside the Debian package manager (dpkg does not own `/usr/local/bin/node`). Its LICENSE file also lists the licences of the libraries bundled into the runtime."
       },
       {
         "kind": "static",
@@ -63,7 +63,7 @@
         "version": "1.22.22",
         "license": "BSD-2-Clause",
         "url": "https://github.com/yarnpkg/yarn/blob/v1.22.22/LICENSE",
-        "note": "Yarn classic, which the `node` base image extracts from the release tarball into `/opt/yarn-v1.22.22`, outside the apk package manager, and links from `/usr/local/bin/yarn`. The version is the `YARN_VERSION` of the base image."
+        "note": "Yarn classic, which the `node` base image extracts from the release tarball into `/opt/yarn-v1.22.22`, outside the Debian package manager (dpkg owns no file there), and links from `/usr/local/bin/yarn`. The version is the `YARN_VERSION` of the base image."
       }
     ]
   }
