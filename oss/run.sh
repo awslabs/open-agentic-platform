@@ -47,7 +47,9 @@ parse_params() {
     case "${1-}" in
     -h | --help) usage ;;
     -s | --service)
-      service="${2-}"
+      # Checked here: with no value the shift below fails, and set -e exits silently.
+      [[ -n "${2-}" ]] || die "Missing component name after $1"
+      service="$2"
       shift
       ;;
     -a | --all) all=1 ;;
