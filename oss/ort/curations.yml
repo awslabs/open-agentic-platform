@@ -5,7 +5,8 @@
 # metadata does not declare a usable SPDX expression. Each entry states which file
 # of the package supports the correction, so a reviewer can check it in the
 # generated ATTRIBUTION.md. Ids are exact versions: after a version bump the
-# curation stops matching and the declared value shows again until it is reviewed.
+# curation stops matching, and scan.py fails for the component whose tree has the
+# package at another version, until the licence is checked again and the id updated.
 
 - id: "PyPI::python-dateutil:2.9.0.post0"
   curations:

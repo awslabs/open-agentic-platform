@@ -346,6 +346,30 @@ def apply_curations(packages: list[dict], curations: dict[str, dict]) -> set[str
     return used
 
 
+def stale_curations(packages: list[dict], curations: dict[str, dict]) -> list[str]:
+    """Curations for a package of this tree that name a version the tree does not have.
+
+    Curation ids are exact versions, so after a version bump the curation stops
+    applying and the package shows its declared licence again. That is reported
+    here so the curation is reviewed. A curation whose package is absent from the
+    tree is not reported: curations.yml is shared by every component, so most of
+    its entries are absent from any one tree, and a typo in the name cannot be told
+    apart from that.
+    """
+    ids = {pkg["id"] for pkg in packages}
+    versions: dict[str, set[str]] = {}
+    for pkg_id in ids:
+        coords, _, version = pkg_id.rpartition(":")
+        versions.setdefault(coords, set()).add(version)
+    stale = []
+    for cur_id in sorted(curations):
+        coords, _, version = cur_id.rpartition(":")
+        if cur_id not in ids and coords in versions:
+            stale.append(f"{cur_id} (the tree has version "
+                         f"{', '.join(sorted(versions[coords]))})")
+    return stale
+
+
 # --------------------------------------------------------------------------- main
 
 ANALYZERS = {"python-uv": analyze_python_uv, "npm": analyze_npm}
@@ -367,9 +391,13 @@ def main() -> None:
 
     packages, extras = ANALYZERS[comp["ecosystem"]](repo, comp, work)
     curations = load_curations(repo / "oss" / "ort" / "curations.yml")
-    apply_curations(packages, curations)
-    for extra in extras:
-        apply_curations(extra.get("packages", []), curations)
+    every_package = packages + [p for e in extras for p in e.get("packages", [])]
+    apply_curations(every_package, curations)
+    stale = stale_curations(every_package, curations)
+    if stale:
+        die("curation for a version this tree does not have; check the package's "
+            "licence at the new version and update the id in oss/ort/curations.yml: "
+            + "; ".join(stale))
 
     stages = dockerfile_stages(repo / comp["path"] / "Dockerfile")
     (work / "analyzer-result.json").write_text(json.dumps(

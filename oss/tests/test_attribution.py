@@ -190,6 +190,19 @@ def test_scan_npm_tree_collects_bundled_third_party_notices(tmp_path):
         ["LICENSE", "dist/THIRD_PARTY_NOTICES.txt"]
 
 
+
+def test_stale_curations_reports_only_a_version_mismatch():
+    packages = [{"id": "PyPI::a:2"}, {"id": "PyPI::b:1"}, {"id": "NPM:@s:c:1.0"}]
+    curations = {"PyPI::a:1": {"concluded_license": "MIT"},      # bumped: reported
+                 "PyPI::b:1": {"concluded_license": "MIT"},      # matches
+                 "NPM:@s:c:0.9": {"concluded_license": "ISC"},   # bumped: reported
+                 "PyPI::absent:1": {"concluded_license": "MIT"}}  # another tree's
+
+    assert scan.stale_curations(packages, curations) == [
+        "NPM:@s:c:0.9 (the tree has version 1.0)",
+        "PyPI::a:1 (the tree has version 2)",
+    ]
+
 # --------------------------------------------------------------------------- render.py
 
 

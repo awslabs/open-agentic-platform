@@ -56,6 +56,9 @@ the one in a given image build.
 Free-text licence names such as `Apache 2.0` are mapped to SPDX identifiers in
 `scan.py`. When a package's metadata has no usable licence value, add a curation to
 `ort/curations.yml` (ORT package curation format) with the file that supports it.
+Curation ids are exact versions. When a component's tree has a curated package at
+another version, `scan.py` fails and names the curation, so the licence is checked
+again at the new version before the document is regenerated.
 
 ### Swapping in ORT
 
@@ -70,7 +73,8 @@ Replacing `scan.py` with `ort analyze` and `ort download` would still require:
 - `meta.json` and `extras.json`, which ORT does not produce, still written by
   `scan.py` or by another step;
 - the curations in `ort/curations.yml` passed to ORT, since `scan.py` currently
-  applies them itself;
+  applies them itself, and a replacement for its check that fails on a curation
+  whose package is at another version;
 - changes to `render.py`: ORT percent-encodes the directory names of its download
   layout (for example `@aws-sdk` becomes `%40aws-sdk`), which `render.py` does not do,
   and `ort download` writes the full source tree of each package, from which
