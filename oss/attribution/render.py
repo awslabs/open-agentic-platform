@@ -68,8 +68,8 @@ def read_text(path: Path) -> str:
 def find_license_files(pkg_dir: Path) -> list[Path]:
     """Every licence file of the package (LICENSE, LICENSE-MIT, ...), then NOTICE.
 
-    Upstream keeps only the first file matching the declared licence. A package
-    with LICENSE-APACHE and LICENSE-MIT is listed here with both texts.
+    Upstream includes only the first matching LICENSE or LICENCE file it finds. A
+    package with LICENSE-APACHE and LICENSE-MIT is listed here with both texts.
     """
     if not pkg_dir.is_dir():
         return []
@@ -116,7 +116,8 @@ def package_section(pkg: dict, src: Path) -> tuple[dict, str]:
             out.append("")
     else:
         msg = "The package does not include a licence file."
-        if lic and re.fullmatch(r"[A-Za-z0-9.\-+]+", lic):
+        # Link only a single SPDX list identifier: a LicenseRef- has no SPDX page.
+        if lic and re.fullmatch(r"[A-Za-z0-9.\-+]+", lic) and not lic.startswith("LicenseRef-"):
             msg += f" Licence text: https://spdx.org/licenses/{lic}.html"
         print(f"render.py: warning: no licence file for {pkg['id']}", file=sys.stderr)
         out.append(msg)

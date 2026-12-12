@@ -32,7 +32,8 @@ npm registry. No JVM and no container runtime are needed.
    - `analyzer-result.json`, a subset of the result format of the
      [OSS Review Toolkit (ORT)](https://github.com/oss-review-toolkit/ort) analyzer;
    - `src/<type>/<namespace>/<name>/<version>/`, the licence files of each package,
-     in the directory layout of the ORT downloader;
+     in a directory layout modelled on the ORT downloader's, without its
+     percent-encoding of names;
    - `extras.json`, the components the image ships outside the package manager
      tree (see below).
 2. **Render** (`attribution/render.py`). It turns those files into Markdown.
@@ -43,6 +44,10 @@ The analyzer per ecosystem:
 |---|---|---|
 | Python (`uv`) | `uv pip install --target` of the component's `pyproject.toml`, with the same flags as its Dockerfile | `*.dist-info/METADATA` and the licence files in each `*.dist-info` |
 | npm | `package-lock.json`, runtime entries only (`dev` entries dropped) | `license` field of the lockfile, licence files from `npm ci --omit=dev --ignore-scripts` |
+
+The `strands-agent-base` Dockerfile installs from `pyproject.toml` with no lockfile,
+so the Python tree is the one uv resolves on the generation date, not necessarily
+the one in a given image build.
 
 Free-text licence names such as `Apache 2.0` are mapped to SPDX identifiers in
 `scan.py`. When a package's metadata has no usable licence value, add a curation to
@@ -66,7 +71,7 @@ Replacing `scan.py` with `ort analyze` and `ort download` would still require:
   layout (for example `@aws-sdk` becomes `%40aws-sdk`), which `render.py` does not do,
   and `ort download` writes the full source tree of each package, from which
   `render.py` collects every matching file at any depth, and every file when no
-  `LICENSE`-named file exists;
+  `LICENSE`, `LICENCE` or `COPYING` file exists;
 - regenerating the documents and reviewing the differences.
 
 `run.sh` keeps the analyze step in one function, `analyze()`, which is where ORT

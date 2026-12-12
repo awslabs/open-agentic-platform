@@ -5,7 +5,8 @@ Resolves the application dependency tree of one component and writes, in a work
 directory:
 
   analyzer-result.json  subset of the ORT analyzer result format
-  src/<type>/<namespace>/<name>/<version>/  licence files, ORT downloader layout
+  src/<type>/<namespace>/<name>/<version>/  licence files, in a layout modelled on
+                        the ORT downloader's, without its percent-encoding
   extras.json           components the image ships outside that tree
   meta.json             base image of the final stage, read from the Dockerfile
 
@@ -33,10 +34,12 @@ THIRD_PARTY_RE = re.compile(r"^THIRD[_-]?PARTY[_-]?NOTICES?(\..*)?$", re.IGNOREC
 
 # Trove classifiers seen in Python metadata, mapped to SPDX identifiers. Used only
 # when a package declares neither License-Expression nor a short License field.
+# Only classifiers that name one SPDX licence are mapped: "BSD License" covers
+# several BSD variants. A package with any unmapped licence classifier is left
+# without a declared licence and needs a curation in oss/ort/curations.yml.
 CLASSIFIER_SPDX = {
     "License :: OSI Approved :: Apache Software License": "Apache-2.0",
     "License :: OSI Approved :: MIT License": "MIT",
-    "License :: OSI Approved :: BSD License": "BSD",
     "License :: OSI Approved :: ISC License (ISCL)": "ISC",
     "License :: OSI Approved :: Python Software Foundation License": "PSF-2.0",
     "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)": "MPL-2.0",
@@ -48,7 +51,7 @@ CLASSIFIER_SPDX = {
 
 
 # Free-text licence names seen in package metadata, mapped to SPDX identifiers.
-# This mirrors the declared-licence mapping that the ORT analyzer applies.
+# This is a small subset of the declared-licence mapping that the ORT analyzer applies.
 DECLARED_SPDX = {
     "Apache 2.0": "Apache-2.0",
     "Apache License 2.0": "Apache-2.0",
@@ -148,8 +151,12 @@ def python_license(meta) -> str | None:
     lic = (meta.get("License") or "").strip()
     if lic and "\n" not in lic and len(lic) <= 60 and lic.upper() != "UNKNOWN":
         return lic
-    spdx = sorted({CLASSIFIER_SPDX[c] for c in meta.get_all("Classifier") or []
-                   if c in CLASSIFIER_SPDX})
+    classifiers = [c for c in meta.get_all("Classifier") or []
+                   if c.startswith("License ::") and c != "License :: OSI Approved"]
+    if any(c not in CLASSIFIER_SPDX for c in classifiers):
+        # An unmapped licence classifier: guessing from the others would drop it.
+        return None
+    spdx = sorted({CLASSIFIER_SPDX[c] for c in classifiers})
     if spdx:
         return " OR ".join(spdx) if len(spdx) > 1 else spdx[0]
     return None

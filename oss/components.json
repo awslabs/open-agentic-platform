@@ -17,7 +17,7 @@
         "kind": "static",
         "name": "CPython",
         "version": "3.13 (patch release of the builder image)",
-        "license": "PSF-2.0",
+        "license": "Python-2.0",
         "url": "https://docs.python.org/3.13/license.html",
         "note": "The CPython interpreter and standard library under `/usr/local`, which the python base images build outside the Debian package manager. The binaries in `/usr/local/bin` come from the builder stage; the standard library comes from the base image."
       },
