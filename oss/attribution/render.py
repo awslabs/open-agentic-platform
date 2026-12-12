@@ -4,14 +4,31 @@
 #
 # Ported from oss/attribution/src/main.ts in aws-containers/retail-store-sample-app
 # (https://github.com/aws-containers/retail-store-sample-app), licensed MIT-0.
-# Kept from that file: the analyzer-result.json input, the package id parsing, the
-# src/<type>/<namespace>/<name>/<version>/ lookup, concluded licence before declared
-# licence, and the per-package section layout. Changed here: Python standard library
-# instead of TypeScript and npm packages; every licence file of a package is included,
-# not only the first match; no licence text fetched over the network (a package
-# without a licence file gets a link to its SPDX licence page instead), so the output
-# depends only on the input files; stable sort order; a scope header, a summary table
-# and a section for components shipped outside the package manager tree.
+# Kept from that file: the analyzer-result.json input and the fields read from it,
+# the <type>:<namespace>:<name>:<version> package id, the "unknown" directory for an
+# empty namespace, concluded licence before declared licence, the homepage-or-VCS
+# and source-or-VCS URL choice, a recursive search of the package directory for
+# licence files, the two introductory lines of the licence list, and the "----" /
+# "### <name> @<version> - <url>" / "[Source code]" frame of each package section.
+# Changed here:
+# - Python standard library instead of TypeScript and npm packages.
+# - The src/<type>/<namespace>/<name>/<version>/ path is built without the
+#   percent-encoding that upstream applies to the namespace and name (scan.py writes
+#   plain names), so it does not match the layout that `ort download` writes.
+# - npm packages are shown as <namespace>/<name>, other types as <namespace>:<name>.
+# - Every LICENSE, LICENCE or COPYING file found is included, each with its path, plus
+#   every NOTICE and THIRD_PARTY_NOTICES file; when none of the first three exists,
+#   every file in the directory tree except notices is included. Upstream includes
+#   only the first matching LICENSE or LICENCE file it finds.
+# - Each section states the declared licence and, when curated, the concluded one,
+#   and licence texts are in fenced code blocks.
+# - No licence text is fetched over the network, so the output depends only on the
+#   input files. A package without a licence file is still listed, with a link to
+#   its SPDX licence page when its licence is a single SPDX identifier and with no
+#   link otherwise; upstream fetches a generic text or drops the package.
+# - Packages are sorted by name (case-insensitive), then version.
+# - A component name in the title, a scope section, a summary table and a section
+#   for components shipped outside the package manager tree.
 #
 # Usage: render.py <work_dir> <output_file>
 
