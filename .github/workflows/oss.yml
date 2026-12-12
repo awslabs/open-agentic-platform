@@ -9,8 +9,15 @@
 # distribution review reads, so a licence that scan.py resolves wrongly becomes a
 # wrong statement in a published artifact. That regression is invisible in a diff
 # of the generator and invisible in the document itself -- it still renders, with
-# a plausible SPDX identifier in the cell -- so these tests are the only thing
-# that catches it. Running them by hand catches it only when someone remembers.
+# a plausible SPDX identifier in the cell. Running the tests by hand catches it
+# only when someone remembers.
+#
+# WHAT THEY DO NOT COVER. The suite covers the Python metadata path (classifier
+# and License-Expression parsing, the declared-licence mapping, curations, the
+# licence-file search and the OS-layer note). The npm tree selection in
+# scan_npm_tree -- the dev filter, the link filter, the (name, version) dedupe
+# and the bundled-notice collection -- is NOT covered, so a regression there
+# changes browser-mcp's document without failing this job.
 name: OSS attribution
 
 on:
@@ -33,9 +40,17 @@ permissions:
 # pool across a very large org, so without this every push while a run is queued
 # ADDS a run rather than replacing it, and the obsolete ones compete for the same
 # scarce runner.
+#
+# cancel-in-progress is deliberately NOT applied to a manual run. On main the
+# dispatch run and a push run share the group `OSS attribution-refs/heads/main`,
+# so an unconditional `true` lets a merge touching oss/** cancel a regeneration
+# that is already running -- possibly inside create-pull-request, which would
+# leave the attribution-updates-<component> branch pushed with no pull request
+# against it. A superseded test run is cheap to throw away; a half-finished
+# regeneration is not.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   test:
@@ -44,13 +59,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Action at its major tag, tool version pinned -- the convention
+      # isolation-matrix.yml uses for azure/setup-helm. Unpinned, uv also decides
+      # which interpreter `--no-project` picks, so the pin keeps that stable too.
       - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.17"
 
-      # The command the oss/README.md documents, so the two cannot drift.
-      # --no-project: oss/ is not a uv project and must not pick up any
-      # pyproject.toml from the repository root.
+      # The same command oss/README.md documents, with pytest pinned. It is
+      # written out in three places that nothing compares -- here,
+      # oss/README.md and oss/tests/test_attribution.py -- so change all three
+      # together. The pin is deliberate here and absent in the README: CI has to
+      # be reproducible, a developer running it by hand does not.
+      #
+      # --no-project: oss/ is not a uv project and must not pick up a
+      # pyproject.toml from the repository root (there is none at this commit).
       - name: Unit tests
-        run: uv run --no-project --with pytest pytest oss/tests
+        run: uv run --no-project --with pytest==9.2.0 pytest oss/tests
 
   attribution:
     # Manual runs only. This job OPENS pull requests, which must not happen on
