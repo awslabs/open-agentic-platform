@@ -13,11 +13,14 @@
 # only when someone remembers.
 #
 # WHAT THEY DO NOT COVER. The suite covers the Python metadata path (classifier
-# and License-Expression parsing, the declared-licence mapping, curations, the
-# licence-file search and the OS-layer note). The npm tree selection in
-# scan_npm_tree -- the dev filter, the link filter, the (name, version) dedupe
-# and the bundled-notice collection -- is NOT covered, so a regression there
-# changes browser-mcp's document without failing this job.
+# and License-Expression parsing, the declared-licence mapping), the npm tree
+# selection in scan_npm_tree (the dev filter, the link filter, the (name,
+# version) dedupe and the bundled-notice collection), applying curations, the
+# licence-file search, the package ordering and the OS-layer note, all on
+# fixtures. It does NOT run either script end to end: no uv or npm install, no
+# Dockerfile parsing, no extras from components.json, and no reading of
+# oss/ort/curations.yml (load_curations needs pyyaml, which this job does not
+# install). A regression there changes a document without failing this job.
 name: OSS attribution
 
 on:

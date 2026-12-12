@@ -4,6 +4,7 @@ Run with: uv run --no-project --with pytest pytest oss/tests
 """
 
 import importlib.util
+import json
 from email.parser import Parser
 from pathlib import Path
 
@@ -118,6 +119,77 @@ def test_apply_curations():
     assert "concluded_license" not in packages[2]
 
 
+def _npm_project(root, packages, files=()):
+    """A project directory holding a package-lock.json and the given files."""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "package-lock.json").write_text(json.dumps(
+        {"lockfileVersion": 3, "packages": {"": {"name": "app"}, **packages}}))
+    for rel, text in files:
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return root
+
+
+def _copied(work, *parts):
+    root = work.joinpath("src", "NPM", *parts)
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file())
+
+
+def test_scan_npm_tree_selects_the_production_tree(tmp_path):
+    project = _npm_project(tmp_path / "app", {
+        "node_modules/@scope/kept": {"version": "1.0.0", "license": "MIT"},
+        "node_modules/dev-only": {"version": "2.0.0", "license": "MIT", "dev": True},
+        # npm writes a link entry without a version: reading it would raise.
+        "node_modules/linked": {"resolved": "../linked", "link": True},
+    })
+
+    ids = [p["id"] for p in scan.scan_npm_tree(project, tmp_path / "work")]
+
+    assert ids == ["NPM:@scope:kept:1.0.0"]
+
+
+def test_scan_npm_tree_keeps_the_first_copy_of_a_duplicate(tmp_path):
+    # Sorted lockfile keys: the hoisted copy comes before the nested one.
+    project = _npm_project(tmp_path / "app", {
+        "node_modules/dup": {"version": "1.0.0", "license": "MIT"},
+        "node_modules/other": {"version": "3.0.0", "license": "ISC"},
+        "node_modules/other/node_modules/dup": {"version": "1.0.0", "license": "Apache-2.0"},
+    }, files=[
+        ("node_modules/dup/package.json", json.dumps({"homepage": "https://hoisted"})),
+        ("node_modules/dup/LICENSE", "hoisted"),
+        ("node_modules/other/node_modules/dup/package.json",
+         json.dumps({"homepage": "https://nested"})),
+        ("node_modules/other/node_modules/dup/LICENSE-NESTED", "nested"),
+    ])
+    work = tmp_path / "work"
+
+    packages = scan.scan_npm_tree(project, work)
+
+    assert [p["id"] for p in packages] == ["NPM::dup:1.0.0", "NPM::other:3.0.0"]
+    assert packages[0]["homepage_url"] == "https://hoisted"
+    assert packages[0]["declared_licenses_processed"] == {"spdx_expression": "MIT"}
+    assert _copied(work, "unknown", "dup", "1.0.0") == ["LICENSE"]
+
+
+def test_scan_npm_tree_collects_bundled_third_party_notices(tmp_path):
+    project = _npm_project(tmp_path / "app", {
+        "node_modules/bundler": {"version": "1.0.0", "license": "MIT"},
+    }, files=[
+        ("node_modules/bundler/LICENSE", "own licence"),
+        ("node_modules/bundler/README.md", "not a licence"),
+        ("node_modules/bundler/dist/THIRD_PARTY_NOTICES.txt", "bundled code"),
+        # A nested dependency is a package of its own, not part of this one.
+        ("node_modules/bundler/node_modules/x/THIRD_PARTY_NOTICES", "not this package"),
+    ])
+    work = tmp_path / "work"
+
+    scan.scan_npm_tree(project, work)
+
+    assert _copied(work, "unknown", "bundler", "1.0.0") == \
+        ["LICENSE", "dist/THIRD_PARTY_NOTICES.txt"]
+
+
 # --------------------------------------------------------------------------- render.py
 
 
@@ -187,3 +259,9 @@ def test_package_without_licence_file_links_only_spdx_list_ids(tmp_path, licence
         assert f"Licence text: {link}" in section
     else:
         assert "spdx.org" not in section
+
+
+def test_sort_key_orders_names_case_insensitively():
+    packages = [{"id": i} for i in ("NPM::Zeta:1.0", "NPM::alpha:2.0", "NPM:@b:c:1.0")]
+    assert [p["id"] for p in sorted(packages, key=render.sort_key)] == \
+        ["NPM:@b:c:1.0", "NPM::alpha:2.0", "NPM::Zeta:1.0"]
