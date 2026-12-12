@@ -3,7 +3,11 @@
 # Interface modelled on oss/run.sh in aws-containers/retail-store-sample-app.
 
 set -Eeuo pipefail
-trap cleanup SIGINT SIGTERM ERR EXIT
+# On a signal, exit after cleanup: a trap that returns lets bash run the next
+# command against the work directory cleanup has just removed.
+trap 'cleanup; exit 130' SIGINT
+trap 'cleanup; exit 143' SIGTERM
+trap cleanup ERR EXIT
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd -P)
 repo_root=$(cd "$script_dir/.." && pwd -P)
