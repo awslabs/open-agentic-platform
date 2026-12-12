@@ -159,6 +159,11 @@ spec:
         # the pods twice.
         checksum/config: {{ include "langfuse.configChecksum" . }}
     spec:
+      # Required for S3 access (#186). This pod ran as the `default`
+      # ServiceAccount until the MinIO removal, and EKS Pod Identity binds a
+      # role to a NAMED ServiceAccount, so `default` can never receive one.
+      # Created with its association in templates/s3-blob-store.yaml.
+      serviceAccountName: langfuse
       securityContext:
         runAsNonRoot: true
         runAsUser: 1001
@@ -352,6 +357,10 @@ spec:
         # blocks scoring.
         checksum/config: {{ include "langfuse.configChecksum" . }}
     spec:
+      # Same as the web Deployment: named SA so Pod Identity can bind the S3
+      # role (#186). The worker is the container that drains the event queue to
+      # S3, so without a credential here ingestion fails while the UI looks fine.
+      serviceAccountName: langfuse-worker
       securityContext:
         runAsNonRoot: true
         runAsUser: 1001

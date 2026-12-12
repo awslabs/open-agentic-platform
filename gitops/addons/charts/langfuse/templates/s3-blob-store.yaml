@@ -1,0 +1,157 @@
+{{- $bucket := include "langfuse.s3Bucket" . -}}
+{{- /*
+Role name is built from the bucket's base, NOT from the whole bucket name: the
+bucket already ends in "-langfuse-events", so appending to it gave
+"<base>-langfuse-events-langfuse-s3-role". That is not just ugly -- IAM caps a
+role name at 64 characters while S3 allows 63 for the bucket, so a perfectly
+valid bucket could render a role name AWS rejects, and the failure would appear
+as a Role that never becomes Ready. Stripping the suffix also lines this up
+with the existing "<prefix>-hub-langfuse-seed-role" in pod-identity.yaml.
+*/ -}}
+{{- $role := printf "%s-langfuse-s3-role" (trimSuffix "-langfuse-events" $bucket) -}}
+{{- if gt (len $role) 64 -}}
+{{- fail (printf "langfuse: derived IAM role name %q is %d characters, over IAM's 64 limit; shorten clusterName or set s3.bucket explicitly" $role (len $role)) -}}
+{{- end -}}
+# ─── S3 blob store for Langfuse event upload (#186) ───────────────────────
+#
+# Replaces the in-cluster MinIO StatefulSet that used to live in langfuse.yaml.
+# Four things are created here, all through Crossplane, matching the provider
+# and conventions already used by templates/pod-identity.yaml:
+#
+#   1. the bucket, plus an explicit public-access block
+#   2. one IAM role the web and worker pods assume
+#   3. the two ServiceAccounts those Deployments now run as
+#   4. one Pod Identity association per ServiceAccount
+#
+# NOT gated on seed.enabled, unlike pod-identity.yaml: seeding is optional, but
+# a Langfuse that cannot write its event blobs cannot ingest a single trace.
+#
+# Sync waves are negative so the bucket, role and associations exist before the
+# Deployments (wave 0) start. A pod that starts before its association exists
+# gets no credential and is not retried into having one -- the SDK caches the
+# failure for the life of the process, so the pod serves the UI while silently
+# dropping every upload.
+---
+apiVersion: s3.aws.upbound.io/v1beta1
+kind: Bucket
+metadata:
+  name: {{ $bucket }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    # Pin the external name so Crossplane adopts/creates exactly this bucket
+    # instead of generating a suffixed one; the name is what the ConfigMap
+    # hands Langfuse, so a generated name would never be read.
+    crossplane.io/external-name: {{ $bucket }}
+spec:
+  {{- if .Values.s3.retainOnDelete }}
+  # Orphan, not Delete: S3 deletion is not recursive, so Crossplane's delete of
+  # a non-empty bucket fails and leaves the whole addon stuck in Deleting.
+  # Traces are also the one thing here someone may still want after an event.
+  # Flip s3.retainOnDelete to false for ephemeral test clusters, and empty the
+  # bucket first.
+  deletionPolicy: Orphan
+  {{- else }}
+  deletionPolicy: Delete
+  {{- end }}
+  forProvider:
+    region: {{ required "langfuse: global.awsRegion must be set for the S3 bucket" .Values.global.awsRegion }}
+---
+apiVersion: s3.aws.upbound.io/v1beta1
+kind: BucketPublicAccessBlock
+metadata:
+  name: {{ $bucket }}-public-access-block
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  forProvider:
+    region: {{ .Values.global.awsRegion }}
+    bucketRef:
+      name: {{ $bucket }}
+    blockPublicAcls: true
+    blockPublicPolicy: true
+    ignorePublicAcls: true
+    restrictPublicBuckets: true
+---
+# One role for both pods: they are the same application reading and writing the
+# same prefix, so splitting it would add two roles and no isolation.
+apiVersion: iam.aws.upbound.io/v1beta1
+kind: Role
+metadata:
+  name: {{ $role }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    crossplane.io/external-name: {{ $role }}
+spec:
+  forProvider:
+    assumeRolePolicy: |
+      {
+        "Version": "2012-10-17",
+        "Statement": [{
+          "Effect": "Allow",
+          "Principal": {"Service": "pods.eks.amazonaws.com"},
+          "Action": ["sts:AssumeRole", "sts:TagSession"]
+        }]
+      }
+    inlinePolicy:
+      - name: langfuse-event-upload
+        # Scoped to this one bucket, split bucket-level from object-level.
+        # Deliberately absent: any s3:Delete*Bucket, s3:PutBucket*, and
+        # s3:GetObject on another bucket. Langfuse needs to read back blobs it
+        # wrote and to abort a failed multipart upload, nothing more.
+        policy: |
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "s3:ListBucket",
+                  "s3:GetBucketLocation",
+                  "s3:ListBucketMultipartUploads"
+                ],
+                "Resource": "arn:aws:s3:::{{ $bucket }}"
+              },
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "s3:PutObject",
+                  "s3:GetObject",
+                  "s3:DeleteObject",
+                  "s3:AbortMultipartUpload",
+                  "s3:ListMultipartUploadParts"
+                ],
+                "Resource": "arn:aws:s3:::{{ $bucket }}/*"
+              }
+            ]
+          }
+{{- range $sa := list "langfuse" "langfuse-worker" }}
+---
+# {{ $sa }} previously ran as the `default` ServiceAccount. Pod Identity binds a
+# role to a NAMED ServiceAccount, so `default` can never receive one.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $sa }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+---
+apiVersion: eks.aws.upbound.io/v1beta1
+kind: PodIdentityAssociation
+metadata:
+  name: {{ $sa }}-s3
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  forProvider:
+    clusterName: {{ $.Values.clusterName | default "hub" }}
+    namespace: {{ $.Release.Namespace }}
+    region: {{ $.Values.global.awsRegion | default "us-west-2" }}
+    roleArnRef:
+      name: {{ $role }}
+    serviceAccount: {{ $sa }}
+{{- end }}
