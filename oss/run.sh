@@ -78,9 +78,17 @@ render() {
 generate() {
   local component="$1"
   local work="$work_root/$component"
-  local path
-  path=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["path"])' \
-    "$script_dir/components.json" "$component") || die "Unknown component: $component"
+  local path rc
+  # Exit code 3 means the file was read and the component is not in it; any other
+  # failure (unreadable file, invalid JSON, missing "path") is reported as such.
+  path=$(python3 -c 'import json,sys
+c = json.load(open(sys.argv[1]))
+if sys.argv[2] not in c: sys.exit(3)
+print(c[sys.argv[2]]["path"])' "$script_dir/components.json" "$component") || {
+    rc=$?
+    if [[ "$rc" == "3" ]]; then die "Unknown component: $component"; fi
+    die "Cannot read the path of $component from $script_dir/components.json"
+  }
   msg "==> $component ($path)"
   analyze "$component" "$work"
   render "$work" "$repo_root/$path/ATTRIBUTION.md"
@@ -96,7 +104,12 @@ work_root=$(mktemp -d "${TMPDIR:-/tmp}/oss-attribution.XXXXXX")
 if [[ "$keep" == "1" ]]; then msg "Work directory: $work_root"; fi
 
 if [[ "$all" == "1" ]]; then
-  mapfile -t components < <(python3 -c 'import json,sys; print("\n".join(sorted(json.load(open(sys.argv[1])))))' "$script_dir/components.json")
+  # Read into a variable first: the exit status of a process substitution is not
+  # seen by set -e, so a parse error would leave an empty list and exit 0.
+  list=$(python3 -c 'import json,sys; print("\n".join(sorted(json.load(open(sys.argv[1])))))' \
+    "$script_dir/components.json") || die "Cannot read $script_dir/components.json"
+  if [[ -z "$list" ]]; then die "No component in $script_dir/components.json"; fi
+  mapfile -t components <<<"$list"
 else
   components=("$service")
 fi
