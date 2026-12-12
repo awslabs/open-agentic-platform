@@ -23,6 +23,10 @@ bash oss/run.sh -a            # every component in oss/components.json
 Requirements: `python3`, `uv`, `node` and `npm`, and network access to PyPI and the
 npm registry. No JVM and no container runtime are needed.
 
+The licence parsing and mapping of `scan.py` and `render.py` have unit tests, run
+with `uv run --no-project --with pytest pytest oss/tests`. The end-to-end
+generation is not tested; it is checked by regenerating and reviewing the diff.
+
 ## How it works
 
 `run.sh` runs two steps per component:
