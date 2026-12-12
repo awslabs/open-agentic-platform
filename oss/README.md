@@ -79,12 +79,13 @@ PyPI or npm, plus the extra components listed in `oss/components.json` that the
 Dockerfile copies or installs outside that tree (for example the `uv` binaries copied
 from a builder stage, or a package installed with `npm install -g`).
 
-It does not list the operating system packages of the base image. On Debian-based
-images (`strands-agent-base`) each of those packages ships its notice in
-`/usr/share/doc/<package>/copyright`. On Alpine-based images (`browser-mcp`) the apk
-database records only a licence identifier per package, and the licence texts are in
-separate `-doc` subpackages that the image does not install. Each document names its
-base image and states this at the top.
+It does not list the operating system packages installed by the distribution's
+package manager: neither those of the base image nor those the Dockerfile installs
+with it (for example `tini`, installed with `apt-get install` in the `browser-mcp`
+Dockerfile). Both pilot images are Debian-based, and each of those packages ships
+its notice in `/usr/share/doc/<package>/copyright` inside the image. Each document
+names its base image and states this at the top. (`render.py` also has a note for
+Alpine-based images, which no current component uses.)
 
 ## Updating
 

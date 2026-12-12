@@ -143,11 +143,14 @@ def summary_table(rows: list[dict]) -> str:
 
 def os_layer_note(base_image: str) -> str:
     note = (f"The final stage of the Dockerfile is based on `{base_image}`. The operating "
-            "system packages of that base image, installed by its distribution's package "
-            "manager, are not listed in this document.")
+            "system packages installed by the distribution's package manager, both those of "
+            "that base image and those the Dockerfile installs with it (`apt-get install`, "
+            "`apk add`), are not listed in this document.")
     if re.search(r"bookworm|bullseye|trixie|debian", base_image):
         note += (" This is a Debian-based image: each of those packages ships its licence "
                  "notice inside the image, in `/usr/share/doc/<package>/copyright`.")
+    # No current component uses an Alpine base image; this branch is kept for one
+    # that does, and is covered by oss/tests/test_attribution.py.
     elif "alpine" in base_image:
         note += (" This is an Alpine-based image: the apk database, "
                  "`/lib/apk/db/installed`, records a licence identifier for each of those "
