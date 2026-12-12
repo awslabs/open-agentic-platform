@@ -64,7 +64,9 @@ jobs:
 
       # Action at its major tag, tool version pinned -- the convention
       # isolation-matrix.yml uses for azure/setup-helm. Unpinned, uv also decides
-      # which interpreter `--no-project` picks, so the pin keeps that stable too.
+      # which interpreter `--no-project` picks; the pin keeps that selection rule
+      # stable, though not the interpreters ubuntu-latest provides, which change
+      # with the runner image.
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.12.17"
@@ -101,7 +103,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Pinned like the test job: run.sh runs uv run --no-project and uv pip install.
       - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.17"
 
       - uses: actions/setup-node@v4
         with:
