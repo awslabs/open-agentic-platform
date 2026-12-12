@@ -56,6 +56,14 @@
         "license": "Artistic-2.0",
         "url": "https://github.com/npm/cli/blob/latest/LICENSE",
         "note": "The npm client bundled with the `node` base image under `/usr/local/lib/node_modules/npm`."
+      },
+      {
+        "kind": "static",
+        "name": "Yarn",
+        "version": "1.22.22",
+        "license": "BSD-2-Clause",
+        "url": "https://github.com/yarnpkg/yarn/blob/v1.22.22/LICENSE",
+        "note": "Yarn classic, which the `node` base image extracts from the release tarball into `/opt/yarn-v1.22.22`, outside the apk package manager, and links from `/usr/local/bin/yarn`. The version is the `YARN_VERSION` of the base image."
       }
     ]
   }
