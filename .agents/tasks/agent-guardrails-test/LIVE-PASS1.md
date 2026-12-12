@@ -126,3 +126,35 @@ Findings:
 - A proxy restart resets the proxy's own counters. AMP keeps the history per pod series. The R14 rows were read before and after the R18 restarts.
 - R13 is not run. R16 and R17 are gated and not run.
 Fix cycles in this part: none. Bedrock use: 113 model calls and 107 guard checks, in `evidence/pass1/bedrock-usage.md`.
+## Rows R19 to R25 and Argo after the run (2026-12-11 18:18Z to 2026-12-12 17:19Z, account ****2816, us-west-2)
+Gateway v1.7.0, Bifrost v1.5.0, agents `strands-agent:v1.8.0` (`sha256:05d61980...`), helm v3.18.4. Feature branch at `75df84ef`, test branch at `0fe1883e`. Commands use `--context oap-dev` (`~/.kube/oap-dev-guardrails.kc`) or `--context hub` (`~/.kube/hub-guardrails.kc`), port-forwards `svc/agentgateway-proxy` 18080, `svc/bifrost` 18081 and hub `svc/keycloak` 18090. Midway expired at about 21:27Z on 12-11 and the run resumed after mwinit.
+| Row | Result | Observed | Evidence |
+|---|---|---|---|
+| R19 | PASS (measured) | 50 calls through `/llm/standard/v1` and 50 straight to Bifrost, alternated, same prompt, all 200. Gateway p50 1.164 s, p99 1.712 s. Direct p50 0.709 s, p99 0.829 s. Added by the gateway and guard: p50 0.455 s, p99 0.883 s, mean 0.494 s. Measured on oap-dev, not on hub traffic. The recorded histogram the plan compares with does not exist (D-2) | `R19/r19.py`, `result.json`, `r19-raw.json` |
+| R20 | PASS (measured) | 10-turn conversation with a tool result, whole history resent each turn (`R20/r20.py`). Shipped `[Messages, ToolOutput]`: CloudWatch `TextUnitCount` 20 ContentPolicy + 20 SensitiveInformationPolicy over 10 calls, so 2 + 2 units per call, $0.0005 per call. Default `[SystemPrompt, Messages, ToolOutput]`: 24 + 24, so 2.4 + 2.4 per call, $0.0006 per call. The default run used a scratch route `/llm/gr-scope-test` with the same guard (`4d60q8wayiu8` v1), deleted afterwards, because a test-branch values change did not reach the live policy (D-6) | `R20/runA-*`, `runB-*`, `cloudwatch-by-*.txt`, `scope-test.yaml`, `cleanup.txt` |
+| R21 | PARTLY | `GrafanaDashboard grafana-operator/agent-guardrails` on the hub: `ApplySuccessful`, "applied to 1 instances". The AMG API (temporary VIEWER service account, deleted) lists "Agent Guardrails" in folder "Agent Platform" with 13 panels. A new ServiceAccount `gr-test/gr-r21-new` made one call at 19:27:46Z; its `agentgateway_requests_total` series was in AMP at 19:28:15Z (scrape interval 30 s), twice (D-5). The panels read only `oap_agent_guardrail_*`, and AMP has 0 such series, so the dashboard is empty (D-7, cause D-2). The ServiceAccount was deleted | `R21/` |
+| R22 | PASS | `helm template` with guardrails and alerts on and no `--api-versions`: 0 `PrometheusRule` and 0 `GrafanaDashboard`, exit 0, gateway objects render. With `monitoring.coreos.com/v1/PrometheusRule` the rule renders; with `grafana.integreatly.org/v1beta1/GrafanaDashboard` the dashboard renders. Live: oap-dev has the PrometheusRule CRD and no GrafanaDashboard CRD, and `agent-gateway-oap-dev` is Synced and Healthy with the PrometheusRule and no dashboard. Account id in the render was a placeholder | `R22/helm-template.txt`, `argo-spoke.txt` |
+| R23 | BLOCKED | The public host cannot be called (VPC Block Public Access, not changed). Static check only: the hub Ingress `agentgateway-system/agentgateway-agents` sends `agents.<domain>/llm` to the `block-llm` backend, and all `llm-*` HTTPRoutes on hub and spoke carry only the in-cluster hostname. The Host-mismatch half (G10, 404) passed in R08 | `R23/routes.txt` |
+| R24 | PARTLY (user rows BLOCKED) | `uv run pytest -m identity` on oap-dev 14:49:41Z to 14:50:01Z: 10 passed, 3 failed (U1, U3, E1), 1 skipped (K1). Same rows as the Phase 0 baseline. User tokens were minted through the hub Keycloak port-forward with a pytest plugin kept outside the repo (`/tmp/kcshim`, rewrites the token URL, issuer unchanged). They get 401 because `jwt-auth-policy` on both clusters is Accepted but not Attached: the gateway cannot fetch the JWKS from the public host (D-8). Not run: the hub run, for the same reason | `R24-R25/identity-oap-dev.txt` (tokens removed) |
+| R25 | PARTLY (user rows BLOCKED) | `uv run pytest -m delegation` on oap-dev 15:08:04Z to 15:09:39Z: 13 passed, 10 failed (P2, P3, D1, C1, D2, I1, M1, M2, I3, G1), 1 skipped (G2). Same 10 rows as the Phase 0 baseline, all user-token rows. R3 (repeated `X-Delegated-User`) passed. Not run: the hub run | `R24-R25/delegation-oap-dev.txt` |
+| R16, R17 | NOT RUN | Gated by the user | |
+Prerequisites for R24 and R25 (applied at 13:17Z, removed at 16:03Z and 17:19Z): namespace `agents`, `examples/mcp-servers/mcp-time-server.yaml`, `examples/mcp-servers/my-assistant.yaml`, `platform/oam/examples/example-agent-agentcore-memory.yaml`. The suite removed `delegation-matrix` (`KEEP=0`). The test AgentCore memory is gone from `list-memories`. `R24-R25/prereqs.txt`, `cleanup.txt`.
+Test-branch commits for R20: `e246fde6` set the `standard` scope to the upstream default in the dev overlay, and `19d7551e` reverted it. Argo synced `e246fde6` and reported `serverside-applied`, but the live scope stayed `[Messages, ToolOutput]` (D-6). The live policy never changed.
+### Argo after the run (hub, 2026-12-12T16:04:30Z)
+87 applications, 85 Synced and Healthy (at install: 86, 78). The new one is `ack-pod-identities-oap-dev` (Synced, Healthy).
+| App | At install | After the run |
+|---|---|---|
+| agent-gateway-hub | OutOfSync, Healthy | Synced, Healthy |
+| agent-gateway-oap-dev | OutOfSync, Healthy | Synced, Healthy |
+| bifrost-oap-dev | OutOfSync, Healthy | Synced, Healthy |
+| crossplane-agentcore-hub | OutOfSync, Degraded | Synced, Healthy |
+| crossplane-agentcore-oap-dev | OutOfSync, Healthy | Synced, Healthy |
+| cluster-addons | Synced, Degraded | Synced, Healthy |
+| argo-workflows-hub | Synced, Degraded | Synced, Degraded (unchanged, cause not found) |
+| backstage-hub | Synced, Degraded | Synced, Degraded (pre-existing) |
+File: `evidence/pass1/argo-after/argo-apps-hub.txt`.
+### Discrepancies
+Recorded in design §9 through feature commit `75df84ef` (merged as `0fe1883e`): D-6 (Argo keeps the live `promptGuard.request` item, so Git changes to scope, action and failure mode never apply), D-7 (dashboard empty, cause D-2), D-8 (Keycloak JWKS not reachable, user-token rows blocked). D-1 (the agent JWT reaches Bifrost, R28) to D-5 were recorded earlier.
+Fix cycles in this part: none. Bedrock use: about 133 model calls and 77 guarded calls, plus the unguarded agent calls of R24/R25 (not counted), in `evidence/pass1/bedrock-usage.md`.
+### Cleanup state
+Scratch route and policy for R20, `gr-r21-new`, the R24/R25 prerequisites and namespace `agents` are deleted. Port-forwards are stopped. The three `gr-*` agents and namespaces `gr-test`, `gr-required` stay for any rerun. The test-branch settings (`requiredNamespaces`, the observe grant) stay on the test branch.
