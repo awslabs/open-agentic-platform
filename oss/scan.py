@@ -9,8 +9,11 @@ directory:
   extras.json           components the image ships outside that tree
   meta.json             base image of the final stage, read from the Dockerfile
 
-The renderer (attribution/render.py) reads only these files, so ORT can replace
-this script without changes to the renderer.
+This script is not ORT and does not run it. It writes a subset of the ORT analyzer
+result format and of the ORT downloader layout, and applies oss/ort/curations.yml
+itself. The renderer (attribution/render.py) reads only these files, but it has
+only ever read this script's output: replacing this script with ORT needs the
+changes listed under "Swapping in ORT" in oss/README.md.
 
 Usage: scan.py <repo_root> <component> <work_dir>
 """

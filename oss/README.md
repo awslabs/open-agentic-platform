@@ -50,10 +50,27 @@ Free-text licence names such as `Apache 2.0` are mapped to SPDX identifiers in
 
 ### Swapping in ORT
 
-The renderer reads the ORT analyzer format and the ORT downloader layout, so ORT can
-replace `scan.py` without touching the renderer: run `ort analyze` and
-`ort download` into the same work directory and keep the `extras` step.
-`run.sh` isolates the analyze step in one function, `analyze()`.
+ORT is not used here. `scan.py` is a Python analyzer that writes a subset of the ORT
+analyzer result format and of the ORT downloader layout, and `render.py` has only
+ever read that output. ORT itself has not been run against this renderer (it needs a
+JVM, which the generation host does not have), so the ORT path is untested.
+
+Replacing `scan.py` with `ort analyze` and `ort download` would still require:
+
+- a JVM and an ORT installation on the generation host and in the CI workflow;
+- `meta.json` and `extras.json`, which ORT does not produce, still written by
+  `scan.py` or by another step;
+- the curations in `ort/curations.yml` passed to ORT, since `scan.py` currently
+  applies them itself;
+- changes to `render.py`: ORT percent-encodes the directory names of its download
+  layout (for example `@aws-sdk` becomes `%40aws-sdk`), which `render.py` does not do,
+  and `ort download` writes the full source tree of each package, from which
+  `render.py` collects every matching file at any depth, and every file when no
+  `LICENSE`-named file exists;
+- regenerating the documents and reviewing the differences.
+
+`run.sh` keeps the analyze step in one function, `analyze()`, which is where ORT
+would be called.
 
 ## Scope of the documents
 
