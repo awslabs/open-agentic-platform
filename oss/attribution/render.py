@@ -144,15 +144,18 @@ def summary_table(rows: list[dict]) -> str:
 def os_layer_note(base_image: str) -> str:
     note = (f"The final stage of the Dockerfile is based on `{base_image}`. The operating "
             "system packages of that base image, installed by its distribution's package "
-            "manager, are not listed in this document: they ship their own licence notices "
-            "inside the image. Runtimes that the base image installs outside the package "
-            "manager are listed under Additional components.")
+            "manager, are not listed in this document.")
     if re.search(r"bookworm|bullseye|trixie|debian", base_image):
-        note += (" On this Debian-based image the notice of each package is in "
-                 "`/usr/share/doc/<package>/copyright`.")
+        note += (" This is a Debian-based image: each of those packages ships its licence "
+                 "notice inside the image, in `/usr/share/doc/<package>/copyright`.")
     elif "alpine" in base_image:
-        note += (" On this Alpine-based image the licence of each package is recorded in "
-                 "the apk database, `/lib/apk/db/installed` (the `L:` field of each entry).")
+        note += (" This is an Alpine-based image: the apk database, "
+                 "`/lib/apk/db/installed`, records a licence identifier for each of those "
+                 "packages (the `L:` field of each entry), not the licence text. Alpine "
+                 "packages put their licence files in separate `-doc` subpackages, which "
+                 "the image does not install, so those texts are not present in the image.")
+    note += (" Runtimes that the base image installs outside the package manager are "
+             "listed under Additional components.")
     return note
 
 

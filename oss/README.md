@@ -79,10 +79,12 @@ PyPI or npm, plus the extra components listed in `oss/components.json` that the
 Dockerfile copies or installs outside that tree (for example the `uv` binaries copied
 from a builder stage, or a package installed with `npm install -g`).
 
-It does not list the operating system packages of the base image. Those packages
-ship their own licence notices inside the image. On Debian-based images they are in
-`/usr/share/doc/<package>/copyright`. Each document names its base image and states
-this at the top.
+It does not list the operating system packages of the base image. On Debian-based
+images (`strands-agent-base`) each of those packages ships its notice in
+`/usr/share/doc/<package>/copyright`. On Alpine-based images (`browser-mcp`) the apk
+database records only a licence identifier per package, and the licence texts are in
+separate `-doc` subpackages that the image does not install. Each document names its
+base image and states this at the top.
 
 ## Updating
 
