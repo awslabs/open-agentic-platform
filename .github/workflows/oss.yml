@@ -1,17 +1,66 @@
-# Regenerates <component>/ATTRIBUTION.md with oss/run.sh and opens one pull request
-# per component when the document changed. Modelled on .github/workflows/oss.yml in
-# aws-containers/retail-store-sample-app.
+# Two jobs, in one workflow because they share the same tooling:
+#   - `test` runs the unit tests of oss/scan.py and oss/attribution/render.py, on
+#     every pull request that touches oss/.
+#   - `attribution` regenerates <component>/ATTRIBUTION.md with oss/run.sh and
+#     opens one pull request per component when the document changed. Manual only.
+# Modelled on .github/workflows/oss.yml in aws-containers/retail-store-sample-app.
+#
+# WHY THE TESTS RUN IN CI. The generated documents are what Amazon's open-source
+# distribution review reads, so a licence that scan.py resolves wrongly becomes a
+# wrong statement in a published artifact. That regression is invisible in a diff
+# of the generator and invisible in the document itself -- it still renders, with
+# a plausible SPDX identifier in the cell -- so these tests are the only thing
+# that catches it. Running them by hand catches it only when someone remembers.
 name: OSS attribution
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'oss/**'
+      - '.github/workflows/oss.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'oss/**'
+      - '.github/workflows/oss.yml'
 
 permissions:
   contents: read
 
+# One run per ref, for the reason documented at length in
+# .github/workflows/isolation-matrix.yml: awslabs shares a GitHub-hosted runner
+# pool across a very large org, so without this every push while a run is queued
+# ADDS a run rather than replacing it, and the obsolete ones compete for the same
+# scarce runner.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  attribution:
+  test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      # The command the oss/README.md documents, so the two cannot drift.
+      # --no-project: oss/ is not a uv project and must not pick up any
+      # pyproject.toml from the repository root.
+      - name: Unit tests
+        run: uv run --no-project --with pytest pytest oss/tests
+
+  attribution:
+    # Manual runs only. This job OPENS pull requests, which must not happen on
+    # every pull request that touches oss/.
+    if: github.event_name == 'workflow_dispatch'
+    # A generator whose unit tests fail must not write a document that the
+    # distribution review would then read as authoritative.
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
       pull-requests: write
