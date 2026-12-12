@@ -1,0 +1,2 @@
+httproute.gateway.networking.k8s.io/llm-gr-scope-test created
+agentgatewaypolicy.agentgateway.dev/llm-gr-scope-test-guard created

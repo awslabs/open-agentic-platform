@@ -1,0 +1,8 @@
+R28 header capture inside the Bifrost pod, 2026-12-11 17:05:37Z to 17:08:41Z.
+Calls forwarded by the gateway in the window: 3 (R10 clean prompt 17:07:11, R05 positive control 17:06:46, R09 PII 17:06:48).
+Lines "authorization: Bearer <JWT>" with "host: bifrost.bifrost.svc.cluster.local": 3.
+Decoded claims (token itself not kept):
+  JWT: sub=system:serviceaccount:gr-test:gr-std aud=['agentgateway'] iss=<masked, cluster OIDC> len 940   (x3)
+Other Authorization lines: Basic, from the operator's own /api/logs reads through the port-forward (masked, not the agent).
+Bifrost log store entry for the same calls: the token is not stored (substring check False); Bifrost header logging is off (logging_headers: []).
+Result: the agent token DOES reach Bifrost. preserveToken is not set in jwt-auth-policy. Contradicts the design expectation (OPEN-1); recorded as D-1.

@@ -1,0 +1,17 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.11, pytest-9.1.1, pluggy-1.7.0 -- /Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase0/tests/live/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase0/tests/live
+configfile: pyproject.toml
+plugins: anyio-4.15.1
+collecting ... collected 60 items / 53 deselected / 7 selected
+
+test_guardrails.py::test_A1_guardrails_absent_off_on[A1-absent-None-False] PASSED [ 14%]
+test_guardrails.py::test_A1_guardrails_absent_off_on[A1-off-guardrails1-False] PASSED [ 28%]
+test_guardrails.py::test_A1_guardrails_absent_off_on[A1-on-guardrails2-True] PASSED [ 42%]
+test_guardrails.py::test_A2_unknown_profile_is_rejected_and_the_order_is_named PASSED [ 57%]
+test_guardrails.py::test_A3_profile_below_the_namespace_minimum_is_rejected_and_names_it PASSED [ 71%]
+test_guardrails.py::test_A4a_explicit_disabled_is_rejected_in_a_required_namespace PASSED [ 85%]
+test_guardrails.py::test_A4b_absent_block_is_on_at_the_minimum_in_a_required_namespace PASSED [100%]
+
+====================== 7 passed, 53 deselected in 38.53s =======================

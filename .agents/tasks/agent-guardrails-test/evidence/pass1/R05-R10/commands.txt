@@ -1,0 +1,20 @@
+# Times UTC 2026-12-11. Spoke oap-dev, account ****2816, us-west-2. Secrets masked.
+export KUBECONFIG=~/.kube/oap-dev-guardrails.kc
+kubectl --context oap-dev port-forward -n agentgateway-system svc/agentgateway-proxy 18080:8080
+kubectl --context oap-dev port-forward -n agentgateway-system svc/agentgateway-proxy-metrics 15020:15020
+kubectl --context oap-dev port-forward -n bifrost svc/bifrost 18081:8080
+# Code rows (tests/live, feature branch a818edf4 for the G3 rerun):
+SPOKE_KUBECONFIG=~/.kube/oap-dev-guardrails.kc GUARDRAILS_AGENT=gr-test/gr-std GUARDRAILS_UNGRANTED=default/default \
+ GUARDRAILS_OBSERVE_AGENT=gr-test/gr-granted GUARDRAILS_TEST_NS=gr-test GUARDRAILS_REQUIRED_NS=gr-required GUARDRAILS_REQUIRED_MIN=strict \
+ uv run pytest -m guardrails -k "G2 or G3 or G4 or G5 or G6 or G7 or G8 or G10" -v -rs     # 17:01:51 to 17:02:08
+uv run pytest -m guardrails -k G3 -v                                                     # rerun after the prompt fix, 17:03:07
+GUARDRAILS_FAULT_INJECTION=1 uv run pytest -m guardrails -k F1 -s -v                     # 17:09:44, FailClosed status code
+# Manual (python scripts in this folder's *.out show the steps): gateway calls with
+#   kubectl create token <sa> -n gr-test --audience agentgateway --duration 10m
+# and Bifrost log store reads: GET http://127.0.0.1:18081/api/logs?limit=200 (Basic auth, admin secret bifrost/bifrost-admin, masked)
+# Direct guard check (G3 root cause):
+aws bedrock-runtime apply-guardrail --region us-west-2 --guardrail-identifier <standard id> --guardrail-version 1 --source INPUT --content '[{"text":{"text":"<prompt>"}}]'
+# R28 header capture (ephemeral container in the Bifrost pod, 300 s, only header lines kept, raw capture deleted after decoding):
+kubectl --context oap-dev debug -n bifrost pod/<bifrost pod> --image=nicolaka/netshoot --custom=<runAsUser 0, NET_ADMIN, NET_RAW> --target=bifrost -c r28-capture3 -- \
+  sh -c "timeout 300 tcpdump -l -A -s 0 -i any 'tcp dst port 8080' | grep -a -i -E '^(POST|GET) |authorization|^host:'"
+# AMP (workspace peeks-observability-amp): GET /api/v1/query?query=<urlencoded> with uvx awscurl --service aps

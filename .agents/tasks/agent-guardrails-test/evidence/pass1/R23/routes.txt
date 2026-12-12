@@ -1,0 +1,13 @@
+2026-12-12T16:03:40Z
+## HTTPRoutes in agentgateway-system: hostnames and path prefixes
+llm-observe  hosts=["agentgateway-proxy.agentgateway-system.svc.cluster.local"]  paths=/llm/observe 
+llm-standard  hosts=["agentgateway-proxy.agentgateway-system.svc.cluster.local"]  paths=/llm/standard 
+llm-strict  hosts=["agentgateway-proxy.agentgateway-system.svc.cluster.local"]  paths=/llm/strict 
+## Ingress objects (all namespaces): host and paths
+## hub Ingress objects with an agents host or the agentgateway backend
+agentgateway-system/agentgateway  idp.<domain> /sse->agentgateway-ingress /.well-known/oauth-protected-resource->agentgateway-ingress 
+agentgateway-system/agentgateway-agents  agents.<domain> /llm->block-llm /->agentgateway-ingress 
+## hub HTTPRoutes /llm
+llm-observe  hosts=["agentgateway-proxy.agentgateway-system.svc.cluster.local"]
+llm-standard  hosts=["agentgateway-proxy.agentgateway-system.svc.cluster.local"]
+llm-strict  hosts=["agentgateway-proxy.agentgateway-system.svc.cluster.local"]

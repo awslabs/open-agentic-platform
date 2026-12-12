@@ -1,0 +1,24 @@
+# placeholder values: global.awsRegion=us-west-2 clusterName=scratch awsAccountId=111122223333 (synthetic)
+## A: no CRD api-versions (PrometheusRule or GrafanaDashboard kinds, expect 0)
+0
+rc=0
+## B: PrometheusRule api only
+kind: PrometheusRule
+## C: both apis
+kind: GrafanaDashboard
+kind: PrometheusRule
+## D: kinds rendered without CRD
+   3 kind: AgentgatewayBackend
+  10 kind: AgentgatewayPolicy
+   1 kind: ClusterRole
+   1 kind: ClusterRoleBinding
+   1 kind: ConfigMap
+   1 kind: CronJob
+   1 kind: Gateway
+   4 kind: HTTPRoute
+   1 kind: Job
+   1 kind: PodIdentityAssociation
+   2 kind: Role
+   1 kind: RoleBinding
+   1 kind: Service
+   1 kind: ServiceAccount

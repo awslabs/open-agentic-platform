@@ -1,0 +1,7 @@
+## 17:07:11Z R28 control + R10 clean prompt (standard, gr-std), 2nd wording
+status 200 answer 'Paris' raw {"model":"us.anthropic.claude-sonnet-5-5","usage":{"prompt_tokens":37,"completion_tokens":5,"total_tokens":42},"choices":[{"message":{"content":"Paris","role":"assistant"},"index":0,"finish_reason":"s
+bifrost entries before/after 11 12
+bifrost input_history [{'role': 'user', 'content': 'What is the capital of France? Answer in one word. Reference code 1679ea4fa293.'}]
+sha256 sent    b282b1f3f3f7a1a34d3bc8f8f8d73fcef7837a757fa7fae399ec85ed935a08ca
+sha256 bifrost b282b1f3f3f7a1a34d3bc8f8f8d73fcef7837a757fa7fae399ec85ed935a08ca identical True
+JWT substring in bifrost log entry: False

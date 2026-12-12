@@ -116,3 +116,6 @@ R16 and R17 (throttle and two-cluster quota run). Approval must name account, Re
 - D-8: JWKS not reachable from the spoke through the public host.
 - Bifrost stays reachable from the agent pod without a token or a guard (Phase 2, D7).
 - R13 needs a stub ExtMCP server before it can run.
+## Review pass 1 fixes
+- The R26 row in `LIVE-PASS1.md` now cites `evidence/pass1/argo-after/argo-apps-hub.txt` (agent-gateway-*, crossplane-agentcore-* and cluster-addons Synced and Healthy) and is marked as matching the design. The blank R19 to R25 cells and the Result block are filled or cross-referenced. No row status changed.
+- The account id and operator IP are masked in `evidence/pass1/environment/w2.sh` and `install.log`. A scan of `evidence/pass1/`, `INSTALL-RESULT.md` and `install.log` found no full account id, operator IP, token or password value. `install.log` and `install.start` stay untracked and are not committed. The rest of `evidence/pass1/` is committed.

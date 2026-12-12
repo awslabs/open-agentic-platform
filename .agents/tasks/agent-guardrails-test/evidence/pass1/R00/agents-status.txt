@@ -1,0 +1,29 @@
+# 2026-12-11T16:28:06Z
+gr-granted-6b59fbff55-kngms	gr-granted	****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent:v1.8.0	****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent@sha256:05d61980b6b21e58f970abcd47ea4ed73515ace7d3cc1c8c18cd8809ecb26011	true
+gr-std-75b6f8fbc9-2dl9p	gr-std	****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent:v1.8.0	****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent@sha256:05d61980b6b21e58f970abcd47ea4ed73515ace7d3cc1c8c18cd8809ecb26011	true
+gr-strict-7c9bf5f757-fb5hv	gr-strict	****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent:v1.8.0	****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent@sha256:05d61980b6b21e58f970abcd47ea4ed73515ace7d3cc1c8c18cd8809ecb26011	true
+## gr-std env
+MODEL_ID=claude-sonnet
+LLM_GATEWAY_URL=http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/llm/standard/v1
+LLM_GATEWAY_API_KEY=
+LLM_GATEWAY_AUTH_MODE=workload-token
+## gr-granted env
+MODEL_ID=claude-sonnet
+LLM_GATEWAY_URL=http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/llm/standard/v1
+LLM_GATEWAY_API_KEY=
+LLM_GATEWAY_AUTH_MODE=workload-token
+## gr-strict env
+MODEL_ID=claude-sonnet
+LLM_GATEWAY_URL=http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/llm/strict/v1
+LLM_GATEWAY_API_KEY=
+LLM_GATEWAY_AUTH_MODE=workload-token
+5m14s       Normal    Pulling                  pod/gr-granted-6b59fbff55-kngms    Pulling image "****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent:v1.8.0"
+5m7s        Normal    Pulled                   pod/gr-granted-6b59fbff55-kngms    Successfully pulled image "****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent:v1.8.0" in 6.468s (6.468s including waiting). Image size: 132881256 bytes.
+5m14s       Normal    Pulling                  pod/gr-std-75b6f8fbc9-2dl9p        Pulling image "****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent:v1.8.0"
+5m8s        Normal    Pulled                   pod/gr-std-75b6f8fbc9-2dl9p        Successfully pulled image "****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent:v1.8.0" in 6.362s (6.362s including waiting). Image size: 132881256 bytes.
+5m13s       Normal    Pulling                  pod/gr-strict-7c9bf5f757-fb5hv     Pulling image "****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent:v1.8.0"
+5m8s        Normal    Pulled                   pod/gr-strict-7c9bf5f757-fb5hv     Successfully pulled image "****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent:v1.8.0" in 5.213s (5.213s including waiting). Image size: 132881256 bytes.
+{"audience":"agentgateway","expirationSeconds":3600,"path":"token"}
+{"expirationSeconds":3607,"path":"token"}
+null
+null

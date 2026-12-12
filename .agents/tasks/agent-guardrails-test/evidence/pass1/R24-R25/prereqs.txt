@@ -1,0 +1,6 @@
+2026-12-12T13:17:18Z
+namespace/agents created
+namespace/agents labeled
+application.core.oam.dev/mcp-time-server created
+application.core.oam.dev/my-assistant created
+application.core.oam.dev/agent-with-agentcore-memory-app created

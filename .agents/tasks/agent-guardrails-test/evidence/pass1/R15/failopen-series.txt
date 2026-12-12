@@ -1,0 +1,2 @@
+kubernetes-service-endpoints oap-dev 1
+kubernetes-pods oap-dev 1

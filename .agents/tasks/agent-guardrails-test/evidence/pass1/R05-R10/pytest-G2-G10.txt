@@ -1,0 +1,26 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.11, pytest-9.1.1, pluggy-1.7.0 -- /Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase0/tests/live/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase0/tests/live
+configfile: pyproject.toml
+plugins: anyio-4.15.1
+collecting ... collected 60 items / 51 deselected / 9 selected
+
+test_guardrails.py::test_G2_clean_prompt_is_forwarded_and_unchanged PASSED [ 11%]
+test_guardrails.py::test_G3_pii_does_not_reach_the_model FAILED          [ 22%]
+test_guardrails.py::test_G4_observe_route_needs_a_grant PASSED           [ 33%]
+test_guardrails.py::test_G5_any_agent_may_use_the_default_and_stronger_profiles[standard] PASSED [ 44%]
+test_guardrails.py::test_G5_any_agent_may_use_the_default_and_stronger_profiles[strict] PASSED [ 55%]
+test_guardrails.py::test_G6_no_token_is_unauthorized PASSED              [ 66%]
+test_guardrails.py::test_G7_request_counter_attributes_the_call_to_the_agent_subject PASSED [ 77%]
+test_guardrails.py::test_G8_blocked_call_is_attributed_with_reason_guardrail PASSED [ 88%]
+test_guardrails.py::test_G10_a_request_with_another_host_header_matches_no_route PASSED [100%]
+
+=================================== FAILURES ===================================
+_____________________ test_G3_pii_does_not_reach_the_model _____________________
+test_guardrails.py:254: in test_G3_pii_does_not_reach_the_model
+    assert r.status_code == 200, r.text[:300]
+E   AssertionError: The request was blocked by the platform guardrail.
+E   assert 403 == 200
+E    +  where 403 = <Response [403 Forbidden]>.status_code
+================= 1 failed, 8 passed, 51 deselected in 16.55s ==================

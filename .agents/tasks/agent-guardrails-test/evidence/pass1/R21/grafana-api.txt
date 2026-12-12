@@ -1,0 +1,43 @@
+SA=4
+[
+    {
+        "id": 563493505556480,
+        "uid": "agent-guardrails",
+        "orgId": 1,
+        "title": "Agent Guardrails",
+        "uri": "db/agent-guardrails",
+        "url": "/d/agent-guardrails/agent-guardrails",
+        "slug": "",
+        "type": "dash-db",
+        "tags": [
+            "agent-guardrails",
+            "agent-platform"
+        ],
+        "isStarred": false,
+        "folderId": 563492709609472,
+        "folderUid": "eg6sdjskqkb9ca",
+        "folderTitle": "Agent Platform",
+        "folderUrl": "/dashboards/f/eg6sdjskqkb9ca/agent-platform",
+        "sortMeta": 0,
+        "isDeleted": false
+    }
+]
+Agent Platform False Agent Guardrails 13 panels
+- Outcomes
+- Outcomes by profile
+- Blocked by agent
+- Guard failures
+- error_blocked
+- Findings by action
+- Latency and configuration
+- Request latency p50 and p99
+- Configuration in use
+- Freshness
+- Seconds since the last guard decision
+- Per-agent redacted and reported
+- Guard failures per minute
+{
+    "serviceAccountId": "4",
+    "workspaceId": "g-28673dea1d"
+}
+deleted SA

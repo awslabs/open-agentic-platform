@@ -1,0 +1,4 @@
+agentgateway_requests_total{backend="agentgateway-system/llm",protocol="llm",method="POST",status="503",reason="Internal",route="agentgateway-system/llm-standard",route_rule="unknown",agent="system:serviceaccount:gr-test:gr-std"} 1
+agentgateway_guardrail_checks_total{phase="Request",action="Mask"} 3
+agentgateway_guardrail_checks_total{phase="Request",action="Allow"} 9
+agentgateway_guardrail_checks_total{phase="Request",action="Reject"} 8

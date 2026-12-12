@@ -1,0 +1,14 @@
+   agentgateway-system/llm-observe 200 Upstream system:serviceaccount:gr-test:gr-granted 2
+   agentgateway-system/llm-observe 403 Authorization system:serviceaccount:default:default 2
+   agentgateway-system/llm-observe 403 Authorization system:serviceaccount:gr-test:gr-std 1
+   agentgateway-system/llm-standard 200 Upstream system:serviceaccount:default:default 2
+   agentgateway-system/llm-standard 200 Upstream system:serviceaccount:gr-test:gr-std 11
+   agentgateway-system/llm-standard 401 JwtAuth other 2
+   agentgateway-system/llm-standard 403 Guardrail system:serviceaccount:gr-test:gr-std 6
+   agentgateway-system/llm-standard 503 Internal system:serviceaccount:gr-test:gr-std 1
+   agentgateway-system/llm-strict 200 Upstream system:serviceaccount:default:default 2
+   agentgateway-system/llm-strict 200 Upstream system:serviceaccount:gr-test:gr-strict 1
+   agentgateway-system/llm-strict 403 Guardrail system:serviceaccount:gr-test:gr-strict 4
+agentgateway_requests_total{cluster="oap-dev",route=~".*llm-.*"} success 22
+oap_agent_guardrail_info success 0
+oap_agent_guardrail_requests_total success 0

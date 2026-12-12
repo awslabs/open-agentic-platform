@@ -1,0 +1,5 @@
+httproute.gateway.networking.k8s.io "llm-gr-failopen-test" deleted from agentgateway-system namespace
+agentgatewaypolicy.agentgateway.dev "llm-gr-failopen-test-guard" deleted from agentgateway-system namespace
+observe: 83fbolxw36rd v1 FailClosed
+standard: 4d60q8wayiu8 v1 FailClosed
+strict: pmdsayt7yiq1 v1 FailClosed

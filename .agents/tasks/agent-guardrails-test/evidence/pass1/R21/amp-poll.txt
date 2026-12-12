@@ -1,0 +1,14 @@
+## poll 1 at 2026-12-11T19:27:53Z
+0 series
+## poll 2 at 2026-12-11T19:28:15Z
+kubernetes-pods agentgateway-system/llm-standard 200 Upstream [1797017297, '1']
+kubernetes-service-endpoints agentgateway-system/llm-standard 200 Upstream [1797017297, '1']
+2 series
+## poll 3 at 2026-12-11T19:28:37Z
+kubernetes-service-endpoints agentgateway-system/llm-standard 200 Upstream [1797017318, '1']
+kubernetes-pods agentgateway-system/llm-standard 200 Upstream [1797017318, '1']
+2 series
+## poll 4 at 2026-12-11T19:28:58Z
+kubernetes-service-endpoints agentgateway-system/llm-standard 200 Upstream [1797017340, '1']
+kubernetes-pods agentgateway-system/llm-standard 200 Upstream [1797017340, '1']
+2 series

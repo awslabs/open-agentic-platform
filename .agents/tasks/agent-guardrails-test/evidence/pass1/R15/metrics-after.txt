@@ -1,0 +1,5 @@
+agentgateway_requests_total{backend="agentgateway-system/llm",protocol="llm",method="POST",status="200",reason="Upstream",bind="8080/agentgateway-system/agentgateway-proxy",gateway="agentgateway-system/agentgateway-proxy",listener="http",route="agentgateway-system/llm-gr-failopen-test",route_rule="unknown",agent="system:serviceaccount:gr-test:gr-std"} 1
+agentgateway_guardrail_checks_total{phase="Request",action="FailOpen"} 1
+agentgateway_guardrail_checks_total{phase="Request",action="Allow"} 14
+agentgateway_guardrail_checks_total{phase="Request",action="Mask"} 4
+agentgateway_guardrail_checks_total{phase="Request",action="Reject"} 10

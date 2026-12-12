@@ -1,0 +1,17 @@
+2026-12-12T16:03:19Z
+NAMESPACE   NAME                              COMPONENT                TYPE               PHASE     HEALTHY   STATUS                                                                  AGE
+agents      agent-with-agentcore-memory-app   agentcore-short-memory   agentcore-memory   running   true      memoryId: Moap_dev_agents_agentcore_short_5e5fd99631f53527-00dTme6NbH   165m
+default     mcp-time-server                   mcp-time                 mcp-server         running   true                                                                              165m
+default     my-assistant                      oap-assistant-a          agent              running   true                                                                              165m
+gr-test     gr-granted                        gr-granted               agent              running   true                                                                              23h
+gr-test     gr-std                            gr-std                   agent              running   true                                                                              23h
+gr-test     gr-strict                         gr-strict                agent              running   true                                                                              23h
+application.core.oam.dev "my-assistant" deleted from default namespace
+application.core.oam.dev "mcp-time-server" deleted from default namespace
+application.core.oam.dev "agent-with-agentcore-memory-app" deleted from agents namespace
+2026-12-12T17:19:13Z
+AgentCore memories after delete (the test memory Moap_dev_agents_agentcore_short_* is gone):
+hub_agent_core_memory-XCL47W6Rgx	ACTIVE
+oap_dev_agent_core_memory-igjaXq3uaL	ACTIVE
+oap_prod_agent_core_memory-fzaJfwGV9R	ACTIVE
+namespace "agents" deleted

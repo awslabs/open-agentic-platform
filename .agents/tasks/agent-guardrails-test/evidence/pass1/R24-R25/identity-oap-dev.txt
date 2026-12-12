@@ -1,0 +1,35 @@
+Using CPython 3.12.11 interpreter at: /Users/hmmuthus/.pyenv/versions/3.12.11/bin/python3
+Creating virtual environment at: .venv
+Installed 29 packages in 3.08s
+...F.F....F..s                                                           [100%]
+=================================== FAILURES ===================================
+E   AssertionError: assert 401 == 200
+     +  where 401 = <Response [401 Unauthorized]>.status_code
+     +    where <Response [401 Unauthorized]> = request('<JWT>', 'POST', '/oap-assistant-a/chat', {'message': 'Say hi.'}, timeout=120)
+     +      where request = Gw(url='http://127.0.0.1:58786').request
+/Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase1-live/tests/live/test_identity.py:72: AssertionError: assert 401 == 200
+E   AssertionError: assert 401 == 403
+     +  where 401 = <Response [401 Unauthorized]>.status_code
+     +    where <Response [401 Unauthorized]> = request('<JWT>', 'POST', '/mcp/mcp-time', {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'live-tests', 'version': '1'}}}, timeout=120)
+     +      where request = Gw(url='http://127.0.0.1:58786').request
+/Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase1-live/tests/live/test_identity.py:72: AssertionError: assert 401 == 403
+E   assert 3 > 3
+     +  where 3 = <function test_E1_agent_calls_mcp_tool_with_its_own_identity.<locals>.hits at 0x10c636de0>()
+/Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase1-live/tests/live/test_identity.py:90: assert 3 > 3
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED test_identity.py::test_I1_workload_branch_pins_issuer
+PASSED test_identity.py::test_I2_human_branch_excludes_serviceaccount_subjects
+PASSED test_identity.py::test_G1_mcp_access_grant_is_a_require_listing_the_agent
+PASSED test_identity.py::test_access[U2]
+PASSED test_identity.py::test_access[W1]
+PASSED test_identity.py::test_access[W2]
+PASSED test_identity.py::test_access[W3]
+PASSED test_identity.py::test_access[W4]
+PASSED test_identity.py::test_E2_every_agent_pod_logs_its_mcp_identity_mode
+PASSED test_identity.py::test_D1_browser_mcp_example_passes_admission
+SKIPPED [1] test_identity.py:109: K1 needs Keycloak to mint a ServiceAccount-shaped sub (a protocol mapper); I1/I2 check the rule instead
+FAILED test_identity.py::test_access[U1] - AssertionError: assert 401 == 200
+FAILED test_identity.py::test_access[U3] - AssertionError: assert 401 == 403
+FAILED test_identity.py::test_E1_agent_calls_mcp_tool_with_its_own_identity
+3 failed, 10 passed, 1 skipped, 46 deselected in 12.28s

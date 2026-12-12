@@ -1,0 +1,9 @@
+## 2026-12-11T17:37:12Z
+# sum by (route,status,reason,agent) (increase(agentgateway_requests_total{route="agentgateway-system/llm-standard",status=~"503|403"}[30m]))
+{'agent': 'system:serviceaccount:gr-test:gr-std', 'route': 'agentgateway-system/llm-standard', 'status': '403', 'reason': 'Guardrail', 'cluster': 'oap-dev'} 4.052005128205128
+{'agent': 'system:serviceaccount:gr-test:gr-std', 'route': 'agentgateway-system/llm-standard', 'status': '503', 'reason': 'Internal', 'cluster': 'oap-dev'} 2.0434782608695654
+rows 2
+# raw totals
+rows 0
+# oap_agent_guardrail_requests_total
+rows 0

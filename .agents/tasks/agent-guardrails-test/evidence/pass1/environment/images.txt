@@ -1,0 +1,6 @@
+agentgateway controller (hub, oap-dev): cr.agentgateway.dev/controller:v1.7.0
+agentgateway proxy (hub only):          cr.agentgateway.dev/agentgateway:v1.7.0
+provider-aws-bedrock (hub only):        xpkg.upbound.io/upbound/provider-aws-bedrock:v2.9.0 INSTALLED True HEALTHY True
+provider family (hub, oap-dev):         v2.7.0
+strands-agent: ****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent:v1.8.0, index sha256:05d61980b6b21e58f970abcd47ea4ed73515ace7d3cc1c8c18cd8809ecb26011, pushed 2026-12-09T19:03:53Z
+agentImage seen in rendered Argo Applications (oam-agent-components hub and oap-dev): the ECR reference above

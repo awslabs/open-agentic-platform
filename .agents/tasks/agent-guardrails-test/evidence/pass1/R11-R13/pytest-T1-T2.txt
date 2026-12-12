@@ -1,0 +1,12 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.11, pytest-9.1.1, pluggy-1.7.0 -- /Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase0/tests/live/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase0/tests/live
+configfile: pyproject.toml
+plugins: anyio-4.15.1
+collecting ... collected 60 items / 58 deselected / 2 selected
+
+test_guardrails.py::test_T1_argument_deny_rule_does_not_enforce PASSED   [ 50%]
+test_guardrails.py::test_T2_the_same_rule_under_allow_denies_every_call PASSED [100%]
+
+====================== 2 passed, 58 deselected in 29.03s =======================

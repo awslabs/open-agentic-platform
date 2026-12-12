@@ -1,0 +1,22 @@
+## agentgateway_requests_total{agent=~".*gr-.*"}
+success 10
+{'agent': 'system:serviceaccount:gr-test:gr-granted', 'cluster': 'oap-dev', 'reason': 'Upstream', 'route': 'agentgateway-system/llm-observe', 'status': '200'} 2
+{'agent': 'system:serviceaccount:gr-test:gr-std', 'cluster': 'oap-dev', 'reason': 'Authorization', 'route': 'agentgateway-system/llm-observe', 'status': '403'} 1
+{'agent': 'system:serviceaccount:gr-test:gr-std', 'cluster': 'oap-dev', 'reason': 'Guardrail', 'route': 'agentgateway-system/llm-standard', 'status': '403'} 4
+{'agent': 'system:serviceaccount:gr-test:gr-std', 'cluster': 'oap-dev', 'reason': 'Upstream', 'route': 'agentgateway-system/llm-standard', 'status': '200'} 7
+{'agent': 'system:serviceaccount:gr-test:gr-strict', 'cluster': 'oap-dev', 'reason': 'Guardrail', 'route': 'agentgateway-system/llm-strict', 'status': '403'} 3
+{'agent': 'system:serviceaccount:gr-test:gr-std', 'cluster': 'oap-dev', 'reason': 'Guardrail', 'route': 'agentgateway-system/llm-standard', 'status': '403'} 4
+{'agent': 'system:serviceaccount:gr-test:gr-granted', 'cluster': 'oap-dev', 'reason': 'Upstream', 'route': 'agentgateway-system/llm-observe', 'status': '200'} 2
+{'agent': 'system:serviceaccount:gr-test:gr-std', 'cluster': 'oap-dev', 'reason': 'Upstream', 'route': 'agentgateway-system/llm-standard', 'status': '200'} 7
+{'agent': 'system:serviceaccount:gr-test:gr-std', 'cluster': 'oap-dev', 'reason': 'Authorization', 'route': 'agentgateway-system/llm-observe', 'status': '403'} 1
+{'agent': 'system:serviceaccount:gr-test:gr-strict', 'cluster': 'oap-dev', 'reason': 'Guardrail', 'route': 'agentgateway-system/llm-strict', 'status': '403'} 3
+## oap_agent_guardrail_requests_total
+success 0
+## agentgateway_guardrail_checks_total
+success 6
+{'action': 'Reject', 'cluster': 'oap-dev', 'phase': 'Request'} 7
+{'action': 'Allow', 'cluster': 'oap-dev', 'phase': 'Request'} 9
+{'action': 'Allow', 'cluster': 'oap-dev', 'phase': 'Request'} 9
+{'action': 'Reject', 'cluster': 'oap-dev', 'phase': 'Request'} 7
+{'action': 'Mask', 'cluster': 'oap-dev', 'phase': 'Request'} 2
+{'action': 'Mask', 'cluster': 'oap-dev', 'phase': 'Request'} 2

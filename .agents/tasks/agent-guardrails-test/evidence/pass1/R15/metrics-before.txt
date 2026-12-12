@@ -1,0 +1,3 @@
+agentgateway_guardrail_checks_total{phase="Request",action="Mask"} 4
+agentgateway_guardrail_checks_total{phase="Request",action="Allow"} 14
+agentgateway_guardrail_checks_total{phase="Request",action="Reject"} 10

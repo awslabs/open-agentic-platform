@@ -1,0 +1,15 @@
+2026-12-11T16:31:15Z
+== observe (no blocking, granted agent)
+{"model":"us.anthropic.claude-sonnet-5-5","usage":{"prompt_tokens":18,"completion_tokens":4,"total_tokens":22},"choices":[{"message":{"content":"ok","role":"assistant"},"index":0,"finish_reason":"stop"}],"id":"266164ab-e3e4-41a3-8c6d-915273bc38f3","created":1797006678,"object":"chat.completion","system_fingerprint":"","extra_fields":{"request_type":"chat_completion","provider":"bedrock","original_model_requested":"claude-sonnet","resolved_model_used":"claude-sonnet","latency":674,"chunk_index":0,"provider_response_headers":{"X-Amzn-Requestid":"45ccd83e-0f12-40f8-a948-655bd3824203"}}}
+HTTP 200
+== observe, ungranted
+authorization failed
+HTTP 403
+== standard
+{"model":"us.anthropic.claude-sonnet-5-5","usage":{"prompt_tokens":18,"completion_tokens":4,"total_tokens":22},"choices":[{"message":{"content":"ok","role":"assistant"},"index":0,"finish_reason":"stop"}],"id":"ffe03b17-efe1-420e-a01a-cc6a7181ced2","created":1797006682,"object":"chat.completion","system_fingerprint":"","extra_fields":{"request_type":"chat_completion","provider":"bedrock","original_model_requested":"claude-sonnet","resolved_model_used":"claude-sonnet","latency":471,"chunk_index":0,"provider_response_headers":{"X-Amzn-Requestid":"0d435e57-f99c-42f2-ae31-2f7872fc2a17"}}}
+HTTP 200
+2026-12-11T16:31:34Z
+== direct to Bifrost (no gateway, no guard)
+{"id":"f0ab031e-134e-4b6d-9388-3b6a96ecc3bc","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}],"created":1797006695,"model":"us.anthropic.claude-sonnet-5-5","object":"chat.completion","system_fingerprint":"","usage":{"prompt_tokens":18,"completion_tokens":4
+
+HTTP 200

@@ -1,0 +1,1 @@
+agentgateway-proxy-974495888-fmbdj   1/1     Running   0          63s   10.1.11.140   i-003a5ad78fa979990   <none>           <none>

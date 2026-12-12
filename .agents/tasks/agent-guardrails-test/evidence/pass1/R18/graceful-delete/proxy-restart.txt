@@ -1,0 +1,7 @@
+17:34:48 agentgateway-proxy-974495888-7rlzg   1/1   Terminating   0     20s;agentgateway-proxy-974495888-tldzr   1/1   Running       0     6s;
+17:34:54 agentgateway-proxy-974495888-tldzr   1/1   Running   0     13s;
+17:35:01 agentgateway-proxy-974495888-tldzr   1/1   Running   0     19s;
+17:35:07 agentgateway-proxy-974495888-tldzr   1/1   Running   0     25s;
+17:35:13 agentgateway-proxy-974495888-tldzr   1/1   Running   0     31s;
+17:35:19 agentgateway-proxy-974495888-tldzr   1/1   Running   0     37s;
+35:06 agentgateway-proxy-974495888-tldzr   1/1   Running   0     24s;

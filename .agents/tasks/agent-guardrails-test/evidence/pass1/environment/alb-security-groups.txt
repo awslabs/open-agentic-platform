@@ -1,0 +1,10 @@
+== sg-01c902665b5ec2e55 k8s-traffic-hub-08d33503ee
+== sg-0295ab32ab69dc889 k8s-agentgat-agentgat-f80cb5caac
+tcp	8080	8080	0.0.0.0/0	None	
+== sg-0d19665867d4ea301 k8s-platform-03c8d3d07f
+tcp	443	443	<operator IP>/32	None	
+tcp	443	443	44.252.143.11/32	None	
+== load balancers (name scheme SGs)
+k8s-platform-afe3b38032  internet-facing  sg-01c902665b5ec2e55 (shared backend, no inbound), sg-0d19665867d4ea301
+k8s-agentgat-agentgat-f728b6dfb9  internal  sg-01c902665b5ec2e55, sg-0295ab32ab69dc889 (tcp 8080 from 0.0.0.0/0, VPC-internal LB)
+hub NAT public IP: 44.252.143.11

@@ -1,0 +1,46 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: gr-test}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: gr-required}
+---
+apiVersion: core.oam.dev/v1beta1
+kind: Application
+metadata: {name: gr-std, namespace: gr-test}
+spec:
+  components:
+  - name: gr-std
+    type: agent
+    properties:
+      description: "guardrails live test, standard"
+      systemMessage: "You are a test agent. Be concise."
+      modelConfig: {modelId: claude-sonnet}
+      guardrails: {enabled: true, profile: standard}
+---
+apiVersion: core.oam.dev/v1beta1
+kind: Application
+metadata: {name: gr-granted, namespace: gr-test}
+spec:
+  components:
+  - name: gr-granted
+    type: agent
+    properties:
+      description: "guardrails live test, granted observe"
+      systemMessage: "You are a test agent. Be concise."
+      modelConfig: {modelId: claude-sonnet}
+      guardrails: {enabled: true, profile: standard}
+---
+apiVersion: core.oam.dev/v1beta1
+kind: Application
+metadata: {name: gr-strict, namespace: gr-test}
+spec:
+  components:
+  - name: gr-strict
+    type: agent
+    properties:
+      description: "guardrails live test, strict"
+      systemMessage: "You are a test agent. Be concise."
+      modelConfig: {modelId: claude-sonnet}
+      guardrails: {enabled: true, profile: strict}

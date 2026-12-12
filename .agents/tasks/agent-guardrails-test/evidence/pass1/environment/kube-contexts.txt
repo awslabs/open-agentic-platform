@@ -1,0 +1,4 @@
+hub context: hub  kubeconfig: ~/.kube/hub-guardrails.kc (also context hub in ~/.kube/config)
+spoke context: oap-dev  kubeconfig: ~/.kube/oap-dev-guardrails.kc
+Note: context oap-dev in ~/.kube/config points at a stale endpoint (no such host). Use the separate file.
+Stale otel-obs-* contexts in ~/.kube/config belong to earlier runs, not this install.

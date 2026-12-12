@@ -1,0 +1,18 @@
+## gr-m2 gr-test {"enabled": true, "profile": "nope"}
+dry-run rc 1 Error from server: error when creating "STDIN": admission webhook "validating.core.oam.dev.v1beta1.applications" denied the request: 
+  1) "schematic": cannot create the validation process context of app=gr-m2 in namespace=gr-test: evaluate base template app=gr-m2 in namespace=gr-test: validation failed for workload gr-m2:
+
+Template errors:
+  _guardrailsUnknownProfile: conflicting values "guardrails.profile nope is not a profile on this platform. Known profiles, weakest first: observe, standard,
+## gr-m3 gr-required {"enabled": true, "profile": "standard"}
+dry-run rc 1 Error from server: error when creating "STDIN": admission webhook "validating.core.oam.dev.v1beta1.applications" denied the request: 
+  1) "schematic": cannot create the validation process context of app=gr-m3 in namespace=gr-required: evaluate base template app=gr-m3 in namespace=gr-required: validation failed for workload gr-m3:
+
+Template errors:
+  _guardrailsBelowMinimum: conflicting values "guardrails.profile standard is below the minimum strict for namespace gr-required. A profile can be ra
+## gr-m4a gr-required {"enabled": false}
+dry-run rc 1 Error from server: error when creating "STDIN": admission webhook "validating.core.oam.dev.v1beta1.applications" denied the request: 
+  1) "schematic": cannot create the validation process context of app=gr-m4a in namespace=gr-required: evaluate base template app=gr-m4a in namespace=gr-required: validation failed for workload gr-m4a:
+
+Template errors:
+  _guardrailsRequired: conflicting values "namespace gr-required requires guardrails (minimum profile strict): guardrails.enabled: false is reject

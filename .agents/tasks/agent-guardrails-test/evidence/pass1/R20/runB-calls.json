@@ -1,0 +1,72 @@
+[
+ {
+  "turn": 1,
+  "status": 200,
+  "chars_system": 748,
+  "chars_user_assistant": 31,
+  "chars_tool": 0
+ },
+ {
+  "turn": 2,
+  "status": 200,
+  "chars_system": 748,
+  "chars_user_assistant": 103,
+  "chars_tool": 0
+ },
+ {
+  "turn": 3,
+  "status": 200,
+  "chars_system": 748,
+  "chars_user_assistant": 171,
+  "chars_tool": 0
+ },
+ {
+  "turn": 4,
+  "status": 200,
+  "chars_system": 748,
+  "chars_user_assistant": 282,
+  "chars_tool": 1445
+ },
+ {
+  "turn": 5,
+  "status": 200,
+  "chars_system": 748,
+  "chars_user_assistant": 326,
+  "chars_tool": 1445
+ },
+ {
+  "turn": 6,
+  "status": 200,
+  "chars_system": 748,
+  "chars_user_assistant": 453,
+  "chars_tool": 1445
+ },
+ {
+  "turn": 7,
+  "status": 200,
+  "chars_system": 748,
+  "chars_user_assistant": 532,
+  "chars_tool": 1445
+ },
+ {
+  "turn": 8,
+  "status": 200,
+  "chars_system": 748,
+  "chars_user_assistant": 600,
+  "chars_tool": 1445
+ },
+ {
+  "turn": 9,
+  "status": 200,
+  "chars_system": 748,
+  "chars_user_assistant": 712,
+  "chars_tool": 1445
+ },
+ {
+  "turn": 10,
+  "status": 200,
+  "chars_system": 748,
+  "chars_user_assistant": 774,
+  "chars_tool": 1445
+ }
+]

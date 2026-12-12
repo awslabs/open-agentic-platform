@@ -1,0 +1,1 @@
+serviceaccount "gr-r21-new" deleted from gr-test namespace

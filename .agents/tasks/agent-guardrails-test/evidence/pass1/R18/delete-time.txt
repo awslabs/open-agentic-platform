@@ -1,0 +1,2 @@
+2026-12-11T17:37:16Z deleting proxy pod
+pod "agentgateway-proxy-974495888-tldzr" deleted from agentgateway-system namespace

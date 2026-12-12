@@ -1,0 +1,47 @@
+# Scratch objects for R20 only (upstream default scope). Not part of the chart. Deleted after the row.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: llm-gr-scope-test
+  namespace: agentgateway-system
+  labels:
+    oap.dev/live-test: guardrails-r20
+spec:
+  parentRefs:
+    - {group: gateway.networking.k8s.io, kind: Gateway, name: agentgateway-proxy, namespace: agentgateway-system}
+  hostnames: ["agentgateway-proxy.agentgateway-system.svc.cluster.local"]
+  rules:
+    - matches: [{path: {type: PathPrefix, value: /llm/gr-scope-test}}]
+      filters:
+        - type: URLRewrite
+          urlRewrite: {path: {type: ReplacePrefixMatch, replacePrefixMatch: /}}
+      backendRefs:
+        - {group: agentgateway.dev, kind: AgentgatewayBackend, name: llm, weight: 1}
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: llm-gr-scope-test-guard
+  namespace: agentgateway-system
+  labels:
+    oap.dev/live-test: guardrails-r20
+spec:
+  targetRefs:
+    - {group: gateway.networking.k8s.io, kind: HTTPRoute, name: llm-gr-scope-test}
+  backend:
+    ai:
+      promptGuard:
+        request:
+          - bedrockGuardrails:
+              identifier: 4d60q8wayiu8
+              version: "1"
+              region: us-west-2
+              failureMode: FailClosed
+              action: Reject
+              policies:
+                auth:
+                  aws: {}
+            scope: [SystemPrompt, Messages, ToolOutput]
+            response:
+              message: "The request was blocked by the platform guardrail."
+              statusCode: 403

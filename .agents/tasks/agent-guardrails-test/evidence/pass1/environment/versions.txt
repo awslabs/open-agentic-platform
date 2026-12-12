@@ -1,0 +1,32 @@
+== hub
+agentgateway cr.agentgateway.dev/controller:v1.7.0
+agentgateway-proxy cr.agentgateway.dev/agentgateway:v1.7.0
+== oap-dev
+agentgateway cr.agentgateway.dev/controller:v1.7.0
+agentgateway-proxy cr.agentgateway.dev/agentgateway:v1.7.0
+== providers hub
+NAME                            INSTALLED   HEALTHY   PACKAGE                                                         AGE
+provider-aws-amp                True        True      xpkg.upbound.io/upbound/provider-aws-amp:v2.7.0                 3h19m
+provider-aws-bedrock            True        True      xpkg.upbound.io/upbound/provider-aws-bedrock:v2.9.0             3h14m
+provider-aws-bedrockagentcore   True        True      xpkg.upbound.io/upbound/provider-aws-bedrockagentcore:v2.5.3    3h14m
+provider-aws-dynamodb           True        True      xpkg.upbound.io/upbound/provider-aws-dynamodb:v2.7.0            3h19m
+provider-aws-ec2                True        True      xpkg.upbound.io/upbound/provider-aws-ec2:v2.7.0                 3h19m
+provider-aws-eks                True        True      xpkg.upbound.io/upbound/provider-aws-eks:v2.7.0                 3h21m
+provider-aws-grafana            True        True      xpkg.upbound.io/upbound/provider-aws-grafana:v2.7.0             3h19m
+provider-aws-iam                True        True      xpkg.upbound.io/upbound/provider-aws-iam:v2.7.0                 3h21m
+provider-aws-rds                True        True      xpkg.upbound.io/upbound/provider-aws-rds:v2.7.0                 3h19m
+provider-kubernetes             True        True      xpkg.upbound.io/crossplane-contrib/provider-kubernetes:v1.2.1   3h21m
+upbound-provider-family-aws     True        True      xpkg.upbound.io/upbound/provider-family-aws:v2.7.0              3h22m
+== providers oap-dev
+NAME                            INSTALLED   HEALTHY   PACKAGE                                                         AGE
+provider-aws-amp                True        True      xpkg.upbound.io/upbound/provider-aws-amp:v2.7.0                 166m
+provider-aws-bedrock            True        True      xpkg.upbound.io/upbound/provider-aws-bedrock:v2.9.0             149m
+provider-aws-bedrockagentcore   True        True      xpkg.upbound.io/upbound/provider-aws-bedrockagentcore:v2.5.3    149m
+provider-aws-dynamodb           True        True      xpkg.upbound.io/upbound/provider-aws-dynamodb:v2.7.0            166m
+provider-aws-ec2                True        True      xpkg.upbound.io/upbound/provider-aws-ec2:v2.7.0                 166m
+provider-aws-eks                True        True      xpkg.upbound.io/upbound/provider-aws-eks:v2.7.0                 169m
+provider-aws-grafana            True        True      xpkg.upbound.io/upbound/provider-aws-grafana:v2.7.0             166m
+provider-aws-iam                True        True      xpkg.upbound.io/upbound/provider-aws-iam:v2.7.0                 169m
+provider-aws-rds                True        True      xpkg.upbound.io/upbound/provider-aws-rds:v2.7.0                 166m
+provider-kubernetes             True        True      xpkg.upbound.io/crossplane-contrib/provider-kubernetes:v1.2.1   169m
+upbound-provider-family-aws     True        True      xpkg.upbound.io/upbound/provider-family-aws:v2.7.0              170m

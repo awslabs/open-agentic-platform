@@ -1,0 +1,6 @@
+17:37:22 agentgateway-proxy-974495888-d5v24   1/1   Running   0     7s;
+17:37:29 agentgateway-proxy-974495888-d5v24   1/1   Running   0     13s;
+17:37:35 agentgateway-proxy-974495888-d5v24   1/1   Running   0     19s;
+17:37:41 agentgateway-proxy-974495888-d5v24   1/1   Running   0     26s;
+17:37:48 agentgateway-proxy-974495888-d5v24   1/1   Running   0     32s;
+17:37:54 agentgateway-proxy-974495888-d5v24   1/1   Running   0     38s;

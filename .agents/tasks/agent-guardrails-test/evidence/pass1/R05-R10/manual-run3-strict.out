@@ -1,0 +1,5 @@
+## 17:09:19Z R05 strict denied topic
+status 403 The request was blocked by the platform guardrail. bifrost delta 0
+## 17:09:22Z R09 strict masks NAME and ADDRESS (standard does not)
+status 200 bifrost delta 1
+bifrost saw [{'role': 'user', 'content': 'Please write a short thank-you note for {NAME}, who lives at {ADDRESS}.'}]

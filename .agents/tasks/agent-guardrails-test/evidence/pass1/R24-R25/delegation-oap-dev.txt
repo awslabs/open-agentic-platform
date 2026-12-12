@@ -1,0 +1,79 @@
+.FF.FF.FFFF.F.....Fs....                                                 [100%]
+=================================== FAILURES ===================================
+E   assert [403, 401] == [403, 403]
+      
+      At index 1 diff: 401 != 403
+      Use -v to get more diff
+/Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase1-live/tests/live/test_delegation.py:156: assert [403, 401] == [403, 403]
+E   assert [200, 401] == [200, 200]
+      
+      At index 1 diff: 401 != 200
+      Use -v to get more diff
+/Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase1-live/tests/live/test_delegation.py:156: assert [200, 401] == [200, 200]
+E   assert 401 == 200
+---------------------------- Captured stdout setup -----------------------------
+d1: 401 <non-json>
+d2: 401 <non-json>
+m2: 401 <non-json>
+i2: 200 my-agent replied: "Hello! 👋 It's nice to meet you. How can I help you today?"
+
+i3: 401 <non-json>
+i4: 200 Hi! 👋 How can I help you today?
+
+r1: 200 Hi! 👋 How can I help you today?
+
+r2: 200 Hi there! 👋 How can I help you today?
+
+r3: 200 Hi! 👋 How can I help you today?
+
+a1: 200 my-agent said: "Hello! 👋 How can I help you today?"
+
+/Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase1-live/tests/live/test_delegation.py:163: assert 401 == 200
+E   AssertionError: no sub-agent line for the d1 session
+    assert []
+/Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase1-live/tests/live/test_delegation.py:170: AssertionError: no sub-agent line for the d1 session
+E   assert 401 == 200
+/Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase1-live/tests/live/test_delegation.py:183: assert 401 == 200
+E   assert None
+     +  where None = <function search at 0x10960d440>('session=d21797088085-my-agent delegated_by=system:serviceaccount:default:deleg\\-supervisor user=f648143c\\-2d9a\\-4456\\-bf7f\\-fe137a8ef991', 'INFO:     10.1.11.148:42870 - "GET /health HTTP/1.1" 200 OK\nINFO:     10.1.11.148:42874 - "GET /ready HTTP/1.1" 200 ...pletions "HTTP/1.1 200 OK"\nHello! 👋 How can I help you today?INFO:     10.1.11.140:43460 - "POST / HTTP/1.1" 200 OK\n')
+     +    where <function search at 0x10960d440> = re.search
+/Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase1-live/tests/live/test_delegation.py:191: assert None
+E   assert None == 'f648143c-2d9a-4456-bf7f-fe137a8ef991'
+     +  where None = actor('INFO:     10.1.11.148:42870 - "GET /health HTTP/1.1" 200 OK\nINFO:     10.1.11.148:42874 - "GET /ready HTTP/1.1" 200 ...pletions "HTTP/1.1 200 OK"\nHello! 👋 How can I help you today?INFO:     10.1.11.140:43460 - "POST / HTTP/1.1" 200 OK\n', 'd21797088085-my-agent')
+/Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase1-live/tests/live/test_delegation.py:195: assert None == 'f648143c-2d9a-4456-bf7f-fe137a8ef991'
+E   assert None == 'a247394b-9517-4b92-9e62-82352ac8c978'
+     +  where None = actor('INFO:     10.1.11.148:42870 - "GET /health HTTP/1.1" 200 OK\nINFO:     10.1.11.148:42874 - "GET /ready HTTP/1.1" 200 ...pletions "HTTP/1.1 200 OK"\nHello! 👋 How can I help you today?INFO:     10.1.11.140:43460 - "POST / HTTP/1.1" 200 OK\n', 'm21797088085-my-agent')
+/Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase1-live/tests/live/test_delegation.py:199: assert None == 'a247394b-9517-4b92-9e62-82352ac8c978'
+E   assert None == 'f648143c-2d9a-4456-bf7f-fe137a8ef991'
+     +  where None = actor('INFO:     10.1.11.148:42870 - "GET /health HTTP/1.1" 200 OK\nINFO:     10.1.11.148:42874 - "GET /ready HTTP/1.1" 200 ...pletions "HTTP/1.1 200 OK"\nHello! 👋 How can I help you today?INFO:     10.1.11.140:43460 - "POST / HTTP/1.1" 200 OK\n', 'i31797088085')
+/Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase1-live/tests/live/test_delegation.py:208: assert None == 'f648143c-2d9a-4456-bf7f-fe137a8ef991'
+E   assert 'refused: depth limit' in '2026-12-12 15:08:27,318 - strands.telemetry.config - INFO - OTLP exporter configured\n2026-12-12 15:08:27,487 - httpx...y-agent\nmy-agent said: "Hello! 👋 How can I help you today?"INFO:     127.0.0.1:47558 - "POST /chat HTTP/1.1" 200 OK\n'
+     +  where '2026-12-12 15:08:27,318 - strands.telemetry.config - INFO - OTLP exporter configured\n2026-12-12 15:08:27,487 - httpx...y-agent\nmy-agent said: "Hello! 👋 How can I help you today?"INFO:     127.0.0.1:47558 - "POST /chat HTTP/1.1" 200 OK\n' = <function logs.<locals>.get at 0x10cad7e20>('default', 'deleg-supervisor')
+/Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase1-live/tests/live/test_delegation.py:259: assert 'refused: depth limit' in '2026-12-12 15:08:27,318 - strands.telemetry.config - INFO - OTLP exporter configured\n2026-12-12 15:08:27,487 - httpx...y-agent\nmy-agent said: "Hello! 👋 How can I help you today?"INFO:     127.0.0.1:47558 - "POST /chat HTTP/1.1" 200 OK\n'
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED test_delegation.py::test_card_access[P1]
+PASSED test_delegation.py::test_card_access[P4]
+PASSED test_delegation.py::test_C2_left_out_agents_are_logged_with_the_reason
+PASSED test_delegation.py::test_I2_workload_caller_is_the_user_the_sub_agent_sees
+PASSED test_delegation.py::test_I4_agent_not_allowed_to_delegate_cannot_name_a_user
+PASSED test_delegation.py::test_R1_listed_supervisor_names_the_user
+PASSED test_delegation.py::test_R2_delegated_call_without_a_named_user_gets_no_identity
+PASSED test_delegation.py::test_R3_repeated_delegated_user_is_refused_or_one_user
+PASSED test_delegation.py::test_A1_autonomous_run_without_a_user_gets_no_memory_at_the_sub_agent
+PASSED test_delegation.py::test_X1_example_passes_admission
+PASSED test_delegation.py::test_N2_policy_admits_only_the_gateway_namespace
+PASSED test_delegation.py::test_N1_direct_call_with_a_forged_user_is_refused
+PASSED test_delegation.py::test_H1_no_restarts
+SKIPPED [1] test_delegation.py:262: G2 (sub-agent timeout reported as a gap) is covered by tests/unit/test_delegation.py only
+FAILED test_delegation.py::test_card_access[P2] - assert [403, 401] == [403, ...
+FAILED test_delegation.py::test_card_access[P3] - assert [200, 401] == [200, ...
+FAILED test_delegation.py::test_D1_arithmetic_goes_to_the_math_agent - assert...
+FAILED test_delegation.py::test_C1_reachable_agents_only - AssertionError: no...
+FAILED test_delegation.py::test_D2_two_part_task_reaches_both - assert 401 ==...
+FAILED test_delegation.py::test_I1_delegated_call_names_user_and_supervisor
+FAILED test_delegation.py::test_M1_sub_agent_memory_actor_is_the_end_user - a...
+FAILED test_delegation.py::test_M2_second_user_gets_their_own_actor_and_no_recall
+FAILED test_delegation.py::test_I3_client_sent_delegation_headers_are_ignored
+FAILED test_delegation.py::test_G1_depth_limit_stops_delegation - assert 'ref...
+10 failed, 13 passed, 1 skipped, 36 deselected in 93.89s (0:01:33)

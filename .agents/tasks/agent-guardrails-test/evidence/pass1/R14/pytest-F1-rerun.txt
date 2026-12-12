@@ -1,0 +1,12 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.11, pytest-9.1.1, pluggy-1.7.0 -- /Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase0/tests/live/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/hmmuthus/Documents/repos/riv2025/content/AgentPlatform/open-agentic-platform/.worktrees/agent-guardrails-phase0/tests/live
+configfile: pyproject.toml
+plugins: anyio-4.15.1
+collecting ... collected 60 items / 59 deselected / 1 selected
+
+test_guardrails.py::test_F1_unreachable_guard_refuses_and_bifrost_records_no_call F1 status=503 body='failed to process LLM request'
+PASSED
+
+====================== 1 passed, 59 deselected in 13.28s =======================

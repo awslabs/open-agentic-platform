@@ -1,0 +1,2 @@
+## GuardrailFailOpenFired expression evaluated directly in AMP at 2026-12-11T17:31:20Z
+{"status":"success","data":{"resultType":"vector","result":[{"metric":{"cluster":"oap-dev"},"value":[1797010282,"2"]}]}}

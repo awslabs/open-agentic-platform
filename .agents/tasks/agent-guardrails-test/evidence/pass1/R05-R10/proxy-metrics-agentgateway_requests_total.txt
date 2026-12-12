@@ -1,0 +1,14 @@
+agentgateway_requests_total{backend="agentgateway-system/llm",protocol="llm",method="POST",status="200",reason="Upstream",route="agentgateway-system/llm-standard",route_rule="unknown",agent="system:serviceaccount:gr-test:gr-std"} 7
+agentgateway_requests_total{backend="agentgateway-system/llm",protocol="llm",method="POST",status="200",reason="Upstream",route="agentgateway-system/llm-standard",route_rule="unknown",agent="system:serviceaccount:default:default"} 1
+agentgateway_requests_total{backend="agentgateway-system/llm",protocol="llm",method="POST",status="200",reason="Upstream",route="agentgateway-system/llm-strict",route_rule="unknown",agent="system:serviceaccount:default:default"} 1
+agentgateway_requests_total{backend="unknown",protocol="http",method="POST",status="404",reason="NotFound",route="unknown",route_rule="unknown",agent="other"} 1
+agentgateway_requests_total{backend="unknown",protocol="http",method="POST",status="403",reason="Authorization",route="agentgateway-system/llm-observe",route_rule="unknown",agent="system:serviceaccount:default:default"} 1
+agentgateway_requests_total{backend="unknown",protocol="http",method="GET",status="404",reason="NotFound",route="unknown",route_rule="unknown",agent="other"} 2
+agentgateway_requests_total{backend="unknown",protocol="http",method="POST",status="401",reason="JwtAuth",route="agentgateway-system/llm-standard",route_rule="unknown",agent="other"} 1
+agentgateway_requests_total{backend="agentgateway-system/llm",protocol="llm",method="POST",status="403",reason="Guardrail",route="agentgateway-system/llm-strict",route_rule="unknown",agent="system:serviceaccount:gr-test:gr-strict"} 3
+agentgateway_requests_total{backend="agentgateway-system/llm",protocol="llm",method="POST",status="403",reason="Guardrail",route="agentgateway-system/llm-standard",route_rule="unknown",agent="system:serviceaccount:gr-test:gr-std"} 4
+agentgateway_requests_total{backend="agentgateway-system/llm",protocol="llm",method="POST",status="200",reason="Upstream",route="agentgateway-system/llm-observe",route_rule="unknown",agent="system:serviceaccount:gr-test:gr-granted"} 2
+agentgateway_requests_total{backend="unknown",protocol="http",method="POST",status="403",reason="Authorization",route="agentgateway-system/llm-observe",route_rule="unknown",agent="system:serviceaccount:gr-test:gr-std"} 1
+agentgateway_guardrail_checks_total{phase="Request",action="Mask"} 2
+agentgateway_guardrail_checks_total{phase="Request",action="Allow"} 9
+agentgateway_guardrail_checks_total{phase="Request",action="Reject"} 7

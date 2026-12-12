@@ -1,0 +1,3 @@
+httproute.gateway.networking.k8s.io "llm-gr-scope-test" deleted from agentgateway-system namespace
+agentgatewaypolicy.agentgateway.dev "llm-gr-scope-test-guard" deleted from agentgateway-system namespace
+2026-12-11T19:06:40Z

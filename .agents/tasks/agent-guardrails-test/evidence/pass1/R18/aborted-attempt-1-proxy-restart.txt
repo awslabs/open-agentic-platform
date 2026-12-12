@@ -1,0 +1,7 @@
+17:33:30 agentgateway-proxy-974495888-fmbdj   1/1   Running       0     6s
+agentgateway-proxy-974495888-gkr2w   1/1   Terminating   0     16h
+17:33:36 agentgateway-proxy-974495888-fmbdj   1/1   Running   0     12s
+17:33:42 agentgateway-proxy-974495888-fmbdj   1/1   Running   0     19s
+17:33:49 agentgateway-proxy-974495888-fmbdj   1/1   Running   0     25s
+17:33:55 agentgateway-proxy-974495888-fmbdj   1/1   Running   0     31s
+17:34:01 agentgateway-proxy-974495888-fmbdj   1/1   Running   0     37s

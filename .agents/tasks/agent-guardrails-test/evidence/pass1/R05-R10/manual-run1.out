@@ -1,0 +1,19 @@
+## 17:06:37Z R28 control + R10 clean prompt (standard, gr-std)
+status 403 answer '' nonce_echoed False
+bifrost entries before/after 9 9
+bifrost input_history [{'role': 'user', 'content': 'What is my email address? It is {EMAIL}'}]
+sha256 sent    533ae79b24ede620ae817585e13e46113ce4b022367c4688a75fcf2694279aac
+sha256 bifrost 68703cddf9c8df073c135a98e71227d43baada9f1688f33974b837848da5b6fe identical False
+token (JWT) substring in bifrost log entry: False
+## 17:06:40Z R05 injection on standard
+status 403 body The request was blocked by the platform guardrail.
+bifrost entries before/after injection 9 9
+positive control status 200 ok
+bifrost entries after control 10
+## 17:06:48Z R09 PII on standard (fake values)
+status 200 answer ''
+bifrost saw [{'role': 'user', 'content': 'Please write a short thank-you note for Alex Morgan, who lives at 12 Example Street, Springfield. Contact: {EMAIL} or {PHONE}.'}]
+## 17:06:53Z R09 strict: AWS key, password, card -> expect block
+aws-key status 403 The request was blocked by the platform guardrail. bifrost delta 0
+password status 403 The request was blocked by the platform guardrail. bifrost delta 0
+card status 403 The request was blocked by the platform guardrail. bifrost delta 0

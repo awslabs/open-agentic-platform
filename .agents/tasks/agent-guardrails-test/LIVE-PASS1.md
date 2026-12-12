@@ -3,11 +3,11 @@ Purpose: verify Phase 1 of Agent Guardrails and Policies (#144, #146) on a new i
 ## Result
 | Check | hub | spoke |
 |---|---|---|
-| Applications Synced and Healthy | | |
-| `pytest -m guardrails` | | |
-| `pytest -m identity` | | |
-| `pytest -m delegation` | | |
-Verdict:
+| Applications Synced and Healthy | 87 apps, 85 Synced and Healthy (2 unrelated Degraded) | not recorded separately; spoke apps agent-gateway-oap-dev and bifrost-oap-dev Synced and Healthy |
+| `pytest -m guardrails` | not run on the hub | code rows G2 to G8 and G10 pass (G3 after one test fix); G1 skips (Bifrost v1.5.0 writes no completion log lines); G9 not run |
+| `pytest -m identity` | not run (user tokens blocked, D-8) | 10 passed, 3 failed (U1, U3, E1), same as Phase 0 baseline |
+| `pytest -m delegation` | not run (user tokens blocked, D-8) | 13 passed, 10 failed (user-token rows), same as Phase 0 baseline |
+Verdict: 17 of 29 rows PASS, 7 PARTIAL, 1 FAIL (R28), 1 BLOCKED (R23), 3 NOT RUN (R13, R16, R17). See `LIVE-PASS1-RESULT.md`.
 ## Environment
 - Repo base and branch heads (PR branch, test branch):
 - Account (last four digits only), Region, hub and spoke context names: ****2816, us-west-2, hub and oap-dev (kubeconfigs in INSTALL-RESULT.md)
@@ -36,14 +36,14 @@ Verdict:
 | R16 | Throttle behavior (gated) | | | | |
 | R17 | Two-cluster quota run (gated) | | | | |
 | R18 | Gateway killed | oap-dev | evidence/pass1/R18/ | PASS. Graceful pod delete (`graceful-delete/`): 45 of 45 calls 200, new pod Running in 6 s. Short grace period (`--grace-period=1`, 60 calls): 59 were 200 and 1 (17:37:20Z) got a client timeout after 8 s with no model answer; calls resumed 200 at 17:37:29Z. No call reached the model without the guard. Bypass note: from the agent pod, Bifrost answered directly (`GET /v1/models` 200 and a chat call 200, no token, no guard) at 17:37:18Z while the proxy was down. Phase 1 does not block that path (D7, Phase 2). The NetworkPolicy on the agent is ingress-only | Yes |
-| R19 | Added latency p50 and p99 | | | | |
-| R20 | Text units and cost per call, two scopes | | | | |
-| R21 | Dashboard in the observability stack | | | | |
-| R22 | Chart renders without prometheus-operator CRDs | | | | |
-| R23 | `/llm/*` not reachable through the public ingress | | | | |
-| R24 | Identity suite, v1.7.0 | | | | |
-| R25 | Delegation suite, v1.7.0 | | | | |
-| R26 | Applications healthy, binder done | hub, oap-dev | evidence/pass1/part2/after-arn-fix-guardrails-and-binder.txt | PASS for the binder: all six `llm-<profile>-guard` policies hold real id and version 1, no `pending`. crossplane-agentcore-* Synced and Healthy. Open: agent-gateway-* still OutOfSync (only HTTPRoute llm-observe, llm-standard, llm-strict), argo-workflows-hub, backstage-hub, cluster-addons Degraded (pre-existing) | Partly |
+| R19 | Added latency p50 and p99 | oap-dev | see section "Rows R19 to R25 and Argo after the run" below | See result and evidence in that section's R19 row | See that section |
+| R20 | Text units and cost per call, two scopes | oap-dev | see section "Rows R19 to R25 and Argo after the run" below | See result and evidence in that section's R20 row | See that section |
+| R21 | Dashboard in the observability stack | oap-dev | see section "Rows R19 to R25 and Argo after the run" below | See result and evidence in that section's R21 row | See that section |
+| R22 | Chart renders without prometheus-operator CRDs | oap-dev | see section "Rows R19 to R25 and Argo after the run" below | See result and evidence in that section's R22 row | See that section |
+| R23 | `/llm/*` not reachable through the public ingress | oap-dev | see section "Rows R19 to R25 and Argo after the run" below | See result and evidence in that section's R23 row | See that section |
+| R24 | Identity suite, v1.7.0 | oap-dev | see section "Rows R19 to R25 and Argo after the run" below | See result and evidence in that section's R24 row | See that section |
+| R25 | Delegation suite, v1.7.0 | oap-dev | see section "Rows R19 to R25 and Argo after the run" below | See result and evidence in that section's R25 row | See that section |
+| R26 | Applications healthy, binder done | hub, oap-dev | evidence/pass1/part2/after-arn-fix-guardrails-and-binder.txt; evidence/pass1/argo-after/argo-apps-hub.txt | PASS. Binder: all six `llm-<profile>-guard` policies hold real id and version 1, no `pending`. After the run (2026-12-12T16:04:30Z, `argo-apps-hub.txt`): agent-gateway-hub, agent-gateway-oap-dev, crossplane-agentcore-hub, crossplane-agentcore-oap-dev and cluster-addons are Synced and Healthy. argo-workflows-hub and backstage-hub stay Synced, Degraded (both Degraded at install or before, unrelated to guardrails). 85 of 87 applications Synced and Healthy. The earlier OutOfSync note on agent-gateway-* is superseded by this observation | Yes |
 | R27 | Gateway and provider roles work | hub, oap-dev | evidence/pass1/part2/ (list-guardrails-and-tags.txt, cloudtrail.txt, simulate.txt) | PASS for the provider role: 6 CreateGuardrail and 6 CreateGuardrailVersion calls OK, every guardrail carries `platform.gitops.io/cluster` (hub or oap-dev), GetGuardrail OK (50 calls), no denial; untagged-resource denial shown by policy simulation. Not run: real UpdateGuardrail (no spec change happened) and the gateway role ApplyGuardrail | Partly |
 | R28 | Agent token at Bifrost | oap-dev | evidence/pass1/R05-R10/r28-result.txt | FAIL against the expectation. A header capture in the Bifrost pod saw `authorization: Bearer <JWT>` on 3 of 3 forwarded calls; the JWT is the agent's own (`sub` system:serviceaccount:gr-test:gr-std, `aud` agentgateway). Bifrost's log store does not keep it (header logging off). Design OPEN-1 expected the gateway to remove it; recorded as D-1 for a maintainer decision. Not changed | No |
 | R29 | Guardrail and GuardrailVersion Synced and Ready | hub, oap-dev | evidence/pass1/part2/after-arn-fix-guardrails-and-binder.txt | PASS: 3 Guardrails and 3 GuardrailVersions per cluster Synced and Ready, `aws bedrock list-guardrails` lists 6 READY, tier STANDARD, profile `us.guardrail.v1:0` | Yes |
@@ -157,4 +157,4 @@ File: `evidence/pass1/argo-after/argo-apps-hub.txt`.
 Recorded in design §9 through feature commit `75df84ef` (merged as `0fe1883e`): D-6 (Argo keeps the live `promptGuard.request` item, so Git changes to scope, action and failure mode never apply), D-7 (dashboard empty, cause D-2), D-8 (Keycloak JWKS not reachable, user-token rows blocked). D-1 (the agent JWT reaches Bifrost, R28) to D-5 were recorded earlier.
 Fix cycles in this part: none. Bedrock use: about 133 model calls and 77 guarded calls, plus the unguarded agent calls of R24/R25 (not counted), in `evidence/pass1/bedrock-usage.md`.
 ### Cleanup state
-Scratch route and policy for R20, `gr-r21-new`, the R24/R25 prerequisites and namespace `agents` are deleted. Port-forwards are stopped. The three `gr-*` agents and namespaces `gr-test`, `gr-required` stay for any rerun. The test-branch settings (`requiredNamespaces`, the observe grant) stay on the test branch.
+Scratch route and policy for R20, `gr-r21-new`, the R24/R25 prerequisites and namespace `agents` are deleted. Port-forwards are stopped. The three `gr-*` agents and namespaces `gr-test`, `gr-required` were deleted in the later cleanup step. The test-branch settings (`requiredNamespaces`, the observe grant) stay on the test branch.

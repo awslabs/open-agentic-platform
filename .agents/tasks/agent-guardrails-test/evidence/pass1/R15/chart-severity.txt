@@ -1,0 +1,6 @@
+## standard FailOpen, listed in deliberateFailOpen
+            severity: info
+## standard FailOpen, list empty
+            severity: warning
+## standard and strict FailOpen, only standard listed
+            severity: warning
