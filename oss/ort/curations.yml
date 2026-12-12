@@ -6,7 +6,13 @@
 # of the package supports the correction, so a reviewer can check it in the
 # generated ATTRIBUTION.md. Ids are exact versions: after a version bump the
 # curation stops matching, and scan.py fails for the component whose tree has the
-# package at another version, until the licence is checked again and the id updated.
+# package but not at the curated version, until the licence is checked again and the
+# id updated. If the tree also holds the curated version, nothing fails and the other
+# version keeps its declared licence.
+# Names are compared verbatim too: a curation whose name no longer matches the
+# package's metadata Name silently stops applying and is not reported. That covers
+# a typo and an upstream spelling change alike: pyasn1-modules does not match
+# pyasn1_modules, nor pyyaml PyYAML.
 
 - id: "PyPI::python-dateutil:2.9.0.post0"
   curations:

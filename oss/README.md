@@ -23,9 +23,11 @@ bash oss/run.sh -a            # every component in oss/components.json
 Requirements: `python3`, `uv`, `node` and `npm`, and network access to PyPI and the
 npm registry. No JVM and no container runtime are needed.
 
-The licence parsing and mapping of `scan.py` and `render.py` have unit tests, run
-with `uv run --no-project --with pytest pytest oss/tests`. The end-to-end
-generation is not tested; it is checked by regenerating and reviewing the diff.
+`scan.py` and `render.py` have unit tests for licence parsing and mapping,
+site-packages and npm tree reading, curations, the licence-file search, the OS-layer
+note, package sections and ordering. Run them with
+`uv run --no-project --with pytest pytest oss/tests`. The end-to-end generation is
+not tested; it is checked by regenerating and reviewing the diff.
 
 ## How it works
 
@@ -56,9 +58,13 @@ the one in a given image build.
 Free-text licence names such as `Apache 2.0` are mapped to SPDX identifiers in
 `scan.py`. When a package's metadata has no usable licence value, add a curation to
 `ort/curations.yml` (ORT package curation format) with the file that supports it.
-Curation ids are exact versions. When a component's tree has a curated package at
-another version, `scan.py` fails and names the curation, so the licence is checked
-again at the new version before the document is regenerated.
+Curation ids are exact versions and exact names. When a component's tree has a
+curated package but not at the curated version, `scan.py` fails and names the
+curation, so the licence is checked again at the new version before the document is
+regenerated. If the tree holds the curated version and another one, nothing fails and
+the other version keeps its declared licence. A curation whose name no longer matches
+(a typo, or an upstream spelling change: `-` against `_`, or a change of case) is
+not detected and silently stops applying.
 
 ### Swapping in ORT
 

@@ -1,4 +1,6 @@
-"""Licence parsing and mapping of oss/scan.py and oss/attribution/render.py.
+"""Unit tests of oss/scan.py and oss/attribution/render.py: licence parsing and
+mapping, site-packages and npm tree reading, curations, the licence-file search,
+the OS-layer note, package sections and ordering.
 
 Run with: uv run --no-project --with pytest pytest oss/tests
 """
@@ -150,7 +152,9 @@ def test_scan_npm_tree_selects_the_production_tree(tmp_path):
 
 
 def test_scan_npm_tree_keeps_the_first_copy_of_a_duplicate(tmp_path):
-    # Sorted lockfile keys: the hoisted copy comes before the nested one.
+    # The first copy in sorted lockfile key order is kept. For this fixture that is
+    # the hoisted one, because "node_modules/dup" sorts before "node_modules/other/...";
+    # a nested copy under a parent that sorts first (node_modules/aaa/...) would win.
     project = _npm_project(tmp_path / "app", {
         "node_modules/dup": {"version": "1.0.0", "license": "MIT"},
         "node_modules/other": {"version": "3.0.0", "license": "ISC"},
