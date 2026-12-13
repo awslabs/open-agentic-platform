@@ -220,40 +220,41 @@ redis:
       cpu: 500m
       memory: 256Mi
 
-# MinIO (S3-compatible blob storage for Langfuse v3 event upload)
-minio:
-  # Default to the seb-demo public ECR mirror with an IMMUTABLE pinned tag.
-  # Why: the upstream community MinIO images are no longer anonymously pullable
-  # (docker.io/minio/minio -> 404; quay.io/minio/minio + mc -> 401 gated), so the
-  # former quay.io/minio/minio:latest default is unpullable -> ImagePullBackOff on
-  # langfuse-minio, which takes down the S3 blob store and blocks trace ingestion.
-  # Tag `mirror-20260921` is immutable and pins digest
-  #   sha256:52dfd5c0bbd38d3219f2058c7af216d9f9a27a994b7b5baad09bbd38866015ff
-  #   (MinIO RELEASE.2025-09-07T16-13-09Z, amd64). The chart builds image refs as
-  #   repository:tag (no @digest support), so the immutable tag IS the digest pin.
-  # Override to another private/ECR mirror via a per-cluster overlay when air-gapped.
-  # INTERIM: seb-demo is a personal namespace; tracked in
-  # awslabs/open-agentic-platform#42 for a durable project-owned registry.
-  image:
-    repository: public.ecr.aws/seb-demo/minio
-    tag: "mirror-20260921"
-  # MinIO client (mc) image used by the bucket-init job. Same seb-demo mirror:
-  # that image bundles the `mc` binary + a shell, which the langfuse-minio-init
-  # job (sh -c 'mc ...') requires.
-  mcImage:
-    repository: public.ecr.aws/seb-demo/mc
-    tag: "mirror-20260921"
-  storage: 10Gi
-  rootUser: minio
-  rootPassword: miniosecret
-  bucket: langfuse
-  resources:
-    requests:
-      cpu: 100m
-      memory: 256Mi
-    limits:
-      cpu: 500m
-      memory: 512Mi
+# S3 blob storage for Langfuse event upload (#186).
+#
+# Replaces the former in-cluster MinIO StatefulSet. Three reasons, in order of
+# weight:
+#   - MinIO and its `mc` client are AGPL-3.0. Redistributing them in a published
+#     workshop image makes us the distributor and needs an IP Legal exception,
+#     while every other component here is permissively licensed. Dropping the
+#     dependency is cheaper than carrying that exception.
+#   - The only anonymously pullable MinIO images left were a personal-namespace
+#     mirror (public.ecr.aws/seb-demo/{minio,mc}); upstream docker.io/minio/minio
+#     404s and quay.io/minio/minio is 401-gated. The mirror was always interim.
+#   - A StatefulSet plus a 10Gi PVC was serving blob storage that the platform
+#     already has natively, for about $0.80/month more on EBS than S3 costs.
+#
+# Credentials: none. The bucket is reached with EKS Pod Identity, so the web and
+# worker pods assume an IAM role and the chart holds no access keys at all. This
+# is why both Deployments now carry a serviceAccountName; they previously ran as
+# `default`, which Pod Identity cannot bind to.
+s3:
+  # Bucket name. S3 bucket names are GLOBALLY unique across all AWS accounts, so
+  # this MUST carry the resource prefix and cluster name or two events in one
+  # account collide and the second silently writes into the first one's traces.
+  # Left empty on purpose: the "langfuse.s3Bucket" helper derives
+  # <resourcePrefix>-<clusterName>-langfuse-events when unset, and FAILS the
+  # render if it cannot (same convention as global.resourcePrefix above).
+  # Set it only to adopt a bucket that already exists.
+  bucket: ""
+  # Keep the bucket and its objects when the chart or the cluster is removed.
+  #
+  # Default true, and deliberately so: S3 deletion is not recursive, so a
+  # Crossplane Bucket delete on a non-empty bucket fails and leaves the whole
+  # addon stuck in Deleting. Traces are also the one thing in this stack a user
+  # may want after the event ends. Set false only for ephemeral test clusters,
+  # and read the teardown note in templates/pod-identity.yaml first.
+  retainOnDelete: true
 
 # Seed: auto-creates org, project, API keys on first deploy
 # Also writes LANGFUSE_PUBLIC_KEY + LANGFUSE_SECRET_KEY to Secrets Manager
