@@ -1,86 +1,82 @@
 {{- $bucket := include "langfuse.s3Bucket" . -}}
-{{- /*
-Role name is built from the bucket's base, NOT from the whole bucket name: the
-bucket already ends in "-langfuse-events", so appending to it gave
-"<base>-langfuse-events-langfuse-s3-role". That is not just ugly -- IAM caps a
-role name at 64 characters while S3 allows 63 for the bucket, so a perfectly
-valid bucket could render a role name AWS rejects, and the failure would appear
-as a Role that never becomes Ready. Stripping the suffix also lines this up
-with the existing "<prefix>-hub-langfuse-seed-role" in pod-identity.yaml.
-*/ -}}
-{{- $role := printf "%s-langfuse-s3-role" (trimSuffix "-langfuse-events" $bucket) -}}
-{{- if gt (len $role) 64 -}}
-{{- fail (printf "langfuse: derived IAM role name %q is %d characters, over IAM's 64 limit; shorten clusterName or set s3.bucket explicitly" $role (len $role)) -}}
-{{- end -}}
+{{- $role := printf "%s-langfuse-s3-role" (include "langfuse.s3NameBase" .) -}}
+{{- $retain := ne (toString .Values.s3.retainOnDelete) "false" -}}
 # ─── S3 blob store for Langfuse event upload (#186) ───────────────────────
 #
 # Replaces the in-cluster MinIO StatefulSet that used to live in langfuse.yaml.
-# Four things are created here, all through Crossplane, matching the provider
-# and conventions already used by templates/pod-identity.yaml:
 #
-#   1. the bucket, plus an explicit public-access block
-#   2. one IAM role the web and worker pods assume
-#   3. the two ServiceAccounts those Deployments now run as
-#   4. one Pod Identity association per ServiceAccount
+# WHY ACK AND NOT CROSSPLANE, since every other managed resource in this chart
+# is Crossplane. The platform does not install provider-aws-s3: appmod's
+# crossplane-base registry entry enables family, iam, ec2, eks, rds, dynamodb,
+# amp, grafana and kubernetes, and its values.yaml ships `s3.version: ""`, which
+# means off. A Crossplane Bucket here would have no CRD, its apply would fail,
+# and the whole Application would stop before the Deployments -- so Langfuse
+# would never deploy at all. The ACK S3 controller is already packaged
+# (appmod `gitops/addons/registry/platform.yaml`, `ack-s3`, s3-chart 1.3.1), so
+# this uses it. The IAM Role and the Pod Identity associations below stay
+# Crossplane, because provider-aws-iam and provider-aws-eks ARE enabled.
 #
-# NOT gated on seed.enabled, unlike pod-identity.yaml: seeding is optional, but
-# a Langfuse that cannot write its event blobs cannot ingest a single trace.
+# PREREQUISITE, and it is not optional: the ACK S3 controller is gated on the
+# `enable_ack_s3: "true"` cluster label, which is currently set on no cluster.
+# Without it there is no buckets.s3.services.k8s.aws CRD and this file cannot
+# apply. See gitops/DEPLOYMENT.md.
 #
-# Sync waves are negative so the bucket, role and associations exist before the
-# Deployments (wave 0) start. A pod that starts before its association exists
-# gets no credential and is not retried into having one -- the SDK caches the
-# failure for the life of the process, so the pod serves the UI while silently
-# dropping every upload.
+# Ordering: these carry a negative sync wave so they are APPLIED before the
+# Deployments. That is apply order, not readiness -- this repo defines no Argo CD
+# health customisation for ACK or Crossplane resources, so Argo treats the wave
+# as done once the manifests are accepted, not once the bucket and the
+# association exist. Whether a pod admitted before its association is Ready ever
+# gets credentials without a restart is not settled here: bifrost's
+# templates/pod-identity.yaml states credentials are vended on demand, so a late
+# association self-heals. Treat that as the current assumption, not a guarantee.
 ---
-apiVersion: s3.aws.upbound.io/v1beta1
+apiVersion: s3.services.k8s.aws/v1alpha1
 kind: Bucket
 metadata:
   name: {{ $bucket }}
+  namespace: {{ .Release.Namespace }}
   annotations:
     argocd.argoproj.io/sync-wave: "-4"
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
-    # Pin the external name so Crossplane adopts/creates exactly this bucket
-    # instead of generating a suffixed one; the name is what the ConfigMap
-    # hands Langfuse, so a generated name would never be read.
-    crossplane.io/external-name: {{ $bucket }}
+    {{- if $retain }}
+    # retain, not delete: S3's DeleteBucket is not recursive and fails while any
+    # object or non-current version remains, which leaves this Application stuck
+    # in Deleting. Unlike the Crossplane provider, the ACK S3 controller has no
+    # forceDestroy, so there is no native recursive delete to fall back on --
+    # emptying is a deliberate operator step (`task langfuse:empty-blob-store`).
+    # Traces are also the one thing here someone may still want after an event.
+    services.k8s.aws/deletion-policy: retain
+    {{- else }}
+    # delete: the controller will call DeleteBucket, which FAILS unless the
+    # bucket is already empty. Run `task langfuse:empty-blob-store CONFIRM=yes`
+    # BEFORE removing the Application, or this wedges in Deleting.
+    services.k8s.aws/deletion-policy: delete
+    {{- end }}
 spec:
-  {{- if .Values.s3.retainOnDelete }}
-  # Orphan, not Delete: S3 deletion is not recursive, so Crossplane's delete of
-  # a non-empty bucket fails and leaves the whole addon stuck in Deleting.
-  # Traces are also the one thing here someone may still want after an event.
-  # Flip s3.retainOnDelete to false for an ephemeral cluster, and empty the
-  # bucket first with `task langfuse:empty-blob-store CONFIRM=yes`.
-  deletionPolicy: Orphan
-  {{- else }}
-  # Delete: Crossplane will call DeleteBucket, which FAILS while any object or
-  # non-current version remains, leaving this addon in Deleting. Empty it first:
-  #     task langfuse:empty-blob-store CONFIRM=yes
-  # Run that while this Application is still healthy -- the Bucket is
-  # GitOps-managed, so deleting the CR by hand is reverted on the next sync.
-  deletionPolicy: Delete
+  name: {{ $bucket }}
+  {{- /*
+  LocationConstraint must be OMITTED for us-east-1: S3 rejects an explicit
+  us-east-1 constraint with InvalidLocationConstraint, because it is the API's
+  implicit default. Every other region requires it, or the bucket is created in
+  us-east-1 regardless of where the controller runs.
+  */}}
+  {{- $region := required "langfuse: global.awsRegion must be set for the S3 bucket" .Values.global.awsRegion }}
+  {{- if ne $region "us-east-1" }}
+  createBucketConfiguration:
+    locationConstraint: {{ $region }}
   {{- end }}
-  forProvider:
-    region: {{ required "langfuse: global.awsRegion must be set for the S3 bucket" .Values.global.awsRegion }}
----
-apiVersion: s3.aws.upbound.io/v1beta1
-kind: BucketPublicAccessBlock
-metadata:
-  name: {{ $bucket }}-public-access-block
-  annotations:
-    argocd.argoproj.io/sync-wave: "-4"
-    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
-spec:
-  forProvider:
-    region: {{ .Values.global.awsRegion }}
-    bucketRef:
-      name: {{ $bucket }}
-    blockPublicAcls: true
+  # Inline on the Bucket in the ACK API, where the Crossplane provider needed a
+  # separate BucketPublicAccessBlock resource. Note the spelling: ACK uses
+  # blockPublicACLs / ignorePublicACLs (ACL capitalised), Crossplane used
+  # blockPublicAcls / ignorePublicAcls.
+  publicAccessBlock:
+    blockPublicACLs: true
     blockPublicPolicy: true
-    ignorePublicAcls: true
+    ignorePublicACLs: true
     restrictPublicBuckets: true
 ---
 # One role for both pods: they are the same application reading and writing the
-# same prefix, so splitting it would add two roles and no isolation.
+# same prefix, so splitting it would add a role and no isolation.
 apiVersion: iam.aws.upbound.io/v1beta1
 kind: Role
 metadata:
@@ -102,21 +98,25 @@ spec:
       }
     inlinePolicy:
       - name: langfuse-event-upload
-        # Scoped to this one bucket, split bucket-level from object-level.
-        # Deliberately absent: any s3:Delete*Bucket, s3:PutBucket*, and
-        # s3:GetObject on another bucket. Langfuse needs to read back blobs it
-        # wrote and to abort a failed multipart upload, nothing more.
+        # Scoped to this one bucket, and to what Langfuse actually calls. Checked
+        # against langfuse 4.72.0 packages/shared/src/server/services/StorageService.ts,
+        # which uses PutObject (direct and lib-storage multipart), GetObject
+        # (get, head and presign), ListObjectsV2, DeleteObjects and the
+        # lib-storage multipart abort. It does no tagging, no ACL and no
+        # HeadBucket. ListBucket is here because ListObjectsV2 needs it and
+        # because without it a HEAD on a missing key returns 403 instead of 404.
+        #
+        # Deliberately absent: any s3:Delete*Bucket or s3:PutBucket*, so these
+        # pods cannot destroy or reconfigure the bucket they write to. Also
+        # dropped as unused: GetBucketLocation, ListBucketMultipartUploads and
+        # ListMultipartUploadParts.
         policy: |
           {
             "Version": "2012-10-17",
             "Statement": [
               {
                 "Effect": "Allow",
-                "Action": [
-                  "s3:ListBucket",
-                  "s3:GetBucketLocation",
-                  "s3:ListBucketMultipartUploads"
-                ],
+                "Action": "s3:ListBucket",
                 "Resource": "arn:aws:s3:::{{ $bucket }}"
               },
               {
@@ -125,8 +125,7 @@ spec:
                   "s3:PutObject",
                   "s3:GetObject",
                   "s3:DeleteObject",
-                  "s3:AbortMultipartUpload",
-                  "s3:ListMultipartUploadParts"
+                  "s3:AbortMultipartUpload"
                 ],
                 "Resource": "arn:aws:s3:::{{ $bucket }}/*"
               }
@@ -134,8 +133,11 @@ spec:
           }
 {{- range $sa := list "langfuse" "langfuse-worker" }}
 ---
-# {{ $sa }} previously ran as the `default` ServiceAccount. Pod Identity binds a
-# role to a NAMED ServiceAccount, so `default` can never receive one.
+# {{ $sa }} ran as the namespace's `default` ServiceAccount before this change.
+# A Pod Identity association can name any ServiceAccount, `default` included, so
+# this is not a technical requirement -- it is least privilege. `default` is
+# shared by every pod in the namespace, so binding an S3 role to it would hand
+# that role to anything else scheduled here.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -153,9 +155,9 @@ metadata:
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
 spec:
   forProvider:
-    clusterName: {{ $.Values.clusterName | default "hub" }}
+    clusterName: {{ required "langfuse: clusterName must be set for the Pod Identity association" $.Values.clusterName }}
     namespace: {{ $.Release.Namespace }}
-    region: {{ $.Values.global.awsRegion | default "us-west-2" }}
+    region: {{ required "langfuse: global.awsRegion must be set for the Pod Identity association" $.Values.global.awsRegion }}
     roleArnRef:
       name: {{ $role }}
     serviceAccount: {{ $sa }}

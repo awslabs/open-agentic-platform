@@ -42,27 +42,56 @@ The naming rules are checked here rather than left to AWS, because a rejected
 name surfaces as a Bucket that never becomes Ready with the reason buried in a
 provider log: 3-63 characters, lowercase, no underscore.
 */}}
+{{/*
+Shared naming base for this deployment's S3 resources: "<resourcePrefix>-<clusterName>",
+collapsed to "<clusterName>" when the cluster name already carries the prefix.
+
+The hyphen in the hasPrefix test is load-bearing. Comparing the bare prefix makes
+prefix "peeks" with cluster "peeksdemo-hub" look already-prefixed, so it would
+collide with prefix "peeksdemo" and cluster "hub" on the same name.
+
+Kept separate from the bucket name so the IAM role does NOT inherit it. Deriving
+the role from the bucket meant an adopted bucket produced a role with no resource
+prefix, breaking the "<prefix>-" convention that account-wide cleanup relies on,
+and a valid 63-character bucket produced a role name over IAM's 64-character cap.
+*/}}
+{{- define "langfuse.s3NameBase" -}}
+{{- $prefix := include "langfuse.resourcePrefix" . -}}
+{{- $cluster := required "langfuse: clusterName must be set to name the S3 resources" .Values.clusterName -}}
+{{- if hasPrefix (printf "%s-" $prefix) $cluster -}}
+{{- $cluster -}}
+{{- else -}}
+{{- printf "%s-%s" $prefix $cluster -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "langfuse.s3Bucket" -}}
 {{- $name := "" -}}
 {{- if .Values.s3.bucket -}}
 {{- $name = .Values.s3.bucket -}}
 {{- else -}}
-{{- $prefix := include "langfuse.resourcePrefix" . -}}
-{{- $cluster := required "langfuse: clusterName must be set to derive the S3 bucket name, or set s3.bucket explicitly" .Values.clusterName -}}
-{{- if hasPrefix $prefix $cluster -}}
-{{- $name = printf "%s-langfuse-events" $cluster -}}
-{{- else -}}
-{{- $name = printf "%s-%s-langfuse-events" $prefix $cluster -}}
+{{- $name = printf "%s-langfuse-events" (include "langfuse.s3NameBase" .) -}}
 {{- end -}}
+{{- /*
+Full bucket-name validation, not just length and case. S3's rules are stricter
+than they look and the earlier length/lowercase/underscore checks let through
+names that create a resource AWS then rejects, surfacing only as a Bucket that
+never reconciles: a name with a space, a leading or trailing hyphen, something
+shaped like an IP address, or dots -- and dots additionally break the
+virtual-hosted TLS addressing this chart now relies on, having dropped
+LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE.
+*/ -}}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$" $name) -}}
+{{- fail (printf "langfuse: S3 bucket name %q is not valid. It must be 3-63 characters, lowercase letters, digits and hyphens only, and start and end with a letter or digit. No dots (they break virtual-hosted addressing), no underscores, no spaces. Set s3.bucket explicitly to override the derived name." $name) -}}
 {{- end -}}
-{{- if or (lt (len $name) 3) (gt (len $name) 63) -}}
-{{- fail (printf "langfuse: S3 bucket name %q is %d characters; S3 allows 3-63. Set s3.bucket explicitly to something shorter." $name (len $name)) -}}
+{{- if regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$" $name -}}
+{{- fail (printf "langfuse: S3 bucket name %q looks like an IP address, which S3 refuses" $name) -}}
 {{- end -}}
-{{- if ne $name (lower $name) -}}
-{{- fail (printf "langfuse: S3 bucket name %q must be lowercase" $name) -}}
+{{- if hasPrefix "xn--" $name -}}
+{{- fail (printf "langfuse: S3 bucket name %q must not start with xn--" $name) -}}
 {{- end -}}
-{{- if contains "_" $name -}}
-{{- fail (printf "langfuse: S3 bucket name %q must not contain an underscore" $name) -}}
+{{- if or (hasSuffix "-s3alias" $name) (hasSuffix "--ol-s3" $name) -}}
+{{- fail (printf "langfuse: S3 bucket name %q uses a suffix S3 reserves for access points" $name) -}}
 {{- end -}}
 {{- $name -}}
 {{- end -}}
