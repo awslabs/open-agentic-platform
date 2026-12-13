@@ -252,8 +252,14 @@ s3:
   # Default true, and deliberately so: S3 deletion is not recursive, so a
   # Crossplane Bucket delete on a non-empty bucket fails and leaves the whole
   # addon stuck in Deleting. Traces are also the one thing in this stack a user
-  # may want after the event ends. Set false only for ephemeral test clusters,
-  # and read the teardown note in templates/pod-identity.yaml first.
+  # may want after the event ends.
+  #
+  # Set false only for an ephemeral cluster, and empty the bucket FIRST, while the
+  # Application is still healthy:
+  #     task langfuse:empty-blob-store CONFIRM=yes
+  # Order matters: the Bucket is GitOps-managed, so deleting the CR by hand is
+  # reverted on the next sync, and a delete attempted while objects remain wedges
+  # the addon in Deleting.
   retainOnDelete: true
 
 # Seed: auto-creates org, project, API keys on first deploy

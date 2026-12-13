@@ -48,10 +48,15 @@ spec:
   # Orphan, not Delete: S3 deletion is not recursive, so Crossplane's delete of
   # a non-empty bucket fails and leaves the whole addon stuck in Deleting.
   # Traces are also the one thing here someone may still want after an event.
-  # Flip s3.retainOnDelete to false for ephemeral test clusters, and empty the
-  # bucket first.
+  # Flip s3.retainOnDelete to false for an ephemeral cluster, and empty the
+  # bucket first with `task langfuse:empty-blob-store CONFIRM=yes`.
   deletionPolicy: Orphan
   {{- else }}
+  # Delete: Crossplane will call DeleteBucket, which FAILS while any object or
+  # non-current version remains, leaving this addon in Deleting. Empty it first:
+  #     task langfuse:empty-blob-store CONFIRM=yes
+  # Run that while this Application is still healthy -- the Bucket is
+  # GitOps-managed, so deleting the CR by hand is reverted on the next sync.
   deletionPolicy: Delete
   {{- end }}
   forProvider:
