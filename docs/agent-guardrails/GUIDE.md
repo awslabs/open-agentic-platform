@@ -222,10 +222,11 @@ Per-agent outcomes cannot come from the gateway's own guardrail counter, which h
 No collector change is needed, and no request content is exported.
 | Rendered object | Needs |
 |---|---|
-| `PrometheusRule` (rules and alerts) | `guardrails.alerts.enabled` and the `monitoring.coreos.com/v1` CRD |
+| `PrometheusRule` (rules and alerts) | `guardrails.alerts.enabled` and the `monitoring.coreos.com/v1` CRD. For clusters where a prometheus-operator server evaluates it |
+| `RuleGroupNamespace` (the same rules and alerts, evaluated in Amazon Managed Prometheus) | `guardrails.amp.rules.enabled`, `guardrails.amp.resourcePrefix`, `guardrails.amp.workspaceRefName` and the `amp.aws.upbound.io/v1beta1` CRD. The registry turns it on for the control-plane cluster only, which owns the Crossplane Workspace. Every series has a `cluster` label, so one rule set covers every cluster. Rule groups run every 30 seconds, the scraper interval |
 | `GrafanaDashboard` | `guardrails.grafana.enabled` and the `grafana.integreatly.org/v1beta1` CRD |
 
-Without the CRD the object is not rendered and the rest of the chart still syncs.
+The `oap_agent_guardrail_*` series and the alerts exist in AMP only where the `RuleGroupNamespace` is applied. Without the CRD the object is not rendered and the rest of the chart still syncs.
 
 Alerts, all about the platform and none about a rising block rate:
 

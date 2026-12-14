@@ -186,6 +186,13 @@ agent-gateway:
     # oam-agent-components' guardrails.enabled (registry/agentcore.yaml).
     guardrails:
       enabled: '{{ if and (eq (index .metadata.labels "enable_agent_guardrails") "true") (eq (index .metadata.labels "enable_agent_gateway") "true") (eq (index .metadata.labels "enable_agent_core") "true") }}true{{ else }}false{{ end }}'
+      # AMP rules: once per fleet, on the control-plane cluster (it owns the Crossplane
+      # Workspace). Every series carries the cluster label, so one rule set covers spokes.
+      amp:
+        rules:
+          enabled: '{{ if eq (index .metadata.labels "environment") "control-plane" }}true{{ else }}false{{ end }}'
+        resourcePrefix: '{{ default "" (index .metadata.annotations "resource_prefix") }}'
+        workspaceRefName: '{{ if index .metadata.annotations "resource_prefix" }}{{ index .metadata.annotations "resource_prefix" }}-amp{{ end }}'
     ingress:
       enabled: true
       host: '{{index .metadata.annotations "ingress_domain_name"}}'
