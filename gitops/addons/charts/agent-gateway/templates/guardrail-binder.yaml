@@ -25,7 +25,7 @@
 {{- $guardrailNames := list }}
 {{- $policyNames := list }}
 {{- range $name := $g.order }}
-{{-   $profiles = append $profiles (dict "profile" $name "guardrail" (printf "%s-%s" $cluster $name) "policy" (printf "llm-%s-guard" $name) "guard" (include "agent-gateway.guardrailItem" (dict "root" $ "name" $name) | fromJson)) }}
+{{-   $profiles = append $profiles (dict "profile" $name "guardrail" (printf "%s-%s" $cluster $name) "policy" (printf "llm-%s-guard" $name)) }}
 {{-   $guardrailNames = append $guardrailNames (printf "%s-%s" $cluster $name) }}
 {{-   $policyNames = append $policyNames (printf "llm-%s-guard" $name) }}
 {{- end }}

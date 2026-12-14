@@ -141,14 +141,9 @@ agent-gateway:
   path: 'gitops/addons/charts/agent-gateway'
   # Same syncPolicy as _defaults.yaml plus RespectIgnoreDifferences. An entry's syncPolicy
   # replaces the default wholesale, so the default is repeated here, and a test fails if the
-  # two drift apart. RespectIgnoreDifferences makes a sync leave the prompt guard list alone.
-  # The guardrail-binder Job owns it (templates/guardrail-binder.yaml): it writes the guardrail
-  # ID and version after Crossplane creates the guardrails, and the scope, action and failure
-  # mode from the chart values. Ignoring only the two fields by JSON pointer did not work in
-  # live pass 1: Argo CD wrote the whole live list item back, so a change in Git never
-  # arrived. The pointer below has no list index, so it covers the whole list.
-  # Application-level ignoreDifferences is read by the EKS Capability for Argo CD, so no
-  # argocd-cm setting is needed.
+  # two drift apart. RespectIgnoreDifferences makes a sync leave the guardrail ID and version
+  # alone, which the guardrail-binder Job writes into the prompt guard policies after
+  # Crossplane creates the guardrails (templates/guardrail-binder.yaml).
   syncPolicy:
     automated:
       selfHeal: true
@@ -168,7 +163,8 @@ agent-gateway:
     - group: agentgateway.dev
       kind: AgentgatewayPolicy
       jsonPointers:
-        - /spec/backend/ai/promptGuard/request
+        - /spec/backend/ai/promptGuard/request/0/bedrockGuardrails/identifier
+        - /spec/backend/ai/promptGuard/request/0/bedrockGuardrails/version
   annotationsAppSet:
     argocd.argoproj.io/sync-wave: '9'
   selector:
