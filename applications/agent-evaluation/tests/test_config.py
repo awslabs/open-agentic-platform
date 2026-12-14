@@ -103,3 +103,19 @@ def test_missing_file_and_empty_catalog_are_rejected(tmp_path):
 
     with pytest.raises(ConfigError, match="missing required key"):
         load_catalog(write(tmp_path, "coverage: {low: 0.1}\n"))
+
+
+def test_rule_body_budget_must_fit_under_langfuses_limit(monkeypatch):
+    """A budget above 1 MiB would only ever surface as a 413 per rule."""
+    from app.config import LANGFUSE_MAX_BODY_BYTES, _rule_body_budget
+
+    monkeypatch.delenv("RULE_BODY_BUDGET_BYTES", raising=False)
+    assert _rule_body_budget() == 524_288
+
+    monkeypatch.setenv("RULE_BODY_BUDGET_BYTES", str(LANGFUSE_MAX_BODY_BYTES))
+    assert _rule_body_budget() == LANGFUSE_MAX_BODY_BYTES
+
+    for bad in ("0", "-1", str(LANGFUSE_MAX_BODY_BYTES + 1)):
+        monkeypatch.setenv("RULE_BODY_BUDGET_BYTES", bad)
+        with pytest.raises(ConfigError, match="RULE_BODY_BUDGET_BYTES"):
+            _rule_body_budget()
