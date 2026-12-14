@@ -58,13 +58,13 @@ enabledAddons:
   # GET /api/public/v2/evaluators and no spoke agent is ever scored. Measured:
   # restricting the ALB to the operator's IP plus the hub NAT alone broke both
   # spokes within a minute.
-  agent_evaluation: false
+  agent_evaluation: true
   # Agent harness (applications/agent-evaluation/agent-harness.md section 4.1):
   # the one switch for both agent-evaluation harness.enabled and
   # oam-agent-components global.agentEvaluation.harnessEnabled, read from the
   # enable_agent_harness label by both registry entries. Does nothing unless
   # agent_evaluation is also true here, and needs the 0.3.0 image.
-  agent_harness: false
+  agent_harness: true
   # Agent guardrails (docs/architecture/agent-guardrails.md): the one switch for
   # agent-gateway guardrails.enabled, crossplane-agentcore guardrails.enabled and
   # oam-agent-components global.guardrails.enabled, read from the
