@@ -40,6 +40,9 @@ Hub run of the code rows (`regress/g-hub.txt`): 17 passed, 5 skipped. The skips 
 
 oap-dev code rows (`regress/g-ks.txt`): 20 passed, 2 skipped (G11, F1; F1 then run alone, passed).
 
+## 2a. How the public endpoint was opened
+The account's VPC Block Public Access stayed in `block-ingress` mode. Two subnet-level exclusions (`allow-bidirectional`) for the two hub ALB subnets were created at 16:42Z, tagged `purpose=oap-guardrails-test-alb` and `remove-at=cleanup`. Both were still `create-complete` at the end of the pass. They are listed with their removal commands in `RUNBOOK.md` section 13.1. Removing them returns the ALB to unreachable, and R23 to R25 user-token rows need them back.
+
 ## 3. Bugs and fixes
 
 No bug in our code was found, so there is no feature-branch fix. Test-only commit on the test branch: `56ad9dcf` (dev grants on the control-plane overlay so the hub suites can run). Do not merge it. It joins the earlier install-only and test-only commits that must be dropped before merge.
