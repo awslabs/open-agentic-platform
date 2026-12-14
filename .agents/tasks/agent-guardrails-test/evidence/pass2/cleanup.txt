@@ -10,3 +10,13 @@ No resources found
 ### oap-dev scratch routes
 No resources found
 crossplane-1796849158
+
+## 2026-12-14T17:45:57Z post-D-6 final cleanup check (after the 17:39Z deletion of gr-pass2 on oap-dev)
+### hub: get ns,httproute,agentgatewaypolicy -l oap.dev/live-test (all namespaces)
+No resources found
+### hub: namespaces with gr- prefix
+none
+### oap-dev: get ns,httproute,agentgatewaypolicy -l oap.dev/live-test (all namespaces)
+No resources found
+### oap-dev: namespaces with gr- prefix
+none

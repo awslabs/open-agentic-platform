@@ -1,6 +1,6 @@
 # Live pass 2 notes: agent guardrails Phase 1
 
-Run 2026-12-14, 13:46Z to 16:36Z (UTC). Account `****2816`, Region `us-west-2` (from `config.local.yaml`; the CLI default is `us-east-1`, so every AWS call passes `us-west-2`). Hub `~/.kube/hub-guardrails.kc` context `hub`, spoke `~/.kube/oap-dev-guardrails.kc` context `oap-dev`. `AWS_PROFILE` unset, caller role `Admin` (Isengard). Argo CD is the EKS Capability (managed). Evidence: `evidence/pass2/` (account masked, operator IP masked, no tokens or passwords). Helper scripts: `evidence/pass2/environment/`. Status table: `LIVE-PASS1-RESULT.md`.
+Run 2026-12-14, 13:46Z to 17:46Z (UTC). Account `****2816`, Region `us-west-2` (from `config.local.yaml`; the CLI default is `us-east-1`, so every AWS call passes `us-west-2`). Hub `~/.kube/hub-guardrails.kc` context `hub`, spoke `~/.kube/oap-dev-guardrails.kc` context `oap-dev`. `AWS_PROFILE` unset, caller role `Admin` (Isengard). Argo CD is the EKS Capability (managed). Evidence: `evidence/pass2/` (account masked, operator IP masked, no tokens or passwords). Helper scripts: `evidence/pass2/environment/`. Status table: `LIVE-PASS1-RESULT.md`.
 
 Versions: EKS `v1.37.1-eks-91f89a9` (hub and `oap-dev`), kubectl `v1.34.1`, aws-cli `2.34.40`, helm `v3.18.4`, promtool `3.16.0`, agentgateway controller and proxy `v1.7.0`, Bifrost `v1.5.0`. Feature head `6b1edfde` (it was `1cd0f0b8` until D-6 cycle 3). Test head before the first report commit: `c58d7aac`.
 
@@ -82,9 +82,9 @@ Temporary AMG VIEWER service account `gr-pass2-r21-viewer` (id 5), with a 1800 s
 - Compared with pass 1 on `oap-dev` (identity 10 passed and 3 failed; delegation 13 passed and 10 failed): pass 1 could still reach Keycloak and got 401 at the gateway (D-8). In pass 2 the Keycloak host times out from the operator machine, so the user-token rows are BLOCKED before they reach the gateway.
 - Cleanup at 16:33Z: `delegation-matrix` (left by the suite), `mcp-time-server` and `my-assistant` deleted on the hub; no OAM applications remain.
 
-## 10. Cleanup and final state (16:34Z to 16:36Z)
+## 10. Cleanup and final state (16:34Z to 17:46Z)
 
-Namespaces `gr-pass2` deleted on both clusters (the `oap-dev` one again after the D-6 proof, 17:39Z). No namespace with label `oap.dev/live-test` and no labeled scratch route or policy remain on either cluster. The only AMG service account is `crossplane-1796849158`. Hub Argo CD at 17:40Z: all 87 applications Synced and Healthy, including `argo-workflows-hub` and `backstage-hub`, which recovered on their own (`evidence/pass2/argo-health/argo-after.txt`).
+Namespaces `gr-pass2` deleted on both clusters (the `oap-dev` one again after the D-6 proof, 17:39Z; re-checked clean on both clusters at 17:45Z, `evidence/pass2/cleanup.txt`). No namespace with label `oap.dev/live-test` and no labeled scratch route or policy remain on either cluster. The only AMG service account is `crossplane-1796849158`. Hub Argo CD at 17:40Z: all 87 applications Synced and Healthy, including `argo-workflows-hub` and `backstage-hub`, which recovered on their own (`evidence/pass2/argo-health/argo-after.txt`).
 
 ## Bedrock use in pass 2
 
