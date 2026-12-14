@@ -162,9 +162,12 @@ agent-gateway:
   ignoreDifferences:
     - group: agentgateway.dev
       kind: AgentgatewayPolicy
-      jsonPointers:
-        - /spec/backend/ai/promptGuard/request/0/bedrockGuardrails/identifier
-        - /spec/backend/ai/promptGuard/request/0/bedrockGuardrails/version
+      # Only the two fields the binder writes. The paths name no list index (the index form
+      # did not stop Argo CD writing back the whole live item in live pass 1). Argo CD reads
+      # Application-level ignoreDifferences in the EKS Capability, so no argocd-cm is needed.
+      jqPathExpressions:
+        - .spec.backend.ai.promptGuard.request[].bedrockGuardrails.identifier
+        - .spec.backend.ai.promptGuard.request[].bedrockGuardrails.version
   annotationsAppSet:
     argocd.argoproj.io/sync-wave: '9'
   selector:

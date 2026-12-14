@@ -82,9 +82,11 @@ def test_registry_ignores_the_bound_fields_and_keeps_the_default_sync_policy():
     entry = yaml.safe_load((ROOT / "gitops/addons/registry/gateway.yaml").read_text())["agent-gateway"]
     defaults = yaml.safe_load((ROOT / "gitops/addons/registry/_defaults.yaml").read_text())["syncPolicy"]
     ignored = [r for r in entry["ignoreDifferences"] if r["kind"] == "AgentgatewayPolicy"]
-    assert ignored[0]["jsonPointers"] == [
-        "/spec/backend/ai/promptGuard/request/0/bedrockGuardrails/identifier",
-        "/spec/backend/ai/promptGuard/request/0/bedrockGuardrails/version",
+    # Exactly the two binder fields, no list index, no whole-list ignore.
+    assert "jsonPointers" not in ignored[0]
+    assert ignored[0]["jqPathExpressions"] == [
+        ".spec.backend.ai.promptGuard.request[].bedrockGuardrails.identifier",
+        ".spec.backend.ai.promptGuard.request[].bedrockGuardrails.version",
     ]
     sync = entry["syncPolicy"]
     assert "RespectIgnoreDifferences=true" in sync["syncOptions"]
