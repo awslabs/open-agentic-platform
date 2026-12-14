@@ -2,6 +2,10 @@
 
 Account `****2816`, Region `us-west-2`. Hub plus spoke `oap-dev`. Feature branch `feat/agent-guardrails-phase0`, test branch `test/agent-guardrails-phase1-live`. Run 2026-12-09 to 2026-12-12 (UTC). Detail per row: `LIVE-PASS1.md`. Install baseline: `INSTALL-RESULT.md`. Evidence: `evidence/pass1/`.
 
+## Current status after live pass 3 (2026-12-14 UTC)
+
+24 of 29 rows pass, 1 passes in part (R27), none fail, 1 differs from the design and is accepted (R28), and 3 were not run (R13, R16, R17). Pass 3 moved R23, R24 and R25 from BLOCKED or PARTIAL to PASS: two subnet-level Block Public Access exclusions made the public ALB reachable, and `jwt-auth-policy` then attached on both clusters by itself, so D-8 is closed. Detail, evidence and the regression rows: `LIVE-PASS3.md`. The two exclusions still exist and are on the cleanup list in `RUNBOOK.md` (section 13.1). The tables below show the pass 2 state, with R23, R24 and R25 superseded by pass 3.
+
 ## Current status after live pass 2 (2026-12-14 UTC)
 
 21 of 29 rows pass, 3 pass in part, none fail, 1 differs from the design and is accepted, 1 is blocked and 3 were not run. Partial, accepted, blocked and not-run rows are not counted as passes. Pass 2 detail, commands and timestamps: `LIVE-PASS2-NOTES.md`; evidence: `evidence/pass2/`.
