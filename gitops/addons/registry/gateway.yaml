@@ -168,6 +168,10 @@ agent-gateway:
       jqPathExpressions:
         - .spec.backend.ai.promptGuard.request[].bedrockGuardrails.identifier
         - .spec.backend.ai.promptGuard.request[].bedrockGuardrails.version
+      # TEMPORARY, test branch only (live pass 2, D-6 cycle 2 probe): fields the binder's
+      # default field manager owns. Reverted after the check.
+      managedFieldsManagers:
+        - OpenAPI-Generator
   annotationsAppSet:
     argocd.argoproj.io/sync-wave: '9'
   selector:
