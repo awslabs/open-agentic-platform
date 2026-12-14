@@ -2,6 +2,29 @@
 
 Account `****2816`, Region `us-west-2`. Hub plus spoke `oap-dev`. Feature branch `feat/agent-guardrails-phase0`, test branch `test/agent-guardrails-phase1-live`. Run 2026-12-09 to 2026-12-12 (UTC). Detail per row: `LIVE-PASS1.md`. Install baseline: `INSTALL-RESULT.md`. Evidence: `evidence/pass1/`.
 
+## Final row table (end of the workflow, 2026-12-14 21:40Z UTC)
+Final count: 24 PASS, 1 PARTIAL (R27), 1 differs from design and accepted (R28), 3 NOT RUN (R13, R16, R17), 0 FAIL, 0 BLOCKED. Rows were last run on the feature branch head `bd0fd9fa` (merged with `origin/main` 47e5ccfe, merge commit `3df0e178`). Detail: pass 1 `LIVE-PASS1.md`, pass 2 `LIVE-PASS2-NOTES.md`, pass 3 `LIVE-PASS3.md`, merge `MERGE-RESULT.md`, harness `HARNESS-CHECK.md`.
+| Row | Final | What changed over the passes |
+|---|---|---|
+| R01 to R04 | PASS | Passed in pass 1, rerun in pass 3 on oap-dev (R04 not on the hub: no required namespace configured there). |
+| R05, R07 to R10 | PASS | Pass 1; rerun in pass 3 on oap-dev and hub. |
+| R06 | PASS | Pass 1 PARTIAL. AMP recording rules fixed in pass 2 (D-2, D-5). |
+| R11, R12 | PASS | Rerun in pass 3 on both clusters. |
+| R13 | NOT RUN | No ExtMCP stub on the EKS Capability setup. |
+| R14 | PASS | Pass 1 PARTIAL. Pass 2 proved the 503 and the error counters; pass 3 rerun on oap-dev, policy kept id and version 1. |
+| R15 | PASS | Pass 1 PARTIAL. `GuardrailFailOpenFired` proven in AMP in pass 2. |
+| R16, R17 | NOT RUN | Need written approval for a throttle run. A capped check (under 1 % of quota, no throttling) ran in pass 2 instead. |
+| R18 to R20, R22 | PASS | Pass 1, not affected by later changes. |
+| R21 | PASS | Pass 1 PARTIAL. Every dashboard query panel has data since pass 2. |
+| R23 | PASS | Pass 1 and 2 BLOCKED by VPC Block Public Access. Pass 3: two subnet exclusions opened the hub ALB; `/llm/*` returns 404 publicly, 200, 401, 403 in cluster. |
+| R24 | PASS | Pass 1 and 2 PARTIAL. Pass 3: 13 passed, 1 skipped on hub and oap-dev (oap-dev baseline was 10 passed, 3 failed). |
+| R25 | PASS | Pass 1 and 2 PARTIAL. Pass 3: 23 passed, 1 skipped on hub and oap-dev (oap-dev baseline was 13 passed, 10 failed). |
+| R26 | PASS | Real id and version 1 on all six `llm-*-guard` policies after every sync; 87 hub Argo apps Synced and Healthy in pass 3. |
+| R27 | PARTIAL | `ApplyGuardrail` is a data event and the account trail logs management events only; CloudWatch and policy simulation substitute. |
+| R28 | Differs from design, accepted | Agent token reaches Bifrost (`credentialPassthrough`); revisit with Bifrost `is_vk_mandatory: true`. |
+| R29 | PASS | Rerun in pass 3 on both clusters. |
+Correction: the subject of commit `485da738` says "22 pass". The correct count at that point was 21. Pushed history is not rewritten; this note and `MERGE-RESULT.md` carry the correction.
+Open at the end: the two Block Public Access exclusions (`RUNBOOK.md` section 13.1), the test-branch-only commits that must not merge, the `agent-evaluation` image tag mismatch (registry pins `0.2.4`, source says `0.3.1`), and the `strands-agent-base` `v1.8.0` image.
 ## Current status after live pass 3 (2026-12-14 UTC)
 
 24 of 29 rows pass, 1 passes in part (R27), none fail, 1 differs from the design and is accepted (R28), and 3 were not run (R13, R16, R17). Pass 3 moved R23, R24 and R25 from BLOCKED or PARTIAL to PASS: two subnet-level Block Public Access exclusions made the public ALB reachable, and `jwt-auth-policy` then attached on both clusters by itself, so D-8 is closed. Detail, evidence and the regression rows: `LIVE-PASS3.md`. The two exclusions still exist and are on the cleanup list in `RUNBOOK.md` (section 13.1). The tables below show the pass 2 state, with R23, R24 and R25 superseded by pass 3.

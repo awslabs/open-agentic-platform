@@ -62,3 +62,8 @@ None blocked by the network. R13, R16 and R17 stay NOT RUN by instruction. R28 s
 - Hub: the AgentCore Memory object created by the example was removed with its application; the older `agent-core-memory-r5fkv-...` stays (not mine).
 - Hub Argo CD: 87 applications, all Synced and Healthy.
 - Temporary files outside the repo: `/tmp/gr3/` (scripts and raw suite output with tokens; not committed).
+## 7. Final state check (2026-12-14 21:41Z)
+- oap-dev: the AgentCore Memory `agents.agentcore-short-memory.f0cc7b5f` finished deleting. The `agents` namespace was empty (created 18:41Z by this pass) and was deleted at 21:41Z. Only the older stub memory object `agent-core-memory-px2gn-...` remains (not mine).
+- Hub and oap-dev: no `gr-*`, `hc-*` or test namespaces. `agentgateway`, `agentgateway-proxy`, `bifrost` and `agent-evaluation-reconciler` are 1/1 on both. Hub Argo CD has 89 applications; the two `karpenter-*` apps showed OutOfSync/Healthy in one listing, and `karpenter-hub` was Synced on a second read (transient).
+- Block Public Access: mode `block-ingress`; `vpcbpa-exclude-0010ddfc9380314b5` and `vpcbpa-exclude-05354b687f86541b5` both `create-complete`. Not removed; removal commands are in `RUNBOOK.md` section 13.1.
+- Later steps, same branch: merge of `origin/main` 47e5ccfe (`MERGE-RESULT.md`), docs commits (feature head `87de69ba`), and the agent evaluation and harness check (`HARNESS-CHECK.md`, commit `ba674ea4`, verdict APPROVED, two test-only enable commits `6e313d73` and `8b638945`).
