@@ -7,7 +7,7 @@ templates that depend on the Secret are used.
 
 WHY a Job: the Security Agent space/application are preview resources with no
 Terraform/ACK provider, so a find-or-create reconcile Job is the GitOps-native
-way to manage them (same pattern as langfuse-minio-init). The agent space is
+way to manage them (a PostSync Job that calls the API). The agent space is
 created ONCE and reused across all runs; only the per-PR code-review + job are
 created per df-run. IAM (IRSA role, service role, S3 bucket, OIDC provider) is
 committed as Terraform in iam/securityagent.tf — NOT minted here.

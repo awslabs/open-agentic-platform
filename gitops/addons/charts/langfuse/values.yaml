@@ -225,14 +225,14 @@ redis:
 # Replaces the former in-cluster MinIO StatefulSet. Three reasons, in order of
 # weight:
 #   - MinIO and its `mc` client are AGPL-3.0. Redistributing them in a published
-#     workshop image makes us the distributor and needs an IP Legal exception,
-#     while every other component here is permissively licensed. Dropping the
+#     workshop image makes us the distributor and needs a licence review, while
+#     every other component here is permissively licensed. Dropping the
 #     dependency is cheaper than carrying that exception.
 #   - The only anonymously pullable MinIO images left were a personal-namespace
-#     mirror (public.ecr.aws/seb-demo/{minio,mc}); upstream docker.io/minio/minio
-#     404s and quay.io/minio/minio is 401-gated. The mirror was always interim.
+#     mirror (see #42); upstream docker.io/minio/minio 404s and
+#     quay.io/minio/minio is 401-gated. The mirror was always interim.
 #   - A StatefulSet plus a 10Gi PVC was serving blob storage that the platform
-#     already has natively, for about $0.80/month more on EBS than S3 costs.
+#     already has natively.
 #
 # Credentials: none. The bucket is reached with EKS Pod Identity, so the web and
 # worker pods assume an IAM role and the chart holds no access keys at all. This

@@ -1,5 +1,6 @@
 ##########################################################################
-# Langfuse v3 — Full stack: Web + Worker + Postgres + ClickHouse + Redis + MinIO
+# Langfuse — Web + Worker + Postgres + ClickHouse + Redis
+# Blob storage is a real S3 bucket, in templates/s3-blob-store.yaml (#186).
 ##########################################################################
 
 # ─── Service Account for seed job ──────────────────────────────────────────
@@ -107,15 +108,14 @@ stringData:
 
   The web and worker pods reach the bucket with EKS Pod Identity: the agent
   hands the AWS SDK a short-lived credential for the role in
-  templates/pod-identity.yaml, so no access key for the blob store exists in
+  templates/s3-blob-store.yaml, so no access key for the blob store exists in
   git, in the rendered manifest, or in the cluster.
 
-  This is why both Deployments below now set serviceAccountName. They
-  previously ran as `default`, and Pod Identity associates a role with a NAMED
-  ServiceAccount — left as `default` the pods would get no credential and every
-  event upload would fail with NoCredentialProviders, while Langfuse itself
-  still started and served the UI, which is the silent-failure shape this
-  chart has been bitten by before.
+  Both Deployments below set serviceAccountName for that reason, but not because
+  Pod Identity requires it: an association can name any ServiceAccount, the
+  namespace's `default` included. It is least privilege. `default` is shared by
+  every pod in the namespace, so binding an S3 role to it would hand that role
+  to anything else scheduled here.
 
   The former keys were LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID,
   LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY and MINIO_ROOT_PASSWORD, all three
@@ -643,14 +643,14 @@ spec:
 # Service on 9000/9001, and a PostSync Job that ran `mc alias set` followed by
 # `mc mb --ignore-existing` to create the bucket.
 #
-# Nothing replaces them in this file. The bucket is created by Crossplane in
-# templates/pod-identity.yaml and the web and worker pods reach it with EKS Pod
+# Nothing replaces them in this file. The bucket is created with ACK in
+# templates/s3-blob-store.yaml and the web and worker pods reach it with EKS Pod
 # Identity, so there is no bucket to seed, no init Job to run, and no root
 # credential to store. See the `s3` block in values.yaml for the full
 # reasoning; in short, MinIO and `mc` are AGPL-3.0 and redistributing them in a
-# published workshop image would need an IP Legal exception, the only
-# anonymously pullable images left were a personal-namespace mirror, and the
-# StatefulSet was serving blob storage the platform already has natively.
+# published workshop image would need a licence review, the only anonymously
+# pullable images left were a personal-namespace mirror, and the StatefulSet was
+# serving blob storage the platform already has natively.
 #
 # This note is deliberately left where MinIO used to be: a reader looking for
 # the blob store in this file should find out where it went, not an absence.

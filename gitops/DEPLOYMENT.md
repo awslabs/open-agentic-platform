@@ -30,6 +30,43 @@ The `crossplane-agentcore` chart provisions Bedrock AgentCore resources using Cr
 
 Prerequisites: Crossplane must be installed with `provider-family-aws`, `provider-aws-iam`, and `provider-aws-eks` (provided by appmod-blueprints or installed separately).
 
+### Langfuse blob storage (wave 5)
+
+Langfuse stores its event blobs in a real S3 bucket, created by the **ACK S3
+controller** (`templates/s3-blob-store.yaml`). The IAM role and the Pod Identity
+associations use Crossplane, as everywhere else in this chart; only the bucket
+uses ACK, because the platform does not install `provider-aws-s3`.
+
+**Prerequisite, and it is not optional:** the cluster must carry the label
+
+```
+enable_ack_s3: "true"
+```
+
+which installs the `ack-s3` addon (appmod-blueprints
+`gitops/addons/registry/platform.yaml`, `s3-chart` 1.3.1). Without it there is no
+`buckets.s3.services.k8s.aws` CRD, the bucket cannot be applied, and the Langfuse
+Application fails to sync. That label is not set by default on any cluster.
+
+#### Upgrading an existing install
+
+Replacing the former in-cluster MinIO leaves two objects behind that Argo CD does
+not prune, because neither is owned by the Application any more:
+
+- the StatefulSet's volume (`persistentvolumeclaim/minio-data-langfuse-minio-0`),
+  created from `volumeClaimTemplates`, whose default retention is Retain — it
+  keeps billing as a 10Gi EBS volume until deleted by hand;
+- the last PostSync hook Job `langfuse-minio-init`.
+
+```bash
+kubectl -n <langfuse-namespace> delete pvc minio-data-langfuse-minio-0
+kubectl -n <langfuse-namespace> delete job langfuse-minio-init --ignore-not-found
+```
+
+Event blobs already in MinIO are **not** migrated to S3. Traces ingested before
+the upgrade keep their metadata, but the blobs they point at are discarded with
+the volume, so delete the PVC only once you accept losing them.
+
 ### OAM Agent Components (wave 5)
 
 The `oam-agent-components` chart registers KubeVela ComponentDefinitions for declaratively deploying agents and MCP servers:

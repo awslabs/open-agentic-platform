@@ -715,80 +715,134 @@ tasks:
     deps: [agentic:ensure-kubeconfig]
     cmds:
       - |
-        # WHY THIS EXISTS. Crossplane's Bucket delete is not recursive: it calls
-        # DeleteBucket, S3 refuses while any object remains, and the langfuse
-        # Application then sits in Deleting indefinitely. values.yaml defaults
-        # s3.retainOnDelete to true (deletionPolicy: Orphan) exactly so that cannot
-        # happen, so this task is only needed when someone sets it to false and wants
-        # the bucket actually gone.
+        # WHY THIS EXISTS. S3's DeleteBucket is not recursive: it fails while any
+        # object remains. The ACK S3 controller has no forceDestroy (the Crossplane
+        # provider does, but the platform does not install provider-aws-s3 -- see
+        # templates/s3-blob-store.yaml), so there is no native recursive delete and
+        # emptying is a deliberate operator step. values.yaml defaults
+        # s3.retainOnDelete to true, which annotates the Bucket
+        # services.k8s.aws/deletion-policy: retain, so the normal path never needs
+        # this. It is needed when that is set to false and the bucket must go.
         #
-        # ORDER MATTERS, for the same reason spokes:destroy pauses its ApplicationSet
-        # before deleting claims: the Bucket CR is GitOps-managed by the langfuse
-        # Application, so deleting it by hand is reverted on the next sync. Run this
-        # task FIRST, while the Application is still healthy and the pods can still
-        # resolve the bucket, and only then let prune remove the Bucket.
+        # ORDER. The pods keep uploading events for as long as they run, so emptying
+        # a live bucket just races the writers. This task therefore scales the web and
+        # worker Deployments to 0 FIRST and does not scale them back: it is a teardown
+        # step, not a maintenance one. The restore command is printed at the end.
         #
-        # This task does NOT delete the bucket. Crossplane owns that; this only removes
-        # the objects that block it.
+        # This task does NOT delete the bucket. ACK owns that lifecycle; this removes
+        # only the objects that block it.
         set -euo pipefail
         CTX={{.HUB_CLUSTER_NAME}}
-        # Find the namespace rather than assuming it: the chart uses
-        # .Release.Namespace, which the addon registry entry chooses.
+
+        # Resolve the bucket name from the live cluster rather than re-deriving it:
+        # langfuse.s3Bucket builds it from resourcePrefix + clusterName at render
+        # time. Prefer the ACK Bucket CR, because it survives when a delete is stuck
+        # -- which is exactly when this task is needed -- whereas langfuse-config is
+        # already gone once the Application has been pruned.
+        BUCKET=$(kubectl --context "$CTX" get buckets.s3.services.k8s.aws -A \
+          -o jsonpath='{range .items[*]}{.spec.name}{"\n"}{end}' \
+          | grep -- '-langfuse-events$' | head -1 || true)
         NS=$(kubectl --context "$CTX" get configmap -A \
           -o jsonpath='{range .items[?(@.metadata.name=="langfuse-config")]}{.metadata.namespace}{"\n"}{end}' \
-          2>/dev/null | head -1)
-        if [ -z "$NS" ]; then
-          printf '✗ No langfuse-config ConfigMap found on %s — is the addon installed?\n' "$CTX" >&2
-          exit 1
+          | head -1 || true)
+        if [ -z "$BUCKET" ] && [ -n "$NS" ]; then
+          BUCKET=$(kubectl --context "$CTX" get configmap langfuse-config -n "$NS" \
+            -o jsonpath='{.data.LANGFUSE_S3_EVENT_UPLOAD_BUCKET}')
         fi
-        # Read the live name instead of re-deriving it. langfuse.s3Bucket builds the
-        # name from resourcePrefix + clusterName at render time, so the ConfigMap is
-        # the only source guaranteed to agree with what Langfuse actually writes to.
-        BUCKET=$(kubectl --context "$CTX" get configmap langfuse-config -n "$NS" \
-          -o jsonpath='{.data.LANGFUSE_S3_EVENT_UPLOAD_BUCKET}')
         if [ -z "$BUCKET" ]; then
-          printf '✗ langfuse-config carries no LANGFUSE_S3_EVENT_UPLOAD_BUCKET.\n' >&2
+          printf '✗ Found neither an ACK Bucket CR ending in -langfuse-events nor a\n' >&2
+          printf '  langfuse-config ConfigMap on context %s. Nothing to empty.\n' "$CTX" >&2
           exit 1
         fi
-        printf '▸ Bucket: %s (namespace %s, region {{.AWS_REGION}})\n' "$BUCKET" "$NS"
-        # Count BEFORE prompting, so the operator sees the real blast radius rather
-        # than agreeing to an abstraction. ListObjectVersions, not ListObjectsV2:
-        # if versioning is ever enabled, non-current versions and delete markers also
-        # keep DeleteBucket failing, and v2 does not show them.
+        printf '▸ Bucket: %s (region {{.AWS_REGION}}, profile {{.AWS_PROFILE}})\n' "$BUCKET"
+
+        # Count BEFORE prompting, so the operator sees the real blast radius instead
+        # of agreeing to an abstraction. ListObjectVersions, not ListObjectsV2: when
+        # versioning is on, non-current versions and delete markers also keep
+        # DeleteBucket failing and v2 does not show them. stderr is deliberately NOT
+        # redirected -- an expired token and an empty bucket must not look the same.
         SUMMARY=$(aws s3api list-object-versions --bucket "$BUCKET" \
           --region {{.AWS_REGION}} --profile {{.AWS_PROFILE}} \
           --query '{versions: length(Versions || `[]`), markers: length(DeleteMarkers || `[]`), bytes: sum(Versions[].Size || `[0]`)}' \
-          --output json 2>/dev/null || echo '{}')
+          --output json)
         printf '▸ Contents: %s\n' "$SUMMARY"
-        if [ "$SUMMARY" = '{}' ]; then
-          printf '✗ Could not read the bucket. Check credentials for profile {{.AWS_PROFILE}}.\n' >&2
-          exit 1
+        TOTAL=$(printf '%s' "$SUMMARY" | yq -r '(.versions // 0) + (.markers // 0)')
+        if [ "$TOTAL" -eq 0 ]; then
+          printf '✓ %s is already empty; nothing to do.\n' "$BUCKET"
+          exit 0
         fi
+
         if [ "{{.CONFIRM}}" != "yes" ]; then
-          printf '\n⚠ This deletes EVERY object and version above. Langfuse event blobs are\n'
-          printf '  the raw traces behind the UI, and they are not recoverable afterwards.\n'
-          printf '  Re-run with CONFIRM=yes to proceed:\n'
+          printf '\n⚠ This scales Langfuse to zero and deletes EVERY object and version\n'
+          printf '  above. Event blobs are the raw traces behind the UI and are not\n'
+          printf '  recoverable afterwards. Re-run with CONFIRM=yes to proceed:\n'
           printf '    task langfuse:empty-blob-store CONFIRM=yes\n'
           exit 1
         fi
+
+        if [ -n "$NS" ]; then
+          printf '▸ Scaling langfuse and langfuse-worker to 0 in %s so nothing writes\n' "$NS"
+          kubectl --context "$CTX" scale deployment langfuse langfuse-worker \
+            -n "$NS" --replicas=0
+          kubectl --context "$CTX" wait --for=delete pod \
+            -l 'app in (langfuse,langfuse-worker)' -n "$NS" --timeout=120s || true
+        else
+          printf '▸ No langfuse namespace found, so the Application is already gone;\n'
+          printf '  no writers to stop.\n'
+        fi
+
         printf '▸ Emptying %s ...\n' "$BUCKET"
-        # Page explicitly. delete-objects takes at most 1000 keys per call, and
-        # list-object-versions truncates at 1000, so a single pass silently leaves
-        # the rest behind on any bucket that has seen real traffic.
-        while : ; do
+        # Page explicitly: delete-objects accepts at most 1000 keys per call. The
+        # query flattens Versions AND DeleteMarkers into one list and caps it at
+        # 1000. Getting this wrong is silent -- an earlier version applied [] to the
+        # response ROOT, which always yielded null, so the loop broke on its first
+        # pass and the task reported success having deleted nothing.
+        ITER=0
+        MAXITER=$(( TOTAL / 1000 + 3 ))
+        while [ "$ITER" -lt "$MAXITER" ]; do
+          ITER=$(( ITER + 1 ))
           PAYLOAD=$(aws s3api list-object-versions --bucket "$BUCKET" \
-            --region {{.AWS_REGION}} --profile {{.AWS_PROFILE}} --max-items 1000 \
-            --query '{Objects: ([].{Key: Key, VersionId: VersionId})[]}' \
-            --output json 2>/dev/null)
+            --region {{.AWS_REGION}} --profile {{.AWS_PROFILE}} \
+            --query '{Objects: [Versions[].{Key: Key, VersionId: VersionId}, DeleteMarkers[].{Key: Key, VersionId: VersionId}][][] | [:1000]}' \
+            --output json)
           COUNT=$(printf '%s' "$PAYLOAD" | yq -r '.Objects | length // 0')
           [ "$COUNT" -eq 0 ] && break
-          printf '%s' "$PAYLOAD" | aws s3api delete-objects --bucket "$BUCKET" \
+          # DeleteObjects returns HTTP 200 with a per-key <Error> list and the CLI
+          # still exits 0, so a bucket with Object Lock or a missing permission
+          # would otherwise loop forever printing "removed N".
+          RESULT=$(printf '%s' "$PAYLOAD" | aws s3api delete-objects --bucket "$BUCKET" \
             --region {{.AWS_REGION}} --profile {{.AWS_PROFILE}} \
-            --delete file:///dev/stdin >/dev/null
+            --delete file:///dev/stdin --output json)
+          ERRS=$(printf '%s' "$RESULT" | yq -r '.Errors | length // 0')
+          if [ "$ERRS" -gt 0 ]; then
+            printf '✗ delete-objects reported %s error(s). First: %s\n' "$ERRS" \
+              "$(printf '%s' "$RESULT" | yq -r '.Errors[0].Key + ": " + .Errors[0].Code + " " + .Errors[0].Message')" >&2
+            exit 1
+          fi
           printf '  removed %s object(s)\n' "$COUNT"
         done
-        printf '✓ %s is empty. The bucket still exists; Crossplane deletes it when\n' "$BUCKET"
-        printf '  s3.retainOnDelete is false and the langfuse Application is pruned.\n'
+        if [ "$ITER" -ge "$MAXITER" ]; then
+          printf '✗ Still not empty after %s passes. Something is re-creating objects\n' "$MAXITER" >&2
+          printf '  or the deletes are not taking effect; investigate before retrying.\n' >&2
+          exit 1
+        fi
+
+        # Verify rather than assert. The whole point of this task is that the next
+        # DeleteBucket succeeds, and the previous version claimed success without
+        # ever checking.
+        LEFT=$(aws s3api list-object-versions --bucket "$BUCKET" \
+          --region {{.AWS_REGION}} --profile {{.AWS_PROFILE}} \
+          --query 'length(Versions || `[]`) + length(DeleteMarkers || `[]`)' --output text)
+        if [ "$LEFT" != "0" ]; then
+          printf '✗ %s still holds %s entries after emptying.\n' "$BUCKET" "$LEFT" >&2
+          exit 1
+        fi
+        printf '✓ %s is empty (verified). The bucket itself still exists; ACK deletes\n' "$BUCKET"
+        printf '  it when s3.retainOnDelete is false and the Application is pruned.\n'
+        if [ -n "$NS" ]; then
+          printf '  Langfuse is scaled to 0. To bring it back without a teardown:\n'
+          printf '    kubectl --context %s scale deployment langfuse langfuse-worker -n %s --replicas=1\n' "$CTX" "$NS"
+        fi
 
   destroy:
     desc: Remove agentic platform components (does not destroy the base platform)

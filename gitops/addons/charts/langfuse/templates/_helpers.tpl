@@ -84,9 +84,12 @@ LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE.
 {{- if not (regexMatch "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$" $name) -}}
 {{- fail (printf "langfuse: S3 bucket name %q is not valid. It must be 3-63 characters, lowercase letters, digits and hyphens only, and start and end with a letter or digit. No dots (they break virtual-hosted addressing), no underscores, no spaces. Set s3.bucket explicitly to override the derived name." $name) -}}
 {{- end -}}
-{{- if regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$" $name -}}
-{{- fail (printf "langfuse: S3 bucket name %q looks like an IP address, which S3 refuses" $name) -}}
-{{- end -}}
+{{- /*
+No separate IP-address check. S3 refuses a bucket named like an IP, but such a
+name necessarily contains dots, which the expression above already rejects, so
+the check was unreachable -- verified by scripts/test-langfuse-render.sh, where
+192.168.1.1 fails on the character class and never reached it.
+*/ -}}
 {{- if hasPrefix "xn--" $name -}}
 {{- fail (printf "langfuse: S3 bucket name %q must not start with xn--" $name) -}}
 {{- end -}}
