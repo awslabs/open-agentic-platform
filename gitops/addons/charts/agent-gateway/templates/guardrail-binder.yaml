@@ -4,9 +4,18 @@
 
   Why a Job: the ID exists only in the status of the Crossplane Guardrail after it is
   created. Helm cannot see it, Argo CD cannot look it up, and no provider-kubernetes is
-  installed. A PostSync hook Job reads the status and patches two fields, which keeps the
-  flow in Git plus Argo CD. The CronJob runs the same script, so a new GuardrailVersion
-  (catalogRevision bump) is bound without a sync.
+  installed. A PostSync hook Job reads the status and writes the whole prompt guard item:
+  the desired item from chart values (profiles.json in the ConfigMap below: failureMode,
+  action, scope, region, response) plus the real ID and version. The CronJob runs the same
+  script, so a new GuardrailVersion (catalogRevision bump) is bound without a sync and a
+  changed item converges even if the hook did not run.
+
+  Why the binder writes the whole item: promptGuard.request is an atomic list, and with
+  RespectIgnoreDifferences Argo CD copies the whole live list into the desired object when
+  any field inside it is ignored (argoproj/argo-cd #27480, #25284, #11876). Ignoring only
+  identifier and version, or ignoring by field manager, kept every Git change to scope,
+  action and failureMode off the live policy (live pass 2). So Argo CD ignores the whole
+  list for these policies (registry/gateway.yaml) and the binder applies it from Git.
 
   Least privilege: the ServiceAccount can get only the named Guardrail and GuardrailVersion
   objects and get and patch only the named policies. Script: files/bind-guardrails.py.
@@ -25,7 +34,7 @@
 {{- $guardrailNames := list }}
 {{- $policyNames := list }}
 {{- range $name := $g.order }}
-{{-   $profiles = append $profiles (dict "profile" $name "guardrail" (printf "%s-%s" $cluster $name) "policy" (printf "llm-%s-guard" $name)) }}
+{{-   $profiles = append $profiles (dict "profile" $name "guardrail" (printf "%s-%s" $cluster $name) "policy" (printf "llm-%s-guard" $name) "guard" (include "agent-gateway.guardrailItem" (dict "root" $ "name" $name) | fromJson)) }}
 {{-   $guardrailNames = append $guardrailNames (printf "%s-%s" $cluster $name) }}
 {{-   $policyNames = append $policyNames (printf "llm-%s-guard" $name) }}
 {{- end }}
@@ -39,6 +48,7 @@ metadata:
 data:
   bind-guardrails.py: |
 {{ .Files.Get "files/bind-guardrails.py" | indent 4 }}
+  profiles.json: {{ $profiles | toJson | quote }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -103,7 +113,7 @@ subjects:
   - kind: ServiceAccount
     name: guardrail-binder
     namespace: {{ $ns }}
-{{- $ctx := dict "image" $g.binder.image "profiles" $profiles "policyNamespace" $g.proxy.namespace "deadline" (toString $g.binder.deadlineSeconds) "poll" (toString $g.binder.pollSeconds) }}
+{{- $ctx := dict "image" $g.binder.image "policyNamespace" $g.proxy.namespace "deadline" (toString $g.binder.deadlineSeconds) "poll" (toString $g.binder.pollSeconds) }}
 ---
 apiVersion: batch/v1
 kind: Job

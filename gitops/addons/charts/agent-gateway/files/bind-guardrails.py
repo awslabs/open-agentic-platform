@@ -3,16 +3,23 @@
 Runs as a PostSync hook Job and as a CronJob in the agent-gateway release namespace. For
 each profile it waits until the Crossplane Guardrail and GuardrailVersion are Ready and in
 sync, reads the guardrail ID (status.atProvider.guardrailId) and the version number
-(status.atProvider.version), and writes them into that profile's AgentgatewayPolicy with a
-JSON patch that tests the old values first, so a concurrent change fails the patch instead
-of being overwritten.
+(status.atProvider.version), and writes the whole prompt guard item into that profile's
+AgentgatewayPolicy: the desired item from chart values (profiles.json in the binder
+ConfigMap: failureMode, action, scope, region, response) plus the real ID and version. The
+JSON patch tests the old item first, so a concurrent change fails the patch instead of being
+overwritten. Argo CD ignores promptGuard.request as a whole (atomic list, see
+templates/guardrail-binder.yaml), so this Job is how a Git change to the item reaches the
+live policy.
 
 Rules:
 - Nothing is written until both objects are Ready and Synced and the version was made from
   the current spec (its observed description equals the desired one). A version left over
   from an earlier catalog revision is not bound.
-- A policy already holding the right values is left alone.
-- Any failure leaves the policies as they are and, after the deadline, exits non-zero.
+- A policy already holding the right item is left alone. Fields the API adds as defaults do
+  not count as a difference.
+- The placeholder "pending" is never written: only a resolved ID and version are.
+- A failed write logs a line naming the policy. Any failure leaves the policies as they are
+  and, after the deadline, exits non-zero, so the Job fails.
 - Log lines carry profile names and version numbers only. The Job handles no request data.
 """
 from __future__ import annotations
@@ -120,8 +127,27 @@ def _guard_index(policy: dict) -> int:
         if isinstance(entry, dict) and "bedrockGuardrails" in entry:
             return i
     raise BindError("policy has no bedrockGuardrails request guard")
-def bind(kube, profile: dict):
-    """Write the ID and version into the profile's policy. True when bound."""
+def _covers(current, wanted) -> bool:
+    """True when every value in wanted is present in current. Defaults the API adds to
+    current do not count as a difference; lists must match in length and order."""
+    if isinstance(wanted, dict):
+        return isinstance(current, dict) and all(k in current and _covers(current[k], v) for k, v in wanted.items())
+    if isinstance(wanted, list):
+        return isinstance(current, list) and len(current) == len(wanted) and all(
+            _covers(c, w) for c, w in zip(current, wanted))
+    return current == wanted
+def desired_item(profile: dict, guardrail_id: str, number: str) -> dict:
+    """The whole prompt guard item: the chart's desired item plus the bound ID and version."""
+    if not profile.get("guard"):
+        raise BindError(f"profile {profile['profile']} has no desired guard item in profiles.json")
+    if not guardrail_id or guardrail_id == PLACEHOLDER or not number.isdigit():
+        raise BindError(f"profile {profile['profile']}: refusing to write an unresolved guardrail")
+    item = json.loads(json.dumps(profile["guard"]))
+    item.setdefault("bedrockGuardrails", {}).update({"identifier": guardrail_id, "version": number})
+    return item
+def bind(kube, profile: dict, policy_namespace: str = ""):
+    """Write the guard item (desired values plus ID and version) into the profile's policy.
+    True when the live policy holds it."""
     values, reason = resolve(kube, profile["guardrail"])
     if values is None:
         return False, reason
@@ -129,28 +155,33 @@ def bind(kube, profile: dict):
     if policy is None:
         return False, f"policy {profile['policy']} not found"
     index = _guard_index(policy)
-    current = policy["spec"]["backend"]["ai"]["promptGuard"]["request"][index]["bedrockGuardrails"]
+    current = policy["spec"]["backend"]["ai"]["promptGuard"]["request"][index]
     guardrail_id, number = values
-    if current.get("identifier") == guardrail_id and current.get("version") == number:
+    wanted = desired_item(profile, guardrail_id, number)
+    if _covers(current, wanted):
         return True, ""
-    base = f"/spec/backend/ai/promptGuard/request/{index}/bedrockGuardrails"
+    path = f"/spec/backend/ai/promptGuard/request/{index}"
     ops = [
-        {"op": "test", "path": f"{base}/identifier", "value": current.get("identifier")},
-        {"op": "test", "path": f"{base}/version", "value": current.get("version")},
-        {"op": "replace", "path": f"{base}/identifier", "value": guardrail_id},
-        {"op": "replace", "path": f"{base}/version", "value": number},
+        {"op": "test", "path": path, "value": current},
+        {"op": "replace", "path": path, "value": wanted},
     ]
-    kube.patch_policy(profile["policy"], ops)
+    try:
+        kube.patch_policy(profile["policy"], ops)
+    except BindError as exc:
+        log(f"cannot write policy {policy_namespace + '/' if policy_namespace else ''}{profile['policy']}"
+            f" (profile {profile['profile']}): {exc}")
+        raise
     log(f"bound profile {profile['profile']} to guardrail version {number}")
     return True, ""
-def run(kube, profiles: list, deadline_s: float, poll_s: float, sleep=time.sleep, clock=time.monotonic) -> int:
+def run(kube, profiles: list, deadline_s: float, poll_s: float, sleep=time.sleep, clock=time.monotonic,
+        policy_namespace: str = "") -> int:
     pending = {p["profile"]: p for p in profiles}
     reasons: dict = {}
     end = clock() + deadline_s
     while pending:
         for name, profile in list(pending.items()):
             try:
-                done, reason = bind(kube, profile)
+                done, reason = bind(kube, profile, policy_namespace)
             except BindError as exc:
                 done, reason = False, str(exc)
             if done:
@@ -177,12 +208,15 @@ def main() -> int:
     if ":" in kube_host:
         kube_host = f"[{kube_host}]"
     http = Http(f"https://{kube_host}:{kube_port}", {"Authorization": f"Bearer {token}"}, ctx)
-    profiles = json.loads(os.environ["GUARDRAIL_PROFILES"])
+    with open(os.environ["GUARDRAIL_PROFILES_FILE"]) as fh:
+        profiles = json.load(fh)
+    namespace = os.environ["POLICY_NAMESPACE"]
     return run(
-        Kube(http, os.environ["POLICY_NAMESPACE"]),
+        Kube(http, namespace),
         profiles,
         float(os.environ.get("DEADLINE_SECONDS", "600")),
         float(os.environ.get("POLL_SECONDS", "10")),
+        policy_namespace=namespace,
     )
 if __name__ == "__main__":
     sys.exit(main())

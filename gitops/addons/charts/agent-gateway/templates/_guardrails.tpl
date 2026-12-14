@@ -73,8 +73,10 @@ containers:
     image: {{ .image | quote }}
     command: ["python", "/scripts/bind-guardrails.py"]
     env:
-      - name: GUARDRAIL_PROFILES
-        value: {{ .profiles | toJson | quote }}
+      # Profiles and their desired guard items, rendered from chart values into the
+      # guardrail-binder ConfigMap (profiles.json), so Git stays the source of truth.
+      - name: GUARDRAIL_PROFILES_FILE
+        value: /scripts/profiles.json
       - name: POLICY_NAMESPACE
         value: {{ .policyNamespace | quote }}
       - name: DEADLINE_SECONDS
@@ -260,4 +262,20 @@ guardrails.alerts.deliberateFailOpen and the list is not empty. Otherwise it is 
           The gateway handles /llm requests, but none has returned 200. Usual causes: the
           guard fails on every request (see GuardrailFailClosedRefusals), the model path is
           down, or the proxy metrics are not scraped (the prometheus.io annotations on the proxy pods).
+{{- end }}
+
+{{/*
+  The desired prompt guard item of one profile as JSON, without identifier and version: the
+  part of promptGuard.request[0] that comes from chart values. guardrail-policy.yaml renders
+  the same fields (plus the "pending" placeholders) when the policy is first created, and
+  guardrail-binder.yaml puts this item into the binder's ConfigMap. Argo CD ignores the whole
+  promptGuard.request list (registry/gateway.yaml), so the binder writes this item, with the
+  real identifier and version, on every run. A test pins that both renders match.
+  Call with a dict holding the root context as "root" and the profile name as "name".
+*/}}
+{{- define "agent-gateway.guardrailItem" -}}
+{{- $g := .root.Values.guardrails -}}
+{{- $p := get $g.profiles .name -}}
+{{- $region := required "global.awsRegion is required when guardrails are enabled" .root.Values.global.awsRegion -}}
+{{- dict "bedrockGuardrails" (dict "region" $region "failureMode" $p.failureMode "action" $p.action "policies" (dict "auth" (dict "aws" (dict)))) "scope" $p.scope "response" (dict "message" $g.rejectMessage "statusCode" 403) | toJson -}}
 {{- end }}
