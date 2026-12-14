@@ -1,0 +1,8 @@
+Invocations: total=24 datapoints=1 peak_per_14400s=24 peak_per_s~0.002
+TextUnitCount: total=48 datapoints=1 peak_per_14400s=48 peak_per_s~0.003
+InvocationsIntervened: total=9 datapoints=1 peak_per_14400s=9 peak_per_s~0.001
+InvocationThrottles: total=0 datapoints=0 peak_per_14400s=0 peak_per_s~0.000
+InvocationClientErrors: total=0 datapoints=0 peak_per_14400s=0 peak_per_s~0.000
+InvocationServerErrors: total=0 datapoints=0 peak_per_14400s=0 peak_per_s~0.000
+InvocationLatency Average: 12:41=404ms
+InvocationLatency Maximum: 12:41=664ms

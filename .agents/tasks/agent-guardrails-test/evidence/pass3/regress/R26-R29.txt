@@ -1,0 +1,35 @@
+## R26 2026-12-14T20:05:01Z
+-- kh
+llm-observe-guard id=...cv98ee ver=1 FailClosed scope= ['Messages', 'ToolOutput']
+llm-standard-guard id=...maxloj ver=1 FailClosed scope= ['Messages', 'ToolOutput']
+llm-strict-guard id=...ugmubx ver=1 FailClosed scope= ['Messages', 'ToolOutput']
+-- ks
+llm-observe-guard id=...xw36rd ver=1 FailClosed scope= ['Messages', 'ToolOutput']
+llm-standard-guard id=...wayiu8 ver=1 FailClosed scope= ['Messages', 'ToolOutput']
+llm-strict-guard id=...t7yiq1 ver=1 FailClosed scope= ['Messages', 'ToolOutput']
+-- Argo apps (hub) not Synced/Healthy
+      87
+## R29 Guardrails
+-- kh
+guardrail.bedrock.aws.upbound.io/hub-observe True True
+guardrail.bedrock.aws.upbound.io/hub-standard True True
+guardrail.bedrock.aws.upbound.io/hub-strict True True
+guardrailversion.bedrock.aws.upbound.io/hub-observe True True
+guardrailversion.bedrock.aws.upbound.io/hub-standard True True
+guardrailversion.bedrock.aws.upbound.io/hub-strict True True
+-- ks
+guardrail.bedrock.aws.upbound.io/oap-dev-observe True True
+guardrail.bedrock.aws.upbound.io/oap-dev-standard True True
+guardrail.bedrock.aws.upbound.io/oap-dev-strict True True
+guardrailversion.bedrock.aws.upbound.io/oap-dev-observe True True
+guardrailversion.bedrock.aws.upbound.io/oap-dev-standard True True
+guardrailversion.bedrock.aws.upbound.io/oap-dev-strict True True
+## R26 guard app health
+agent-gateway-hub Synced Healthy
+agent-gateway-oap-dev Synced Healthy
+bifrost-hub Synced Healthy
+bifrost-oap-dev Synced Healthy
+crossplane-agentcore-hub Synced Healthy
+crossplane-agentcore-oap-dev Synced Healthy
+otel-collector-hub Synced Healthy
+otel-collector-oap-dev Synced Healthy

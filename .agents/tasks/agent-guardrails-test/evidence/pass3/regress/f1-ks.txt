@@ -1,0 +1,10 @@
+## oap-dev guardrails 2026-12-14T19:58:26Z -k F1
+.                                                                        [100%]
+==================================== PASSES ====================================
+________ test_F1_unreachable_guard_refuses_and_bifrost_records_no_call _________
+----------------------------- Captured stdout call -----------------------------
+F1 status=503 body='failed to process LLM request'
+=========================== short test summary info ============================
+PASSED test_guardrails.py::test_F1_unreachable_guard_refuses_and_bifrost_records_no_call
+1 passed, 59 deselected in 13.01s
+## end 2026-12-14T19:58:39Z

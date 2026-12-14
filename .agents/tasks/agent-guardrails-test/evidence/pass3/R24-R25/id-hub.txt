@@ -1,0 +1,43 @@
+## hub -m identity 2026-12-14T18:14:40Z
+..F..........s                                                           [100%]
+=================================== FAILURES ===================================
+___________ test_G1_mcp_access_grant_is_a_require_listing_the_agent ____________
+test_identity.py:51: in test_G1_mcp_access_grant_is_a_require_listing_the_agent
+    p = custom.get_namespaced_custom_object("agentgateway.dev", "v1alpha1", AGENT_NS,
+.venv/lib/python3.12/site-packages/kubernetes/client/api/custom_objects_api.py:1632: in get_namespaced_custom_object
+    return self.get_namespaced_custom_object_with_http_info(group, version, namespace, plural, name, **kwargs)  # noqa: E501
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/kubernetes/client/api/custom_objects_api.py:1739: in get_namespaced_custom_object_with_http_info
+    return self.api_client.call_api(
+.venv/lib/python3.12/site-packages/kubernetes/client/api_client.py:348: in call_api
+    return self.__call_api(resource_path, method,
+.venv/lib/python3.12/site-packages/kubernetes/client/api_client.py:180: in __call_api
+    response_data = self.request(
+.venv/lib/python3.12/site-packages/kubernetes/client/api_client.py:373: in request
+    return self.rest_client.GET(url,
+.venv/lib/python3.12/site-packages/kubernetes/client/rest.py:244: in GET
+    return self.request("GET", url,
+.venv/lib/python3.12/site-packages/kubernetes/client/rest.py:238: in request
+    raise ApiException(http_resp=r)
+E   kubernetes.client.exceptions.ApiException: (404)
+E   Reason: Not Found
+E   HTTP response headers: HTTPHeaderDict({'Audit-Id': 'e760217a-ca1f-4c80-81c2-5f9357aa3d47', 'Cache-Control': 'no-cache, private', 'Content-Type': 'application/json', 'X-Kubernetes-Pf-Flowschema-Uid': 'a717594c-9d76-44be-8868-9954a31cb218', 'X-Kubernetes-Pf-Prioritylevel-Uid': '8610a849-1f56-4a77-92c8-d8613aa3962e', 'Date': 'Mon, 14 Dec 2026 18:14:45 GMT', 'Content-Length': '274'})
+E   HTTP response body: {"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"agentgatewaypolicies.agentgateway.dev \"mcp-time-access\" not found","reason":"NotFound","details":{"name":"mcp-time-access","group":"agentgateway.dev","kind":"agentgatewaypolicies"},"code":404}
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED test_identity.py::test_I1_workload_branch_pins_issuer
+PASSED test_identity.py::test_I2_human_branch_excludes_serviceaccount_subjects
+PASSED test_identity.py::test_access[U1]
+PASSED test_identity.py::test_access[U2]
+PASSED test_identity.py::test_access[U3]
+PASSED test_identity.py::test_access[W1]
+PASSED test_identity.py::test_access[W2]
+PASSED test_identity.py::test_access[W3]
+PASSED test_identity.py::test_access[W4]
+PASSED test_identity.py::test_E1_agent_calls_mcp_tool_with_its_own_identity
+PASSED test_identity.py::test_E2_every_agent_pod_logs_its_mcp_identity_mode
+PASSED test_identity.py::test_D1_browser_mcp_example_passes_admission
+SKIPPED [1] test_identity.py:109: K1 needs Keycloak to mint a ServiceAccount-shaped sub (a protocol mapper); I1/I2 check the rule instead
+FAILED test_identity.py::test_G1_mcp_access_grant_is_a_require_listing_the_agent
+1 failed, 12 passed, 1 skipped, 46 deselected in 14.62s
+## end 2026-12-14T18:14:56Z

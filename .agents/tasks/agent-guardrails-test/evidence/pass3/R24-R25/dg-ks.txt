@@ -1,0 +1,55 @@
+## oap-dev -m delegation 2026-12-14T18:57:53Z
+...................s....                                                 [100%]
+==================================== PASSES ====================================
+__________________ test_D1_arithmetic_goes_to_the_math_agent ___________________
+---------------------------- Captured stdout setup -----------------------------
+d1: 200 1234 × 5678 = **7,006,652**
+
+I delegated the calculation to the arithmetic agent. It split 5678 into 5000, 600 and 78 and multiplied each part by 1234:
+
+- 1234 
+d2: 200 I did both tasks:
+
+1. **Memory:** my-agent confirmed that your favourite fruit is mango. It warned that it might not remember this in future conversations, so y
+m2: 200 I asked my-agent, and it doesn't know your favourite fruit. It said it has no stored information about it and no memory of past conversations. If you tell me yo
+i2: 200 my-agent replied: "Hello! 👋 It's nice to meet you. How can I help you today?"
+
+i3: 200 Hi! 👋 How can I help you today?
+
+i4: 200 Hi! 👋 How can I help you today?
+
+r1: 200 Hi! 👋 How can I help you today?
+
+r2: 200 Hi! 👋 How can I help you today?
+
+r3: 200 Hi! 👋 How can I help you today?
+
+a1: 200 my-agent replied: "Hello! 👋 How can I help you today?"
+
+=========================== short test summary info ============================
+PASSED test_delegation.py::test_card_access[P1]
+PASSED test_delegation.py::test_card_access[P2]
+PASSED test_delegation.py::test_card_access[P3]
+PASSED test_delegation.py::test_card_access[P4]
+PASSED test_delegation.py::test_D1_arithmetic_goes_to_the_math_agent
+PASSED test_delegation.py::test_C1_reachable_agents_only
+PASSED test_delegation.py::test_C2_left_out_agents_are_logged_with_the_reason
+PASSED test_delegation.py::test_D2_two_part_task_reaches_both
+PASSED test_delegation.py::test_I1_delegated_call_names_user_and_supervisor
+PASSED test_delegation.py::test_M1_sub_agent_memory_actor_is_the_end_user
+PASSED test_delegation.py::test_M2_second_user_gets_their_own_actor_and_no_recall
+PASSED test_delegation.py::test_I2_workload_caller_is_the_user_the_sub_agent_sees
+PASSED test_delegation.py::test_I3_client_sent_delegation_headers_are_ignored
+PASSED test_delegation.py::test_I4_agent_not_allowed_to_delegate_cannot_name_a_user
+PASSED test_delegation.py::test_R1_listed_supervisor_names_the_user
+PASSED test_delegation.py::test_R2_delegated_call_without_a_named_user_gets_no_identity
+PASSED test_delegation.py::test_R3_repeated_delegated_user_is_refused_or_one_user
+PASSED test_delegation.py::test_A1_autonomous_run_without_a_user_gets_no_memory_at_the_sub_agent
+PASSED test_delegation.py::test_G1_depth_limit_stops_delegation
+PASSED test_delegation.py::test_X1_example_passes_admission
+PASSED test_delegation.py::test_N2_policy_admits_only_the_gateway_namespace
+PASSED test_delegation.py::test_N1_direct_call_with_a_forged_user_is_refused
+PASSED test_delegation.py::test_H1_no_restarts
+SKIPPED [1] test_delegation.py:262: G2 (sub-agent timeout reported as a gap) is covered by tests/unit/test_delegation.py only
+23 passed, 1 skipped, 36 deselected in 106.56s (0:01:46)
+## end 2026-12-14T18:59:40Z

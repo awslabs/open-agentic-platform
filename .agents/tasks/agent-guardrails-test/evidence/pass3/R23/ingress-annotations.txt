@@ -1,0 +1,8 @@
+{
+ "alb.ingress.kubernetes.io/actions.block-llm": "{\"type\":\"fixed-response\",\"fixedResponseConfig\":{\"contentType\":\"text/plain\",\"statusCode\":\"404\",\"messageBody\":\"Not Found\"}}",
+ "alb.ingress.kubernetes.io/listen-ports": "[{\"HTTPS\":443}]",
+ "alb.ingress.kubernetes.io/load-balancer-attributes": "idle_timeout.timeout_seconds=300",
+ "alb.ingress.kubernetes.io/ssl-redirect": "443",
+ "alb.ingress.kubernetes.io/target-type": "ip",
+ "argocd.argoproj.io/sync-wave": "10",
+}

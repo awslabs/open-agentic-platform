@@ -1,0 +1,20 @@
+# R23 / G9 2026-12-14T18:08:11Z
+no token        GET  <agents host>/llm/standard/v1/models -> 404
+valid SA token  GET  <agents host>/llm/standard/v1/models -> 404
+valid SA token  POST <agents host>/llm/standard/v1/models -> 404
+no token        GET  <agents host>/llm -> 404
+valid SA token  GET  <agents host>/llm -> 404
+valid SA token  POST <agents host>/llm -> 404
+no token        GET  <agents host>/llm/standard/v1/chat/completions -> 404
+valid SA token  GET  <agents host>/llm/standard/v1/chat/completions -> 404
+valid SA token  POST <agents host>/llm/standard/v1/chat/completions -> 404
+no token        GET  <agents host>/llm/strict/v1/models -> 404
+valid SA token  GET  <agents host>/llm/strict/v1/models -> 404
+valid SA token  POST <agents host>/llm/strict/v1/models -> 404
+garbage token   GET  <agents host>/llm/standard/v1/models -> 404
+no token        GET  <agents host>/ -> 404
+<idp host>/ -> 200
+<idp host> realm discovery -> 200
+positive control no token <agents host>/mcp/mcp-time -> 401
+positive control no token <agents host>/agents/ -> 404
+positive control no token <agents host>/.well-known/agent.json -> 404

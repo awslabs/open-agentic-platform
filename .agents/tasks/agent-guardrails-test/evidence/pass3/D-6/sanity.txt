@@ -1,0 +1,19 @@
+## D-6 sanity, no Git change, agent-gateway-oap-dev 2026-12-14T20:05:21Z
+before
+id=...wayiu8 ver=1 FailClosed None ['Messages', 'ToolOutput'] rv=6212941
+Synced 2026-12-14T17:38:01Z
+sync requested 20:05:25
+20:05:26 Running  Synced Healthy
+20:05:37 Running  Synced Healthy
+20:05:49 Succeeded 2026-12-14T20:05:40Z Synced Healthy
+after
+id=...wayiu8 ver=1 FailClosed None ['Messages', 'ToolOutput'] rv=6218803
+No resources found in agentgateway-system namespace.
+No resources found in agentgateway-system namespace.
+error: arguments in resource/name form must have a single resource and name
+guarded call after sync:
+all guardrail profiles bound
+## oap-dev 2026-12-14T20:06:31Z
+2026-12-14T20:06:34Z /llm/standard/v1 200 1.272 ok
+2026-12-14T20:06:35Z /llm/standard/v1 401 0.24 authentication failed
+2026-12-14T20:06:36Z /llm/standard/v1 403 0.987 The request was blocked by the platform guardrail.

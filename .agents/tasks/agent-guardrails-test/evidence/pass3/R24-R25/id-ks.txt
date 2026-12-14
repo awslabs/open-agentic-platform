@@ -1,0 +1,20 @@
+## oap-dev -m identity 2026-12-14T18:14:58Z
+.............s                                                           [100%]
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED test_identity.py::test_I1_workload_branch_pins_issuer
+PASSED test_identity.py::test_I2_human_branch_excludes_serviceaccount_subjects
+PASSED test_identity.py::test_G1_mcp_access_grant_is_a_require_listing_the_agent
+PASSED test_identity.py::test_access[U1]
+PASSED test_identity.py::test_access[U2]
+PASSED test_identity.py::test_access[U3]
+PASSED test_identity.py::test_access[W1]
+PASSED test_identity.py::test_access[W2]
+PASSED test_identity.py::test_access[W3]
+PASSED test_identity.py::test_access[W4]
+PASSED test_identity.py::test_E1_agent_calls_mcp_tool_with_its_own_identity
+PASSED test_identity.py::test_E2_every_agent_pod_logs_its_mcp_identity_mode
+PASSED test_identity.py::test_D1_browser_mcp_example_passes_admission
+SKIPPED [1] test_identity.py:109: K1 needs Keycloak to mint a ServiceAccount-shaped sub (a protocol mapper); I1/I2 check the rule instead
+13 passed, 1 skipped, 46 deselected in 12.98s
+## end 2026-12-14T18:15:12Z

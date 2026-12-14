@@ -1,0 +1,132 @@
+## hub -m delegation 2026-12-14T18:15:16Z
+.FFF.FFFFFFFFFFF.F.s....                                                 [100%]
+=================================== FAILURES ===================================
+_____________________________ test_card_access[P2] _____________________________
+test_delegation.py:156: in test_card_access
+    assert got == expected
+E   assert [200, 200] == [403, 403]
+E     
+E     At index 0 diff: 200 != 403
+E     Use -v to get more diff
+_____________________________ test_card_access[P3] _____________________________
+test_delegation.py:156: in test_card_access
+    assert got == expected
+E   assert [404, 404] == [200, 200]
+E     
+E     At index 0 diff: 404 != 200
+E     Use -v to get more diff
+_____________________________ test_card_access[P4] _____________________________
+test_delegation.py:156: in test_card_access
+    assert got == expected
+E   assert [200] == [403]
+E     
+E     At index 0 diff: 200 != 403
+E     Use -v to get more diff
+________________________ test_C1_reachable_agents_only _________________________
+test_delegation.py:171: in test_C1_reachable_agents_only
+    assert lines[-1].endswith(f"available={MATH},{MEM} unavailable=deleg-restricted,deleg-ghost")
+E   AssertionError: assert False
+E    +  where False = <built-in method endswith of str object at 0x10d3776a0>('available=deleg-math,my-agent unavailable=deleg-restricted,deleg-ghost')
+E    +    where <built-in method endswith of str object at 0x10d3776a0> = '2026-12-14 18:16:13,828 - app.delegation - INFO - Sub-agents for session d11797272116: available=deleg-math unavailable=my-agent,deleg-restricted,deleg-ghost'.endswith
+______________ test_C2_left_out_agents_are_logged_with_the_reason ______________
+test_delegation.py:177: in test_C2_left_out_agents_are_logged_with_the_reason
+    assert "Sub-agent deleg-restricted left out: agent card unavailable (HTTP 403)" in log
+E   assert 'Sub-agent deleg-restricted left out: agent card unavailable (HTTP 403)' in '2026-12-14 18:16:02,261 - strands.telemetry.config - INFO - OTLP exporter configured\n2026-12-14 18:16:02,584 - httpx... my-agent is available. I can also help with something else.INFO:     127.0.0.1:45800 - "POST /chat HTTP/1.1" 200 OK\n'
+______________________ test_D2_two_part_task_reaches_both ______________________
+test_delegation.py:184: in test_D2_two_part_task_reaches_both
+    assert delegated(sup_log, MEM, f"d2{RUN}") and delegated(sup_log, MATH, f"d2{RUN}")
+E   assert (None)
+E    +  where None = delegated('2026-12-14 18:16:02,261 - strands.telemetry.config - INFO - OTLP exporter configured\n2026-12-14 18:16:02,584 - httpx... my-agent is available. I can also help with something else.INFO:     127.0.0.1:45800 - "POST /chat HTTP/1.1" 200 OK\n', 'my-agent', 'd21797272116')
+_______________ test_I1_delegated_call_names_user_and_supervisor _______________
+test_delegation.py:191: in test_I1_delegated_call_names_user_and_supervisor
+    assert re.search(rf"session=d2{RUN}-{MEM} delegated_by={re.escape(SUP_SUB)} user={re.escape(t['s1'])}", mem_log)
+E   AssertionError: assert None
+E    +  where None = <function search at 0x105439440>('session=d21797272116-my-agent delegated_by=system:serviceaccount:default:deleg\\-supervisor user=f648143c\\-2d9a\\-4456\\-bf7f\\-fe137a8ef991', '')
+E    +    where <function search at 0x105439440> = re.search
+________________ test_M1_sub_agent_memory_actor_is_the_end_user ________________
+test_delegation.py:195: in test_M1_sub_agent_memory_actor_is_the_end_user
+    assert actor(mem_log, f"d2{RUN}-{MEM}") == t["s1"]
+E   AssertionError: assert None == 'f648143c-2d9a-4456-bf7f-fe137a8ef991'
+E    +  where None = actor('', 'd21797272116-my-agent')
+____________ test_M2_second_user_gets_their_own_actor_and_no_recall ____________
+test_delegation.py:199: in test_M2_second_user_gets_their_own_actor_and_no_recall
+    assert actor(mem_log, f"m2{RUN}-{MEM}") == t["s2"]
+E   AssertionError: assert None == 'a247394b-9517-4b92-9e62-82352ac8c978'
+E    +  where None = actor('', 'm21797272116-my-agent')
+____________ test_I2_workload_caller_is_the_user_the_sub_agent_sees ____________
+test_delegation.py:204: in test_I2_workload_caller_is_the_user_the_sub_agent_sees
+    assert actor(mem_log, f"i2{RUN}-{MEM}") == OTHER_SUB
+E   AssertionError: assert None == 'system:serviceaccount:default:default'
+E    +  where None = actor('', 'i21797272116-my-agent')
+______________ test_I3_client_sent_delegation_headers_are_ignored ______________
+test_delegation.py:208: in test_I3_client_sent_delegation_headers_are_ignored
+    assert actor(mem_log, f"i3{RUN}") == t["s1"]
+E   AssertionError: assert None == 'f648143c-2d9a-4456-bf7f-fe137a8ef991'
+E    +  where None = actor('', 'i31797272116')
+___________ test_I4_agent_not_allowed_to_delegate_cannot_name_a_user ___________
+test_delegation.py:213: in test_I4_agent_not_allowed_to_delegate_cannot_name_a_user
+    assert actor(mem_log, f"i4{RUN}") == OTHER_SUB
+E   AssertionError: assert None == 'system:serviceaccount:default:default'
+E    +  where None = actor('', 'i41797272116')
+___________________ test_R1_listed_supervisor_names_the_user ___________________
+test_delegation.py:219: in test_R1_listed_supervisor_names_the_user
+    assert actor(mem_log, f"r1{RUN}") == t["s1"]
+E   AssertionError: assert None == 'f648143c-2d9a-4456-bf7f-fe137a8ef991'
+E    +  where None = actor('', 'r11797272116')
+_________ test_R2_delegated_call_without_a_named_user_gets_no_identity _________
+test_delegation.py:226: in test_R2_delegated_call_without_a_named_user_gets_no_identity
+    assert f"memory is off for session 'r2{RUN}'" in mem_log
+E   assert "memory is off for session 'r21797272116'" in ''
+____ test_A1_autonomous_run_without_a_user_gets_no_memory_at_the_sub_agent _____
+test_delegation.py:246: in test_A1_autonomous_run_without_a_user_gets_no_memory_at_the_sub_agent
+    assert delegated(sup_log, MEM, f"a1{RUN}"), "the supervisor did not delegate the a1 request"
+E   AssertionError: the supervisor did not delegate the a1 request
+E   assert None
+E    +  where None = delegated('2026-12-14 18:16:02,261 - strands.telemetry.config - INFO - OTLP exporter configured\n2026-12-14 18:16:02,584 - httpx... my-agent is available. I can also help with something else.INFO:     127.0.0.1:45800 - "POST /chat HTTP/1.1" 200 OK\n', 'my-agent', 'a11797272116')
+==================================== PASSES ====================================
+__________________ test_D1_arithmetic_goes_to_the_math_agent ___________________
+---------------------------- Captured stdout setup -----------------------------
+d1: 200 1234 × 5678 = **7,006,652**
+
+I delegated this to the math agent. It split 5678 into 5000, 600 and 78 and multiplied each part by 1234. The partial products were
+d2: 200 I got one of the two done again.
+
+- **17 * 23:** The result is **391**. The math agent calculated it.
+- **Remembering mango:** I didn't do this. my-agent is sti
+m2: 200 I still can't do that. my-agent is unavailable, and I have no tool that reaches it. The only agent I can use is deleg-math, which does arithmetic and can't tell
+i2: 200 I can't ask my-agent to say hello, because it's still unavailable. I don't have a tool that reaches it. The only agent I can use is deleg-math, which does arith
+i3: 404 <non-json>
+i4: 404 <non-json>
+r1: 404 <non-json>
+r2: 404 <non-json>
+r3: 404 <non-json>
+a1: 200 I can't do this right now because my-agent is unavailable, so I couldn't ask it to say hello. I also have no tool for contacting it.
+
+The other agents don't fit
+=========================== short test summary info ============================
+PASSED test_delegation.py::test_card_access[P1]
+PASSED test_delegation.py::test_D1_arithmetic_goes_to_the_math_agent
+PASSED test_delegation.py::test_R3_repeated_delegated_user_is_refused_or_one_user
+PASSED test_delegation.py::test_G1_depth_limit_stops_delegation
+PASSED test_delegation.py::test_X1_example_passes_admission
+PASSED test_delegation.py::test_N2_policy_admits_only_the_gateway_namespace
+PASSED test_delegation.py::test_N1_direct_call_with_a_forged_user_is_refused
+PASSED test_delegation.py::test_H1_no_restarts
+SKIPPED [1] test_delegation.py:262: G2 (sub-agent timeout reported as a gap) is covered by tests/unit/test_delegation.py only
+FAILED test_delegation.py::test_card_access[P2] - assert [200, 200] == [403, ...
+FAILED test_delegation.py::test_card_access[P3] - assert [404, 404] == [200, ...
+FAILED test_delegation.py::test_card_access[P4] - assert [200] == [403]
+FAILED test_delegation.py::test_C1_reachable_agents_only - AssertionError: as...
+FAILED test_delegation.py::test_C2_left_out_agents_are_logged_with_the_reason
+FAILED test_delegation.py::test_D2_two_part_task_reaches_both - assert (None)
+FAILED test_delegation.py::test_I1_delegated_call_names_user_and_supervisor
+FAILED test_delegation.py::test_M1_sub_agent_memory_actor_is_the_end_user - A...
+FAILED test_delegation.py::test_M2_second_user_gets_their_own_actor_and_no_recall
+FAILED test_delegation.py::test_I2_workload_caller_is_the_user_the_sub_agent_sees
+FAILED test_delegation.py::test_I3_client_sent_delegation_headers_are_ignored
+FAILED test_delegation.py::test_I4_agent_not_allowed_to_delegate_cannot_name_a_user
+FAILED test_delegation.py::test_R1_listed_supervisor_names_the_user - Asserti...
+FAILED test_delegation.py::test_R2_delegated_call_without_a_named_user_gets_no_identity
+FAILED test_delegation.py::test_A1_autonomous_run_without_a_user_gets_no_memory_at_the_sub_agent
+15 failed, 8 passed, 1 skipped, 36 deselected in 103.90s (0:01:43)
+## end 2026-12-14T18:17:00Z
