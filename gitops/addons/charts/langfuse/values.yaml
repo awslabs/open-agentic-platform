@@ -237,7 +237,9 @@ redis:
 # Credentials: none. The bucket is reached with EKS Pod Identity, so the web and
 # worker pods assume an IAM role and the chart holds no access keys at all. This
 # is why both Deployments now carry a serviceAccountName; they previously ran as
-# `default`, which Pod Identity cannot bind to.
+# `default`. Pod Identity could bind `default` too, but every pod in the
+# namespace shares it, so a dedicated ServiceAccount per Deployment keeps the S3
+# role to these two pods (least privilege).
 s3:
   # Bucket name. S3 bucket names are GLOBALLY unique across all AWS accounts, so
   # this MUST carry the resource prefix and cluster name or two events in one
@@ -249,10 +251,11 @@ s3:
   bucket: ""
   # Keep the bucket and its objects when the chart or the cluster is removed.
   #
-  # Default true, and deliberately so: S3 deletion is not recursive, so a
-  # Crossplane Bucket delete on a non-empty bucket fails and leaves the whole
-  # addon stuck in Deleting. Traces are also the one thing in this stack a user
-  # may want after the event ends.
+  # Default true, and deliberately so: S3 deletion is not recursive. With the
+  # delete policy, the ACK S3 controller's DeleteBucket fails on a non-empty
+  # bucket, the Bucket CR keeps its finalizer while the controller retries, and
+  # the whole addon stays stuck in Deleting. Traces are also the one thing in
+  # this stack a user may want after the event ends.
   #
   # Set false only for an ephemeral cluster, and empty the bucket FIRST, while the
   # Application is still healthy:

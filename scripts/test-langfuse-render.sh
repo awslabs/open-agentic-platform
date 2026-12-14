@@ -169,5 +169,129 @@ else:
 if [ "$POLICY_CHECK" = "OK" ]; then pass 'exactly the 5 actions langfuse 4.72.0 calls'
 else fail 'exactly the 5 actions langfuse 4.72.0 calls' "$POLICY_CHECK"; fi
 
+# --- wiring: the objects must point at each other -----------------------------
+#
+# The cases above pin names and guards. These pin what makes the feature work:
+# the bucket Langfuse is told to use is the bucket that is created and the one
+# the role grants, and each pod runs as the ServiceAccount its association binds.
+# A non-default release namespace is used so a namespace left at `default`
+# cannot pass by coincidence.
+
+printf 'wiring\n'
+
+WIRING_PY='
+import sys, yaml, json
+ns, cluster = sys.argv[1], sys.argv[2]
+docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+def kind(k): return [d for d in docs if d.get("kind") == k]
+res = []
+def check(name, ok, msg=""):
+    res.append(("PASS" if ok else "FAIL", name, msg))
+
+cms = [d for d in kind("ConfigMap") if d["metadata"]["name"] == "langfuse-config"]
+buckets = [d for d in kind("Bucket") if d["apiVersion"].startswith("s3.services.k8s.aws/")]
+roles = [d for d in kind("Role") if d["metadata"]["name"].endswith("-langfuse-s3-role")]
+pias = [d for d in kind("PodIdentityAssociation") if d["metadata"]["name"].endswith("-s3")]
+sas = {d["metadata"]["name"]: d for d in kind("ServiceAccount")}
+deps = {d["metadata"]["name"]: d for d in kind("Deployment")}
+if not (len(cms) == 1 and len(buckets) == 1 and len(roles) == 1):
+    print("FAIL\tobjects present\tconfigmaps=%d buckets=%d roles=%d" % (len(cms), len(buckets), len(roles)))
+    sys.exit(0)
+cm, b, role = cms[0], buckets[0], roles[0]
+
+name = b["spec"]["name"]
+cmb = cm["data"].get("LANGFUSE_S3_EVENT_UPLOAD_BUCKET")
+check("ConfigMap bucket == Bucket spec.name", cmb == name, "configmap=%r bucket=%r" % (cmb, name))
+check("Bucket metadata.name == spec.name", b["metadata"]["name"] == name, b["metadata"]["name"])
+check("Bucket metadata.namespace == release namespace",
+      b["metadata"].get("namespace") == ns, repr(b["metadata"].get("namespace")))
+
+pab = b["spec"].get("publicAccessBlock") or {}
+flags = ["blockPublicACLs", "blockPublicPolicy", "ignorePublicACLs", "restrictPublicBuckets"]
+check("all four publicAccessBlock flags true",
+      all(pab.get(f) is True for f in flags), json.dumps(pab))
+
+# Every Resource in the policy must be this bucket or its objects, and both
+# must appear: ListBucket on the bucket, object actions on bucket/*.
+want_b, want_o = "arn:aws:s3:::" + name, "arn:aws:s3:::" + name + "/*"
+seen, bad = set(), []
+for p in role["spec"]["forProvider"]["inlinePolicy"]:
+    for s in json.loads(p["policy"])["Statement"]:
+        r = s["Resource"]
+        for x in (r if isinstance(r, list) else [r]):
+            seen.add(x)
+            a = s["Action"]; a = a if isinstance(a, list) else [a]
+            exp = want_b if a == ["s3:ListBucket"] else want_o
+            if x != exp: bad.append("%s on %s" % (a, x))
+check("policy Resources are exactly this bucket and bucket/*",
+      not bad and seen == {want_b, want_o}, "unexpected: %s, seen: %s" % (bad, sorted(seen)))
+
+rname = role["metadata"]["name"]
+for dep in ("langfuse", "langfuse-worker"):
+    d = deps.get(dep)
+    if d is None:
+        check("%s: Deployment present" % dep, False, "missing"); continue
+    sa = d["spec"]["template"]["spec"].get("serviceAccountName")
+    m = [p for p in pias if p["spec"]["forProvider"].get("serviceAccount") == sa]
+    check("%s: runs as a dedicated SA, not default" % dep, sa not in (None, "default"), repr(sa))
+    check("%s: SA object exists in the release namespace" % dep,
+          sa in sas and sas[sa]["metadata"].get("namespace") == ns, repr(sa))
+    if len(m) != 1:
+        check("%s: exactly one PIA binds its SA" % dep, False,
+              "serviceAccountName=%r, PIA serviceAccounts=%r" % (sa, [p["spec"]["forProvider"].get("serviceAccount") for p in pias]))
+        continue
+    fp = m[0]["spec"]["forProvider"]
+    check("%s: PIA namespace == release namespace" % dep, fp.get("namespace") == ns, repr(fp.get("namespace")))
+    check("%s: PIA roleArnRef.name == Role name" % dep,
+          (fp.get("roleArnRef") or {}).get("name") == rname, "%r vs %r" % (fp.get("roleArnRef"), rname))
+    check("%s: PIA clusterName" % dep, fp.get("clusterName") == cluster, repr(fp.get("clusterName")))
+for st, n, msg in res:
+    print("\t".join([st, n, msg]))
+'
+
+wiring() { # wiring <label> <cluster> <args...>
+  local label="$1" cluster="$2"; shift 2
+  local out rc lines
+  out=$(base --namespace lf-ns --set clusterName="$cluster" "$@"); rc=$?
+  if [ $rc -ne 0 ]; then fail "$label: render" "$(printf '%s' "$out" | tail -1)"; return; fi
+  lines=$(printf '%s' "$out" | python3 -c "$WIRING_PY" lf-ns "$cluster" 2>&1) \
+    || { fail "$label: wiring check" "$lines"; return; }
+  [ -n "$lines" ] || { fail "$label: wiring check" 'no result'; return; }
+  while IFS=$'\t' read -r st n msg; do
+    if [ "$st" = PASS ]; then pass "$label: $n"; else fail "$label: $n" "$msg"; fi
+  done <<<"$lines"
+}
+
+wiring derived peeks-hub --set global.awsRegion=eu-west-1 --set global.resourcePrefix=peeks
+wiring adopted peeks-hub --set global.awsRegion=us-east-1 --set global.resourcePrefix=peeks \
+  --set s3.bucket=my-adopted-bucket
+
+# The pods must roll when the DERIVED bucket changes. clusterName feeds nothing
+# else in langfuse-config, so a checksum over the raw (empty) s3.bucket value
+# would not move here.
+cksum() {
+  base --set global.awsRegion=eu-west-1 --set global.resourcePrefix=peeks --set clusterName="$1" \
+    | python3 -c '
+import sys, yaml
+for d in yaml.safe_load_all(sys.stdin):
+    if d and d.get("kind") == "Deployment" and d["metadata"]["name"] == "langfuse-worker":
+        print(d["spec"]["template"]["metadata"]["annotations"]["checksum/config"])'
+}
+C1=$(cksum peeks-hub); C2=$(cksum peeks-hub2)
+if [ -n "$C1" ] && [ -n "$C2" ] && [ "$C1" != "$C2" ]; then pass 'checksum follows the derived bucket name'
+else fail 'checksum follows the derived bucket name' "peeks-hub=$C1 peeks-hub2=$C2"; fi
+
+# --- length boundary and the remaining reserved suffix ------------------------
+
+printf 'boundaries\n'
+B63="b$(printf 'a%.0s' $(seq 61))z"   # 63 characters
+B64="b$(printf 'a%.0s' $(seq 62))z"   # 64 characters
+# shellcheck disable=SC2086
+ok    '63-character bucket accepted'  "name: $B63"         $R $P $C --set s3.bucket="$B63"
+# shellcheck disable=SC2086
+guard '64-character bucket rejected'  'is not valid'       $R $P $C --set s3.bucket="$B64"
+# shellcheck disable=SC2086
+guard 'reserved --ol-s3'              'reserves for access points' $R $P $C --set s3.bucket=foo--ol-s3
+
 printf '\n%s failed case(s)\n' "$FAILED"
 exit "$FAILED"

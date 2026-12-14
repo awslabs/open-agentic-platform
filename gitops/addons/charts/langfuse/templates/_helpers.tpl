@@ -35,8 +35,9 @@ usual pairing is prefix "peeks" with cluster "peeks-hub" and the naive form
 yields "peeks-peeks-hub-langfuse-events".
 
 Caveat this cannot solve: uniqueness is only guaranteed within the account.
-Another AWS customer may already hold the name, in which case the Crossplane
-Bucket fails to create. That failure is loud, unlike silent sharing.
+Another AWS customer may already hold the name, in which case the ACK S3
+controller's CreateBucket fails and the Bucket never syncs. That failure is
+loud, unlike silent sharing.
 
 The naming rules are checked here rather than left to AWS, because a rejected
 name surfaces as a Bucket that never becomes Ready with the reason buried in a
@@ -126,9 +127,9 @@ ConfigMap carries the derived name, so that is what has to roll the pods: a
 change to resourcePrefix or clusterName changes the bucket while
 .Values.s3.bucket itself stays empty, and hashing the raw values would miss it.
 And .Values.s3.retainOnDelete appears in neither the ConfigMap nor the Secret —
-it only governs the Crossplane deletion policy — so including it would roll both
-pods for a change that cannot affect them, which is exactly the over-hashing
-this helper's scoping rule warns against.
+it only sets the ACK deletion-policy annotation on the Bucket — so including it
+would roll both pods for a change that cannot affect them, which is exactly the
+over-hashing this helper's scoping rule warns against.
 */}}
 {{- $inputs := dict
   "ingressHost"    (.Values.ingress).host
