@@ -34,9 +34,10 @@ image:
   # NOTE: this repository does not exist in the public registry yet -- it answers
   # NAME_UNKNOWN -- which is why agent_evaluation defaults to false in all three
   # environment overlays. 0.2.1-0.2.3 exist only in a private ECR used for
-  # testing. 0.3.0 adds the harness (#137, gate and report mode) and is not published
-  # anywhere yet; publishing it publicly is the outstanding handoff ("Ask 2").
-  tag: "0.3.0"
+  # testing. 0.3.0 adds the harness (#137, gate and report mode) and 0.3.1 splits an
+  # oversized rule group across sibling rules (#136). Neither is published
+  # anywhere yet; publishing them publicly is the outstanding handoff ("Ask 2").
+  tag: "0.3.1"
   pullPolicy: IfNotPresent
 
 replicaCount: 1
@@ -167,6 +168,13 @@ metrics:
 # contract (D4). The reconciler reports reaching it rather than letting Langfuse
 # 409 part-way through a pass.
 maxActiveRules: 50
+
+# Bytes one evaluation-rule request may carry. A rule lists every agent in its
+# group, so a group whose rule would be larger is split across sibling rules,
+# each of which counts against maxActiveRules. Langfuse 4.72.0 rejects a rule body
+# over 1,048,576 bytes with 413 (measured, issue #136); this is half of that,
+# about 3,000 agents per rule with the longest possible names. Must be 1..1048576.
+ruleBodyBudgetBytes: 524288
 
 grafana:
   enabled: true
