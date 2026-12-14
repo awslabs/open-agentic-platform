@@ -68,6 +68,25 @@ def test_binder_renders_least_privilege_rbac_and_hook():
     cm = of_kind(docs, "ConfigMap")[0]
     assert cm["data"]["bind-guardrails.py"].startswith('"""Binds the Bedrock guardrail')
 @needs_helm
+def test_binder_receives_each_profiles_guard_values_and_the_policy_keeps_the_pending_placeholder():
+    docs = render(CHART, *ON)
+    profiles = json.loads(next(e["value"] for e in of_kind(docs, "Job")[0]["spec"]["template"]["spec"]["containers"][0]["env"]
+                               if e["name"] == "GUARDRAIL_PROFILES"))
+    guards = _guards(docs)
+    for p in profiles:
+        entry = guards[p["policy"]]["spec"]["backend"]["ai"]["promptGuard"]["request"][0]
+        bg = entry["bedrockGuardrails"]
+        assert bg["identifier"] == bg["version"] == "pending"
+        assert bg["failureMode"] == p["guard"]["bedrockGuardrails"]["failureMode"]
+        assert bg["action"] == p["guard"]["bedrockGuardrails"]["action"]
+        assert entry["scope"] == p["guard"]["scope"]
+        assert entry["response"] == p["guard"]["response"]
+        assert "identifier" not in p["guard"]["bedrockGuardrails"]
+    out = render(CHART, *ON, "--set", "guardrails.profiles.standard.failureMode=FailOpen")
+    p = next(p for p in json.loads(next(e["value"] for e in of_kind(out, "Job")[0]["spec"]["template"]["spec"]["containers"][0]["env"]
+                                        if e["name"] == "GUARDRAIL_PROFILES")) if p["profile"] == "standard")
+    assert p["guard"]["bedrockGuardrails"]["failureMode"] == "FailOpen"
+@needs_helm
 def test_binder_names_match_the_guardrails_crossplane_creates():
     gw = render(CHART, *ON)
     profiles = json.loads(next(e["value"] for e in of_kind(gw, "Job")[0]["spec"]["template"]["spec"]["containers"][0]["env"]
@@ -82,23 +101,28 @@ def test_registry_ignores_the_bound_fields_and_keeps_the_default_sync_policy():
     entry = yaml.safe_load((ROOT / "gitops/addons/registry/gateway.yaml").read_text())["agent-gateway"]
     defaults = yaml.safe_load((ROOT / "gitops/addons/registry/_defaults.yaml").read_text())["syncPolicy"]
     ignored = [r for r in entry["ignoreDifferences"] if r["kind"] == "AgentgatewayPolicy"]
-    assert ignored[0]["jsonPointers"] == [
-        "/spec/backend/ai/promptGuard/request/0/bedrockGuardrails/identifier",
-        "/spec/backend/ai/promptGuard/request/0/bedrockGuardrails/version",
-    ]
+    # The binder owns the whole list. Pointers on the two fields inside the list item did not
+    # work (D-6): Argo CD wrote the whole live item back.
+    assert ignored[0]["jsonPointers"] == ["/spec/backend/ai/promptGuard/request"]
+    assert "jqPathExpressions" not in ignored[0]
     sync = entry["syncPolicy"]
     assert "RespectIgnoreDifferences=true" in sync["syncOptions"]
     stripped = dict(sync, syncOptions=[o for o in sync["syncOptions"] if o != "RespectIgnoreDifferences=true"])
     assert stripped == defaults
 # The binder script, with a fake Kubernetes API.
-PROFILE = {"profile": "standard", "guardrail": "c1-standard", "policy": "llm-standard-guard"}
+GUARD = {"bedrockGuardrails": {"region": "us-west-2", "failureMode": "FailClosed", "action": "Reject",
+                               "policies": {"auth": {"aws": {}}}},
+         "scope": ["Messages", "ToolOutput"], "response": {"message": "blocked", "statusCode": 403}}
+PROFILE = {"profile": "standard", "guardrail": "c1-standard", "policy": "llm-standard-guard", "guard": GUARD}
 def _obj(ready=True, synced=True, **at):
     conds = [{"type": "Ready", "status": "True" if ready else "False"},
              {"type": "Synced", "status": "True" if synced else "False"}]
     return {"status": {"conditions": conds, "atProvider": at}}
-def _policy(identifier="pending", version="pending"):
-    return {"spec": {"backend": {"ai": {"promptGuard": {"request": [
-        {"bedrockGuardrails": {"identifier": identifier, "version": version, "failureMode": "FailClosed"}}]}}}}}
+def _policy(identifier="pending", version="pending", **over):
+    bg = dict(GUARD["bedrockGuardrails"], identifier=identifier, version=version)
+    item = dict(GUARD, bedrockGuardrails=bg)
+    item.update(over)
+    return {"spec": {"backend": {"ai": {"promptGuard": {"request": [item]}}}}}
 class FakeKube:
     def __init__(self, guardrail=None, version=None, policy=None):
         self.g, self.v, self.p = guardrail, version, policy
@@ -115,19 +139,33 @@ def _ready_kube(policy=None):
     version = _obj(version="3", description="standard catalog revision 1")
     version["spec"] = {"forProvider": {"description": "standard catalog revision 1"}}
     return FakeKube(_obj(guardrailId="abc123"), version, policy or _policy())
-def test_bind_patches_the_right_policy_with_the_id_and_version():
+def test_bind_replaces_the_whole_item_after_testing_the_old_one():
     kube = _ready_kube()
+    old = kube.p["spec"]["backend"]["ai"]["promptGuard"]["request"][0]
     ok, _ = b.bind(kube, PROFILE)
     assert ok
     name, ops = kube.patches[0]
     assert name == "llm-standard-guard"
-    base = "/spec/backend/ai/promptGuard/request/0/bedrockGuardrails"
-    assert ops == [
-        {"op": "test", "path": f"{base}/identifier", "value": "pending"},
-        {"op": "test", "path": f"{base}/version", "value": "pending"},
-        {"op": "replace", "path": f"{base}/identifier", "value": "abc123"},
-        {"op": "replace", "path": f"{base}/version", "value": "3"},
-    ]
+    path = "/spec/backend/ai/promptGuard/request/0"
+    wanted = json.loads(json.dumps(GUARD))
+    wanted["bedrockGuardrails"].update(identifier="abc123", version="3")
+    assert ops == [{"op": "test", "path": path, "value": old}, {"op": "replace", "path": path, "value": wanted}]
+def test_a_changed_scope_in_git_reaches_a_bound_policy():
+    kube = _ready_kube(_policy("abc123", "3", scope=["Messages"]))
+    assert b.bind(kube, PROFILE) == (True, "")
+    op = kube.patches[0][1][1]
+    assert op["value"]["scope"] == ["Messages", "ToolOutput"]
+    assert op["value"]["bedrockGuardrails"]["identifier"] == "abc123"
+def test_a_changed_failure_mode_in_git_reaches_a_bound_policy():
+    kube = _ready_kube(_policy("abc123", "3"))
+    kube.p["spec"]["backend"]["ai"]["promptGuard"]["request"][0]["bedrockGuardrails"]["failureMode"] = "FailOpen"
+    assert b.bind(kube, PROFILE) == (True, "")
+    assert kube.patches[0][1][1]["value"]["bedrockGuardrails"]["failureMode"] == "FailClosed"
+def test_defaults_added_by_the_api_do_not_cause_a_patch():
+    kube = _ready_kube(_policy("abc123", "3"))
+    kube.p["spec"]["backend"]["ai"]["promptGuard"]["request"][0]["bedrockGuardrails"]["extra"] = "default"
+    assert b.bind(kube, PROFILE) == (True, "")
+    assert kube.patches == []
 def test_bind_leaves_an_up_to_date_policy_alone():
     kube = _ready_kube(_policy("abc123", "3"))
     assert b.bind(kube, PROFILE) == (True, "")

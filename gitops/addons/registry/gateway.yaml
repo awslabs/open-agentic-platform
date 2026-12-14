@@ -141,9 +141,14 @@ agent-gateway:
   path: 'gitops/addons/charts/agent-gateway'
   # Same syncPolicy as _defaults.yaml plus RespectIgnoreDifferences. An entry's syncPolicy
   # replaces the default wholesale, so the default is repeated here, and a test fails if the
-  # two drift apart. RespectIgnoreDifferences makes a sync leave the guardrail ID and version
-  # alone, which the guardrail-binder Job writes into the prompt guard policies after
-  # Crossplane creates the guardrails (templates/guardrail-binder.yaml).
+  # two drift apart. RespectIgnoreDifferences makes a sync leave the prompt guard list alone.
+  # The guardrail-binder Job owns it (templates/guardrail-binder.yaml): it writes the guardrail
+  # ID and version after Crossplane creates the guardrails, and the scope, action and failure
+  # mode from the chart values. Ignoring only the two fields by JSON pointer did not work in
+  # live pass 1: Argo CD wrote the whole live list item back, so a change in Git never
+  # arrived. The pointer below has no list index, so it covers the whole list.
+  # Application-level ignoreDifferences is read by the EKS Capability for Argo CD, so no
+  # argocd-cm setting is needed.
   syncPolicy:
     automated:
       selfHeal: true
@@ -163,8 +168,7 @@ agent-gateway:
     - group: agentgateway.dev
       kind: AgentgatewayPolicy
       jsonPointers:
-        - /spec/backend/ai/promptGuard/request/0/bedrockGuardrails/identifier
-        - /spec/backend/ai/promptGuard/request/0/bedrockGuardrails/version
+        - /spec/backend/ai/promptGuard/request
   annotationsAppSet:
     argocd.argoproj.io/sync-wave: '9'
   selector:
@@ -186,6 +190,13 @@ agent-gateway:
     # oam-agent-components' guardrails.enabled (registry/agentcore.yaml).
     guardrails:
       enabled: '{{ if and (eq (index .metadata.labels "enable_agent_guardrails") "true") (eq (index .metadata.labels "enable_agent_gateway") "true") (eq (index .metadata.labels "enable_agent_core") "true") }}true{{ else }}false{{ end }}'
+      # AMP rules: once per fleet, on the control-plane cluster (it owns the Crossplane
+      # Workspace). Every series carries the cluster label, so one rule set covers spokes.
+      amp:
+        rules:
+          enabled: '{{ if eq (index .metadata.labels "environment") "control-plane" }}true{{ else }}false{{ end }}'
+        resourcePrefix: '{{ default "" (index .metadata.annotations "resource_prefix") }}'
+        workspaceRefName: '{{ if index .metadata.annotations "resource_prefix" }}{{ index .metadata.annotations "resource_prefix" }}-amp{{ end }}'
     ingress:
       enabled: true
       host: '{{index .metadata.annotations "ingress_domain_name"}}'

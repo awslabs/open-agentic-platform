@@ -3,15 +3,18 @@
 Runs as a PostSync hook Job and as a CronJob in the agent-gateway release namespace. For
 each profile it waits until the Crossplane Guardrail and GuardrailVersion are Ready and in
 sync, reads the guardrail ID (status.atProvider.guardrailId) and the version number
-(status.atProvider.version), and writes them into that profile's AgentgatewayPolicy with a
-JSON patch that tests the old values first, so a concurrent change fails the patch instead
+(status.atProvider.version), and writes the whole prompt guard item (those two values plus
+scope, action, failureMode, region and response from the chart values) into that profile's
+AgentgatewayPolicy with a
+JSON patch that tests the old item first, so a concurrent change fails the patch instead
 of being overwritten.
 
 Rules:
 - Nothing is written until both objects are Ready and Synced and the version was made from
   the current spec (its observed description equals the desired one). A version left over
   from an earlier catalog revision is not bound.
-- A policy already holding the right values is left alone.
+- A policy already holding the right item is left alone. A changed value in the chart reaches
+  the policy here, because Argo CD ignores promptGuard.request.
 - Any failure leaves the policies as they are and, after the deadline, exits non-zero.
 - Log lines carry profile names and version numbers only. The Job handles no request data.
 """
@@ -120,8 +123,24 @@ def _guard_index(policy: dict) -> int:
         if isinstance(entry, dict) and "bedrockGuardrails" in entry:
             return i
     raise BindError("policy has no bedrockGuardrails request guard")
+def _covers(current, wanted) -> bool:
+    """True when every value in wanted is present in current. Defaults the API adds to
+    current do not count as a difference."""
+    if isinstance(wanted, dict):
+        return isinstance(current, dict) and all(k in current and _covers(current[k], v) for k, v in wanted.items())
+    if isinstance(wanted, list):
+        return isinstance(current, list) and len(current) == len(wanted) and all(
+            _covers(c, w) for c, w in zip(current, wanted))
+    return current == wanted
+def desired_item(profile: dict, guardrail_id: str, number: str) -> dict:
+    """The whole prompt guard item: the chart values for the profile plus the bound ID and
+    version. Argo CD ignores promptGuard.request, so this Job owns the item."""
+    item = json.loads(json.dumps(profile.get("guard") or {}))
+    item.setdefault("bedrockGuardrails", {}).update({"identifier": guardrail_id, "version": number})
+    return item
 def bind(kube, profile: dict):
-    """Write the ID and version into the profile's policy. True when bound."""
+    """Write the guard item (values from the chart plus the ID and version) into the
+    profile's policy. True when bound."""
     values, reason = resolve(kube, profile["guardrail"])
     if values is None:
         return False, reason
@@ -129,16 +148,15 @@ def bind(kube, profile: dict):
     if policy is None:
         return False, f"policy {profile['policy']} not found"
     index = _guard_index(policy)
-    current = policy["spec"]["backend"]["ai"]["promptGuard"]["request"][index]["bedrockGuardrails"]
+    current = policy["spec"]["backend"]["ai"]["promptGuard"]["request"][index]
     guardrail_id, number = values
-    if current.get("identifier") == guardrail_id and current.get("version") == number:
+    wanted = desired_item(profile, guardrail_id, number)
+    if _covers(current, wanted):
         return True, ""
-    base = f"/spec/backend/ai/promptGuard/request/{index}/bedrockGuardrails"
+    path = f"/spec/backend/ai/promptGuard/request/{index}"
     ops = [
-        {"op": "test", "path": f"{base}/identifier", "value": current.get("identifier")},
-        {"op": "test", "path": f"{base}/version", "value": current.get("version")},
-        {"op": "replace", "path": f"{base}/identifier", "value": guardrail_id},
-        {"op": "replace", "path": f"{base}/version", "value": number},
+        {"op": "test", "path": path, "value": current},
+        {"op": "replace", "path": path, "value": wanted},
     ]
     kube.patch_policy(profile["policy"], ops)
     log(f"bound profile {profile['profile']} to guardrail version {number}")

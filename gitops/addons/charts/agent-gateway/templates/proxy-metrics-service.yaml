@@ -1,8 +1,10 @@
 {{- /*
-Metrics Service for the gateway proxy: ClusterIP, discovered by the platform's AMP scraper
-through the prometheus.io/scrape annotations, like agent-evaluation's
-(gitops/addons/charts/agent-evaluation/templates/50-metrics-service.yaml). Nothing scraped the
-gateway before, so the guardrail counter agentgateway_guardrail_checks_total was not collected.
+Metrics Service for the gateway proxy: a stable in-cluster name and port for the proxy's /metrics.
+It carries no prometheus.io/* annotations on purpose. The proxy pods already carry them (set by
+the agentgateway controller: port 15020, path /metrics), and the platform AMP scraper job
+kubernetes-pods scrapes them, so the guardrail counter agentgateway_guardrail_checks_total is
+collected once. Annotating this Service as well made the job kubernetes-service-endpoints scrape
+the same proxy again and every sum over the counters counted each event twice.
 Rendered only when guardrails.enabled is "true".
 ClusterIP and nothing else on purpose. No NodePort, no LoadBalancer and no Ingress: the proxy's
 /metrics is only ever read from inside the cluster. The proxy's own LoadBalancer Service (made
@@ -17,11 +19,6 @@ metadata:
   namespace: {{ $g.proxy.namespace }}
   labels:
     app.kubernetes.io/managed-by: agent-gateway
-  annotations:
-    prometheus.io/scrape: "true"
-    prometheus.io/port: {{ $g.metrics.port | quote }}
-    prometheus.io/path: /metrics
-    prometheus.io/scheme: http
 spec:
   type: ClusterIP
   selector:

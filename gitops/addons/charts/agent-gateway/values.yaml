@@ -100,6 +100,11 @@ workloadIdentity:
 #
 # Disable on clusters that use backend.auth.oauthTokenExchange instead, which
 # gives tools a reduced-scope token rather than the caller's original one.
+#
+# Guardrails note: this is also why the agent token reaches Bifrost on the /llm
+# routes. Accepted while Bifrost runs is_vk_mandatory: false. Revisit when Bifrost
+# sets is_vk_mandatory: true: the /llm routes must then stop forwarding the agent
+# token and send the per-workload virtual key.
 credentialPassthrough:
   enabled: true
 
@@ -221,12 +226,24 @@ guardrails:
       action: Reject
       failureMode: FailClosed
       scope: [Messages, ToolOutput]
-  # Scrape target for the gateway proxy's own metrics (templates/proxy-metrics-service.yaml).
+  # Gateway proxy's own metrics. Scraped once, from the proxy pods' prometheus.io annotations
+  # (templates/proxy-metrics-service.yaml adds no scrape annotations of its own).
   # 15020 is the proxy's default stats address in v1.7.0 (config.rs, STATS_ADDR), path
   # /metrics. The guardrail counter is agentgateway_guardrail_checks_total with labels
   # phase (Request or Response) and action (Allow, FailOpen, Audit, Mask, Reject). It has no
   # profile or agent label, so per-agent outcomes come from agentgateway_requests_total with the
   # agent label below.
+  # Rules in Amazon Managed Prometheus (templates/guardrail-amp-rules.yaml). Off by default.
+  # Turn on once per fleet, on the cluster that owns the Crossplane AMP Workspace. The
+  # registry does this for the control-plane cluster. The group interval stays 30s, the
+  # scraper interval, because the alerts use a 5 minute rate window and a 5 minute `for`.
+  amp:
+    rules:
+      enabled: false
+    # Prefix of the AMP rule namespace name, the platform resource_prefix.
+    resourcePrefix: ""
+    # Name of the Crossplane Workspace object, <resourcePrefix>-amp on the platform.
+    workspaceRefName: ""
   metrics:
     port: 15020
     # Request metrics label that names the calling agent (templates/guardrail-metrics-attributes.yaml).

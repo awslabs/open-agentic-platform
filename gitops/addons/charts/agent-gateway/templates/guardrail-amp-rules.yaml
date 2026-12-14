@@ -1,0 +1,45 @@
+{{- /*
+The guardrail recording rules and alerts, evaluated by Amazon Managed Prometheus. Same mechanism
+as the platform's own rules (appmod-blueprints observability-aws, templates/amp-recording-rules.yaml
+and amp-alerting-rules.yaml): a Crossplane RuleGroupNamespace that references the workspace by
+name. The groups come from the same named template as the PrometheusRule
+(agent-gateway.guardrailRuleGroups), so both rule objects hold identical text.
+Why this exists: the proxy metrics reach AMP through the platform scraper, and nothing else
+evaluates a PrometheusRule there, so the oap_agent_guardrail_* series and the alerts never
+existed in AMP (live pass 1, D-2).
+Render it once per fleet, on the cluster that owns the Crossplane Workspace (the hub). Every
+series carries the cluster label, so one rule set covers the hub and every spoke. The info
+series constants (failure mode, catalog revision) come from this cluster's values and apply
+fleet-wide. A PrometheusRule can still render on the same cluster: nothing evaluates it
+there, so it is harmless.
+Gated on guardrails.enabled, guardrails.amp.rules.enabled and the Crossplane AMP API, so a
+cluster without the provider still renders the rest of the chart.
+*/ -}}
+{{- if and (eq (toString .Values.guardrails.enabled) "true") .Values.guardrails.amp.rules.enabled (.Capabilities.APIVersions.Has "amp.aws.upbound.io/v1beta1/RuleGroupNamespace") }}
+{{- include "agent-gateway.guardrailsValidate" . }}
+{{- $amp := .Values.guardrails.amp }}
+{{- if not $amp.resourcePrefix }}
+{{-   fail "agent-gateway: guardrails.amp.resourcePrefix must be set when guardrails.amp.rules.enabled is true" }}
+{{- end }}
+{{- if not $amp.workspaceRefName }}
+{{-   fail "agent-gateway: guardrails.amp.workspaceRefName must be set when guardrails.amp.rules.enabled is true" }}
+{{- end }}
+apiVersion: amp.aws.upbound.io/v1beta1
+kind: RuleGroupNamespace
+metadata:
+  name: {{ $amp.resourcePrefix }}-oap-agent-guardrails
+  annotations:
+    crossplane.io/external-name: {{ $amp.resourcePrefix }}-oap-agent-guardrails
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  providerConfigRef:
+    name: default
+  forProvider:
+    region: {{ .Values.global.awsRegion }}
+    workspaceIdRef:
+      name: {{ $amp.workspaceRefName }}
+    data: |
+      groups:
+        {{- include "agent-gateway.guardrailRuleGroups" . | trim | nindent 8 }}
+{{- end }}
