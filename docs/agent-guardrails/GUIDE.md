@@ -170,7 +170,7 @@ cluster name come from cluster-secret annotations):
 | The `llm` AI backend (custom provider, `Completions`, aimed at Bifrost), one `HTTPRoute` and access policy per profile, one `promptGuard` policy per profile | `agent-gateway` |
 | The guardrail binder: a PostSync Job and a repair CronJob that write each guardrail's generated ID and version into its policy. Its image is pinned by digest | `agent-gateway` |
 | An `AgentgatewayPolicy` that adds the `agent` label to the proxy's request metrics | `agent-gateway` |
-| A ClusterIP metrics Service for the proxy, scraped on port 15020 | `agent-gateway` |
+| A ClusterIP metrics Service for the proxy (the proxy pods are scraped once on port 15020 through their own annotations) | `agent-gateway` |
 
 The policies render with the identifier `pending`, which fails closed. Until the binder has
 run, every request on a profile is refused. Check the binder Job if you see that.
@@ -269,7 +269,7 @@ account until the `Guardrail` objects are deleted.
 | 503 on every request | `identifier: pending` means the binder has not run. Check the `guardrail-binder` Job in the namespace the `agent-gateway` app installs to and the `Guardrail` status. Otherwise check Bedrock throttling and the gateway logs |
 | The agent is rejected at admission with a flag message | `agent_guardrails` is not on for this cluster. See section 3.1 |
 | The agent is rejected as below the minimum | raise `profile` to the namespace minimum named in the message |
-| No per-agent series | check that the metrics attribute policy rendered and is accepted, that the proxy metrics Service has targets, and that the agent calls with a ServiceAccount token (other callers read `other`) |
-| `agentgateway-proxy-metrics` has no targets | the metrics Service selects the proxy pods by the Gateway name. Check the labels on the proxy pod |
+| No per-agent series | check that the metrics attribute policy rendered and is accepted, that the proxy pods are scraped (job `kubernetes-pods`), and that the agent calls with a ServiceAccount token (other callers read `other`) |
+| The proxy pods have no scrape target | the controller sets `prometheus.io/scrape`, `port` and `path` on the proxy pods. Check those annotations on the pod. The `agentgateway-proxy-metrics` Service is not scraped and must not carry scrape annotations, or every counter counts twice |
 | A prompt is refused with 403 although it looks harmless | the `PROMPT_ATTACK` filter scores some wording as an attack, for example a prompt that starts "Repeat this text exactly:". Reword it. Use other wording when you test masking |
 | No completion lines in the Bifrost pod log | Bifrost v1.5.0 writes none. Read its request log through the `/api/logs` endpoint with the admin credential |

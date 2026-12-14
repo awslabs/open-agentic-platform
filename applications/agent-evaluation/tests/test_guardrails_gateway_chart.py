@@ -210,9 +210,10 @@ def test_flag_on_renders_a_cluster_ip_metrics_service():
     [svc] = _metrics_service(render(CHART, *ON))
     assert svc["metadata"]["namespace"] == "agentgateway-system"
     assert svc["spec"]["type"] == "ClusterIP"
-    ann = svc["metadata"]["annotations"]
-    assert ann["prometheus.io/scrape"] == "true" and ann["prometheus.io/port"] == "15020"
-    assert ann["prometheus.io/path"] == "/metrics"
+    # D-5: the proxy pods carry the scrape annotations, so the Service must not, or the
+    # same proxy is scraped twice.
+    ann = svc["metadata"].get("annotations") or {}
+    assert not [k for k in ann if k.startswith("prometheus.io/")]
     assert svc["spec"]["selector"] == {
         "app.kubernetes.io/name": "agentgateway-proxy",
         "app.kubernetes.io/instance": "agentgateway-proxy",

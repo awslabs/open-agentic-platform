@@ -151,5 +151,5 @@ guardrails.alerts.deliberateFailOpen and the list is not empty. Otherwise it is 
             description: >-
               The gateway handles /llm requests, but none has returned 200. Usual causes: the
               guard fails on every request (see GuardrailFailClosedRefusals), the model path is
-              down, or the proxy metrics are not scraped (the agentgateway-proxy-metrics Service).
+              down, or the proxy metrics are not scraped (the prometheus.io annotations on the proxy pods).
 {{- end }}

@@ -2,7 +2,7 @@
 # D8). Single source: templates/guardrail-prometheusrule.yaml embeds this file, and the rule
 # tests run it with promtool.
 #
-# Inputs, scraped from the gateway proxy (templates/proxy-metrics-service.yaml) into the same AMP
+# Inputs, scraped once from the gateway proxy pods (their prometheus.io annotations, job kubernetes-pods) into the same AMP
 # workspace with a `cluster` label:
 #   agentgateway_requests_total{route,status,reason,agent}
 #       one count per request. `route` is <namespace>/llm-<profile> on the model routes. `agent` is

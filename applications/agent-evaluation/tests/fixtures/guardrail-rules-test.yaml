@@ -135,7 +135,7 @@ tests:
               cluster: c1
             exp_annotations:
               summary: "Guardrail data on cluster c1 has not refreshed for over 30 minutes while requests arrive."
-              description: "The gateway handles /llm requests, but none has returned 200. Usual causes: the guard fails on every request (see GuardrailFailClosedRefusals), the model path is down, or the proxy metrics are not scraped (the agentgateway-proxy-metrics Service)."
+              description: "The gateway handles /llm requests, but none has returned 200. Usual causes: the guard fails on every request (see GuardrailFailClosedRefusals), the model path is down, or the proxy metrics are not scraped (the prometheus.io annotations on the proxy pods)."
   # Latency comes from the gateway's request duration on the /llm routes only.
   - interval: 1m
     input_series:
