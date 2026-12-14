@@ -51,10 +51,3 @@ agentAccess:
 guardrailAccess:
   observe:
     agents: [gr-test/gr-granted]
-# TEMPORARY, test branch only (live pass 2, D-6 cycle 3 proof): add SystemPrompt to the standard
-# scope to prove the binder applies a Git change with the bound id and version intact.
-# Reverted right after the check.
-guardrails:
-  profiles:
-    standard:
-      scope: [SystemPrompt, Messages, ToolOutput]
