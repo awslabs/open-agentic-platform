@@ -141,9 +141,13 @@ agent-gateway:
   path: 'gitops/addons/charts/agent-gateway'
   # Same syncPolicy as _defaults.yaml plus RespectIgnoreDifferences. An entry's syncPolicy
   # replaces the default wholesale, so the default is repeated here, and a test fails if the
-  # two drift apart. RespectIgnoreDifferences makes a sync leave the guardrail ID and version
-  # alone, which the guardrail-binder Job writes into the prompt guard policies after
-  # Crossplane creates the guardrails (templates/guardrail-binder.yaml).
+  # two drift apart. RespectIgnoreDifferences makes a sync leave the prompt guard list of the
+  # guard policies alone, so a sync never writes the "pending" placeholder over a bound ID.
+  # The guardrail-binder Job (templates/guardrail-binder.yaml) owns that list: after every
+  # sync, and from its CronJob, it writes each profile's guard item from chart values plus
+  # the real guardrail ID and version, so a Git change to failureMode, action or scope still
+  # reaches the live policy within one sync. `argocd app diff` shows no differences inside
+  # the list.
   syncPolicy:
     automated:
       selfHeal: true
@@ -162,12 +166,15 @@ agent-gateway:
   ignoreDifferences:
     - group: agentgateway.dev
       kind: AgentgatewayPolicy
-      # Only the two fields the binder writes. The paths name no list index (the index form
-      # did not stop Argo CD writing back the whole live item in live pass 1). Argo CD reads
-      # Application-level ignoreDifferences in the EKS Capability, so no argocd-cm is needed.
-      jqPathExpressions:
-        - .spec.backend.ai.promptGuard.request[].bedrockGuardrails.identifier
-        - .spec.backend.ai.promptGuard.request[].bedrockGuardrails.version
+      # The whole list, not the two bound fields. promptGuard.request is an atomic list, and
+      # with RespectIgnoreDifferences Argo CD copies the whole live list into the desired
+      # object when any field inside it is ignored (argoproj/argo-cd #27480, #25284, #11876).
+      # Live, ignoring only identifier and version (by JQ path, with or without a list index)
+      # or by field manager kept every Git change off the policy. Only the llm-<profile>-guard
+      # policies have promptGuard, so the pointer matches nothing else in this app. Argo CD
+      # reads Application-level ignoreDifferences in the EKS Capability, so no argocd-cm.
+      jsonPointers:
+        - /spec/backend/ai/promptGuard/request
   annotationsAppSet:
     argocd.argoproj.io/sync-wave: '9'
   selector:

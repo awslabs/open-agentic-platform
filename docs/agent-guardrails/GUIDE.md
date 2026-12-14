@@ -144,6 +144,14 @@ The platform maintainers own the contents. A `GuardrailVersion` is an immutable 
 raise `catalogRevision` in the same change as any edit to a profile. Crossplane then cuts a
 new version and the binder writes it into the gateway policy.
 
+A change to a profile's `action`, `failureMode` or `scope` in the `agent-gateway` values is
+applied by the binder within one sync. Argo CD ignores the `promptGuard.request` list of the
+guard policies, because it is an atomic list that Argo CD would otherwise reset to the live
+value, so `argocd app diff` and the app's sync status do not show differences inside it. To
+check a change, read the live policy (`kubectl -n agentgateway-system get agentgatewaypolicy
+llm-<profile>-guard -o yaml`) and the `guardrail-binder` Job log. If the binder cannot write,
+the Job fails and its log names the policy.
+
 `oam-agent-components` takes `global.guardrails.defaultProfile` and `global.guardrails.order`
 (the same values as the gateway) and `global.guardrails.requiredNamespaces`
 (`team-payments=strict\,team-b=standard`, with the comma escaped when set with
@@ -168,7 +176,7 @@ cluster name come from cluster-secret annotations):
 | `Guardrail` and `GuardrailVersion` per profile, tagged with the cluster | `crossplane-agentcore` |
 | IAM role and Pod Identity association for the gateway proxy ServiceAccount, allowing only `bedrock:ApplyGuardrail` on `guardrail/*` in the account and Region with a cluster tag condition, plus the cross-Region guardrail profile | `agent-gateway` |
 | The `llm` AI backend (custom provider, `Completions`, aimed at Bifrost), one `HTTPRoute` and access policy per profile, one `promptGuard` policy per profile | `agent-gateway` |
-| The guardrail binder: a PostSync Job and a repair CronJob that write each guardrail's generated ID and version into its policy. Its image is pinned by digest | `agent-gateway` |
+| The guardrail binder: a PostSync Job and a repair CronJob that write each profile's guard item (from chart values) with the guardrail's generated ID and version into its policy. Its image is pinned by digest | `agent-gateway` |
 | An `AgentgatewayPolicy` that adds the `agent` label to the proxy's request metrics | `agent-gateway` |
 | A ClusterIP metrics Service for the proxy (the proxy pods are scraped once on port 15020 through their own annotations) | `agent-gateway` |
 
