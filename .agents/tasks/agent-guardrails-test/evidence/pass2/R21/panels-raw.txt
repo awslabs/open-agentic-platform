@@ -1,0 +1,15 @@
+datasources (prometheus): [('Prometheus', 'prometheus', True)]
+variables: {'datasource': ('datasource', 'prometheus'), 'cluster': ('query', 'label_values(oap_agent_guardrail_info, cluster)'), 'namespace': ('query', 'label_values(oap_agent_guardrail_requests_total{cluster=~"$cluster"}, namespace)'), 'agent': ('query', 'label_values(oap_agent_guardrail_requests_total{cluster=~"$cluster",namespace=~"$namespace"}, agent)'), 'profile': ('query', 'label_values(oap_agent_guardrail_info{cluster=~"$cluster"}, profile)')}
+[row] Outcomes
+panel 1: Outcomes by profile | type timeseries | A: series=5 points=320 sample=[{'outcome': 'allowed', 'profile': 'gr-failopen-test'}, {'outcome': 'allowed', 'profile': 'gr-scope-test'}, {'outcome': 'allowed', 'profile': 'standard'}, {'outcome': 'blocked', 'profile': 'standard'}]
+panel 2: Blocked by agent | type timeseries | A: series=1 points=34 sample=[{'agent': 'gr-p2', 'namespace': 'gr-pass2'}]
+[row] Guard failures
+panel 3: error_blocked | type timeseries | A: series=1 points=34 sample=[{'profile': 'gr-failclosed-test'}]; B: series=1 points=34 sample=[{}]
+panel 4: Findings by action | type timeseries | A: series=1 points=34 sample=[{'action': 'Reject'}]
+[row] Latency and configuration
+panel 5: Request latency p50 and p99 | type timeseries | A: series=4 points=286 sample=[{'profile': 'gr-failclosed-test'}, {'profile': 'gr-failopen-test'}, {'profile': 'gr-scope-test'}, {'profile': 'standard'}]; B: series=4 points=286 sample=[{'profile': 'gr-failclosed-test'}, {'profile': 'gr-failopen-test'}, {'profile': 'gr-scope-test'}, {'profile': 'standard'}]
+panel 6: Configuration in use | type table | A: series=1 points=109 sample=[{'cluster': 'oap-dev', 'failure_mode': 'FailClosed', 'profile': 'standard'}]
+[row] Freshness
+panel 7: Seconds since the last guard decision | type stat | A: series=1 points=1 sample=[{}]
+panel 8: Per-agent redacted and reported | type text | 
+panel 9: Guard failures per minute | type stat | A: series=1 points=34 sample=[{}]

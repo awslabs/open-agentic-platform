@@ -1,0 +1,20 @@
+## 2026-12-14T15:54:38Z sum by (cluster,action) (increase(agentgateway_guardrail_checks_total[20m]))
+{'action': 'Allow', 'cluster': 'hub'} 25.589702380952378
+{'action': 'Allow', 'cluster': 'oap-dev'} 25.64102564102564
+{'action': 'FailOpen', 'cluster': 'oap-dev'} 0
+{'action': 'Reject', 'cluster': 'oap-dev'} 0
+## 2026-12-14T15:54:39Z sum by (cluster,outcome) (increase(oap_agent_guardrail_requests_total{namespace="gr-pass2",profile="standard"}[20m]))
+{'cluster': 'hub', 'outcome': 'allowed'} 26
+{'cluster': 'oap-dev', 'outcome': 'allowed'} 25.505315315315315
+{'cluster': 'oap-dev', 'outcome': 'blocked'} 0
+## 2026-12-14T15:54:41Z sum by (cluster) (oap_agent_guardrail_requests_total{namespace="gr-pass2",profile="standard",outcome="allowed"})
+{'cluster': 'hub'} 26
+{'cluster': 'oap-dev'} 30
+## 2026-12-14T15:54:42Z histogram_quantile(0.5, sum by (cluster,le) (increase(oap_agent_guardrail_latency_seconds_bucket{profile="standard"}[20m])))
+{'cluster': 'hub'} 0.8982843137254901
+{'cluster': 'oap-dev'} 0.890625
+## 2026-12-14T15:54:44Z histogram_quantile(0.99, sum by (cluster,le) (increase(oap_agent_guardrail_latency_seconds_bucket{profile="standard"}[20m])))
+{'cluster': 'hub'} 2.4597107438016526
+{'cluster': 'oap-dev'} 2.458333333333333
+## 2026-12-14T15:54:45Z ALERTS{component="agent-guardrails"}
+(no series)

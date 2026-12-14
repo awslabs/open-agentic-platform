@@ -1,0 +1,17 @@
+## 2026-12-14T15:04:47Z sum by (job,route,status,reason) (agentgateway_requests_total{agent="system:serviceaccount:gr-pass2:gr-p2"})
+{'job': 'kubernetes-pods', 'reason': 'Guardrail', 'route': 'agentgateway-system/llm-standard', 'status': '403'} 1
+{'job': 'kubernetes-pods', 'reason': 'Internal', 'route': 'agentgateway-system/llm-gr-failclosed-test', 'status': '503'} 2
+{'job': 'kubernetes-pods', 'reason': 'Upstream', 'route': 'agentgateway-system/llm-gr-failopen-test', 'status': '200'} 2
+{'job': 'kubernetes-pods', 'reason': 'Upstream', 'route': 'agentgateway-system/llm-standard', 'status': '200'} 3
+## 2026-12-14T15:04:49Z oap_agent_guardrail_requests_total{agent="system:serviceaccount:gr-pass2:gr-p2"}
+(no series)
+## 2026-12-14T15:04:50Z oap_agent_guardrail_info
+{'__name__': 'oap_agent_guardrail_info', 'backend': 'bedrock-applyguardrail', 'cluster': 'oap-dev', 'failure_mode': 'FailClosed', 'hop': 'model', 'profile': 'standard', 'profile_version': '2', 'streaming': 'false'} 1
+## 2026-12-14T15:04:51Z oap_agent_guardrail_last_success_timestamp_seconds
+(no series)
+## 2026-12-14T15:04:53Z agentgateway_guardrail_checks_total{route=~".*gr-fail.*"}
+(no series)
+## 2026-12-14T15:04:54Z ALERTS
+{'__name__': 'ALERTS', 'alertname': 'GuardrailFailOpenFired', 'alertstate': 'firing', 'cluster': 'oap-dev', 'component': 'agent-guardrails', 'severity': 'warning'} 1
+{'__name__': 'ALERTS', 'alertname': 'PodCrashLoopBackOff', 'alertstate': 'pending', 'cluster': 'hub', 'container': 'argo-server', 'namespace': 'kube-prometheus-stack', 'pod': 'argo-server-975cdd865-lkhgq', 'remediation': 'gitops-config-or-probe-fix', 'severity': 'warning', 'signal': 'crashloop'} 1
+{'__name__': 'ALERTS', 'alertname': 'PodCrashLoopBackOff', 'alertstate': 'pending', 'cluster': 'hub', 'container': 'argo-server', 'namespace': 'argo', 'pod': 'argo-server-975cdd865-lkhgq', 'remediation': 'gitops-config-or-probe-fix', 'severity': 'warning', 'signal': 'crashloop'} 1

@@ -1,0 +1,20 @@
+## 2026-12-14T16:35:41Z hub Argo CD applications
+total 87, Synced+Healthy 85
+### not Synced+Healthy
+argo-workflows-hub Synced Degraded c19adb1f
+backstage-hub Synced Degraded c19adb1f
+### guardrail apps
+agent-gateway-hub Synced Healthy c58d7aac
+agent-gateway-oap-dev Synced Healthy c58d7aac
+bifrost-hub Synced Healthy c58d7aac
+bifrost-oap-dev Synced Healthy c58d7aac
+crossplane-agentcore-hub Synced Healthy c58d7aac
+crossplane-agentcore-oap-dev Synced Healthy c58d7aac
+otel-collector-hub Synced Healthy c58d7aac
+otel-collector-oap-dev Synced Healthy c58d7aac
+### rule namespaces
+NAME                         SYNCED   READY   EXTERNAL-NAME                    AGE
+peeks-alerting-rules         True     True    peeks-alerting-rules             4d19h
+peeks-oap-agent-guardrails   True     True    peeks-oap-agent-guardrails       167m
+peeks-recording-rules        True     True    accelerator-v2-recording-rules   4d19h
+[{"group":"agentgateway.dev","jqPathExpressions":[".spec.backend.ai.promptGuard.request[].bedrockGuardrails.identifier",".spec.backend.ai.promptGuard.request[].bedrockGuardrails.version"],"kind":"AgentgatewayPolicy"}]

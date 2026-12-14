@@ -1,0 +1,8 @@
+## 2026-12-14T16:28:52Z hub, manual identity rows without a user token
+I1 workload branch pins issuer: PASS
+I2 human branch excludes SA subjects: PASS
+U2 none POST /oap-assistant-a/chat expected 401 got 401: PASS
+W1 agent POST /mcp/mcp-time expected 200 got 200: PASS
+W2 other POST /mcp/mcp-time expected 403 got 403: PASS
+W3 other POST /oap-assistant-a/chat expected 200 got 200: PASS
+W4 wrong-aud POST /oap-assistant-a/chat expected 401 got 401: PASS

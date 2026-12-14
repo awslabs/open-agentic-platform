@@ -1,0 +1,9 @@
+## CloudWatch ApplyGuardrail 2026-12-14T15:35:00Z to 2026-12-14T15:52:51Z, period 60 s (burst 15:40:53Z to 15:41:23Z)
+Invocations: total=51 datapoints=2 peak_per_60s=39 peak_per_s~0.650
+TextUnitCount: total=102 datapoints=2 peak_per_60s=78 peak_per_s~1.300
+InvocationsIntervened: total=0 datapoints=2 peak_per_60s=0 peak_per_s~0.000
+InvocationThrottles: total=0 datapoints=0 peak_per_60s=0 peak_per_s~0.000
+InvocationClientErrors: total=0 datapoints=0 peak_per_60s=0 peak_per_s~0.000
+InvocationServerErrors: total=0 datapoints=0 peak_per_60s=0 peak_per_s~0.000
+InvocationLatency Average: 10:40=390ms, 10:41=415ms
+InvocationLatency Maximum: 10:40=458ms, 10:41=702ms

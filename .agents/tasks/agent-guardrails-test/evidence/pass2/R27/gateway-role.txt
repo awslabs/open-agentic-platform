@@ -1,0 +1,9 @@
+## 2026-12-14T15:51:36Z gateway role credential events (AssumeRoleForPodIdentity, last 6 h)
+{}
+{}
+### hub-agentgateway-proxy-guardrail-role policy
+ApplyClusterGuardrails Allow ['bedrock:ApplyGuardrail'] ['arn:aws:bedrock:us-west-2:****2816:guardrail/*'] {"StringEquals": {"aws:ResourceTag/platform.gitops.io/cluster": "hub"}}
+ApplyGuardrailProfile Allow ['bedrock:ApplyGuardrail'] ['arn:aws:bedrock:*:****2816:guardrail-profile/us.guardrail.v1:0'] null
+### oap-dev-agentgateway-proxy-guardrail-role policy
+ApplyClusterGuardrails Allow ['bedrock:ApplyGuardrail'] ['arn:aws:bedrock:us-west-2:****2816:guardrail/*'] {"StringEquals": {"aws:ResourceTag/platform.gitops.io/cluster": "oap-dev"}}
+ApplyGuardrailProfile Allow ['bedrock:ApplyGuardrail'] ['arn:aws:bedrock:*:****2816:guardrail-profile/us.guardrail.v1:0'] null

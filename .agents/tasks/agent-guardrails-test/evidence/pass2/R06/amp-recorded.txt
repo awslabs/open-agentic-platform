@@ -1,0 +1,38 @@
+## 2026-12-14T15:06:01Z oap_agent_guardrail_requests_total{namespace="gr-pass2"}
+{'__name__': 'oap_agent_guardrail_requests_total', 'agent': 'gr-p2', 'cluster': 'oap-dev', 'direction': 'request', 'hop': 'model', 'namespace': 'gr-pass2', 'outcome': 'allowed', 'profile': 'standard'} 3
+{'__name__': 'oap_agent_guardrail_requests_total', 'agent': 'gr-p2', 'cluster': 'oap-dev', 'direction': 'request', 'hop': 'model', 'namespace': 'gr-pass2', 'outcome': 'allowed', 'profile': 'gr-failopen-test'} 2
+{'__name__': 'oap_agent_guardrail_requests_total', 'agent': 'gr-p2', 'cluster': 'oap-dev', 'direction': 'request', 'hop': 'model', 'namespace': 'gr-pass2', 'outcome': 'error_blocked', 'profile': 'gr-failclosed-test'} 2
+{'__name__': 'oap_agent_guardrail_requests_total', 'agent': 'gr-p2', 'cluster': 'oap-dev', 'direction': 'request', 'hop': 'model', 'namespace': 'gr-pass2', 'outcome': 'blocked', 'profile': 'standard'} 1
+## 2026-12-14T15:06:02Z oap_agent_guardrail_errors_total
+{'__name__': 'oap_agent_guardrail_errors_total', 'cluster': 'oap-dev', 'hop': 'model', 'loop': 'request_guard'} 2
+## 2026-12-14T15:06:04Z oap_agent_guardrail_failopen_total
+{'__name__': 'oap_agent_guardrail_failopen_total', 'cluster': 'oap-dev', 'hop': 'model'} 2
+## 2026-12-14T15:06:05Z oap_agent_guardrail_findings_total
+{'__name__': 'oap_agent_guardrail_findings_total', 'action': 'Reject', 'cluster': 'oap-dev', 'hop': 'model', 'phase': 'Request'} 1
+## 2026-12-14T15:06:06Z oap_agent_guardrail_last_success_timestamp_seconds
+(no series)
+## 2026-12-14T15:06:08Z max_over_time(oap_agent_guardrail_last_success_timestamp_seconds[30m])
+(no series)
+## 2026-12-14T15:06:09Z oap_agent_guardrail_latency_seconds_count
+{'__name__': 'oap_agent_guardrail_latency_seconds_count', 'cluster': 'oap-dev', 'direction': 'request', 'hop': 'model', 'profile': 'standard'} 123
+{'__name__': 'oap_agent_guardrail_latency_seconds_count', 'cluster': 'oap-dev', 'direction': 'request', 'hop': 'model', 'profile': 'gr-failopen-test'} 2
+{'__name__': 'oap_agent_guardrail_latency_seconds_count', 'cluster': 'oap-dev', 'direction': 'request', 'hop': 'model', 'profile': 'gr-failclosed-test'} 2
+{'__name__': 'oap_agent_guardrail_latency_seconds_count', 'cluster': 'oap-dev', 'direction': 'request', 'hop': 'model', 'profile': 'gr-scope-test'} 10
+## 2026-12-14T15:06:11Z agentgateway_guardrail_checks_total
+{'__name__': 'agentgateway_guardrail_checks_total', 'account_id': '****2816', 'action': 'Allow', 'app_kubernetes_io_instance': 'agentgateway-proxy', 'app_kubernetes_io_name': 'agentgateway-proxy', 'cluster': 'oap-dev', 'eks_amazonaws_com_pod_identity': 'enabled', 'gateway_networking_k8s_io_gateway_class_name': 'agentgateway', 'gateway_networking_k8s_io_gateway_name': 'agentgateway-proxy', 'instance': '10.1.11.140:15020', 'job': 'kubernetes-pods', 'kubernetes_namespace': 'agentgateway-system', 'kubernetes_pod_name': 'agentgateway-proxy-974495888-d5v24', 'phase': 'Request', 'pod_template_hash': '974495888', 'region': 'us-west-2', 'topology_kubernetes_io_region': 'us-west-2', 'topology_kubernetes_io_zone': 'us-west-2a'} 132
+{'__name__': 'agentgateway_guardrail_checks_total', 'account_id': '****2816', 'action': 'Reject', 'app_kubernetes_io_instance': 'agentgateway-proxy', 'app_kubernetes_io_name': 'agentgateway-proxy', 'cluster': 'oap-dev', 'eks_amazonaws_com_pod_identity': 'enabled', 'gateway_networking_k8s_io_gateway_class_name': 'agentgateway', 'gateway_networking_k8s_io_gateway_name': 'agentgateway-proxy', 'instance': '10.1.11.140:15020', 'job': 'kubernetes-pods', 'kubernetes_namespace': 'agentgateway-system', 'kubernetes_pod_name': 'agentgateway-proxy-974495888-d5v24', 'phase': 'Request', 'pod_template_hash': '974495888', 'region': 'us-west-2', 'topology_kubernetes_io_region': 'us-west-2', 'topology_kubernetes_io_zone': 'us-west-2a'} 1
+{'__name__': 'agentgateway_guardrail_checks_total', 'account_id': '****2816', 'action': 'FailOpen', 'app_kubernetes_io_instance': 'agentgateway-proxy', 'app_kubernetes_io_name': 'agentgateway-proxy', 'cluster': 'oap-dev', 'eks_amazonaws_com_pod_identity': 'enabled', 'gateway_networking_k8s_io_gateway_class_name': 'agentgateway', 'gateway_networking_k8s_io_gateway_name': 'agentgateway-proxy', 'instance': '10.1.11.140:15020', 'job': 'kubernetes-pods', 'kubernetes_namespace': 'agentgateway-system', 'kubernetes_pod_name': 'agentgateway-proxy-974495888-d5v24', 'phase': 'Request', 'pod_template_hash': '974495888', 'region': 'us-west-2', 'topology_kubernetes_io_region': 'us-west-2', 'topology_kubernetes_io_zone': 'us-west-2a'} 2
+## 2026-12-14T15:07:52Z oap_agent_guardrail_last_success_timestamp_seconds
+(no series)
+## 2026-12-14T15:07:53Z oap_agent_guardrail_requests_total{namespace="gr-pass2",profile="standard",outcome="allowed"}
+{'__name__': 'oap_agent_guardrail_requests_total', 'agent': 'gr-p2', 'cluster': 'oap-dev', 'direction': 'request', 'hop': 'model', 'namespace': 'gr-pass2', 'outcome': 'allowed', 'profile': 'standard'} 3
+## 2026-12-14T15:07:55Z sum by (job) (agentgateway_requests_total{agent="system:serviceaccount:gr-pass2:gr-p2",route="agentgateway-system/llm-standard",status="200"})
+{'job': 'kubernetes-pods'} 5
+## 2026-12-14T15:08:46Z oap_agent_guardrail_requests_total{namespace="gr-pass2",profile="standard",outcome="allowed"}
+{'__name__': 'oap_agent_guardrail_requests_total', 'agent': 'gr-p2', 'cluster': 'oap-dev', 'direction': 'request', 'hop': 'model', 'namespace': 'gr-pass2', 'outcome': 'allowed', 'profile': 'standard'} 5
+## 2026-12-14T15:08:47Z oap_agent_guardrail_last_success_timestamp_seconds
+{'__name__': 'oap_agent_guardrail_last_success_timestamp_seconds', 'cluster': 'oap-dev', 'hop': 'model'} 1797260868
+## 2026-12-14T15:08:49Z max_over_time(oap_agent_guardrail_last_success_timestamp_seconds[10m])
+{'cluster': 'oap-dev', 'hop': 'model'} 1797260868
+## 2026-12-14T15:08:50Z increase(agentgateway_requests_total{route=~"(.*/)?llm-.+", status="200"}[5m]) > 0
+{'account_id': '****2816', 'agent': 'system:serviceaccount:gr-pass2:gr-p2', 'app_kubernetes_io_instance': 'agentgateway-proxy', 'app_kubernetes_io_name': 'agentgateway-proxy', 'backend': 'agentgateway-system/llm', 'bind': '8080/agentgateway-system/agentgat

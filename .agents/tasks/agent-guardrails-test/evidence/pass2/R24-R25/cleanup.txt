@@ -1,0 +1,6 @@
+2026-12-14T16:33:15Z
+application.core.oam.dev "delegation-matrix" deleted from default namespace
+application.core.oam.dev "mcp-time-server" deleted from default namespace
+application.core.oam.dev "my-assistant" deleted from default namespace
+No resources found
+No resources found in default namespace.

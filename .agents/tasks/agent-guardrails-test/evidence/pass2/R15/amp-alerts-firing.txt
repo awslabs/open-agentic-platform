@@ -1,0 +1,10 @@
+## 2026-12-14T15:08:58Z ALERTS{component="agent-guardrails"}
+{'__name__': 'ALERTS', 'alertname': 'GuardrailFailOpenFired', 'alertstate': 'firing', 'cluster': 'oap-dev', 'component': 'agent-guardrails', 'severity': 'warning'} 1
+## 2026-12-14T15:08:59Z oap_agent_guardrail_requests_total{outcome="error_blocked"}
+{'__name__': 'oap_agent_guardrail_requests_total', 'agent': 'gr-p2', 'cluster': 'oap-dev', 'direction': 'request', 'hop': 'model', 'namespace': 'gr-pass2', 'outcome': 'error_blocked', 'profile': 'gr-failclosed-test'} 2
+## 2026-12-14T15:09:08Z min_over_time(timestamp(ALERTS{alertname="GuardrailFailOpenFired",alertstate="firing"})[3h:15s])
+{'alertname': 'GuardrailFailOpenFired', 'alertstate': 'firing', 'cluster': 'oap-dev', 'component': 'agent-guardrails', 'severity': 'warning'} 1797260582.162
+## 2026-12-14T15:09:09Z min_over_time(timestamp(agentgateway_guardrail_checks_total{action="FailOpen"})[3h:15s])
+{'account_id': '****2816', 'action': 'FailOpen', 'app_kubernetes_io_instance': 'agentgateway-proxy', 'app_kubernetes_io_name': 'agentgateway-proxy', 'cluster': 'oap-dev', 'eks_amazonaws_com_pod_identity': 'enabled', 'gateway_networking_k8s_io_gateway_class_name': 'agentgateway', 'gateway_networking_k8s_io_gateway_name': 'agentgateway-proxy', 'instance': '10.1.11.140:15020', 'job': 'kubernetes-pods', 'kubernetes_namespace': 'agentgateway-system', 'kubernetes_pod_name': 'agentgateway-proxy-974495888-d5v24', 'phase': 'Request', 'pod_template_hash': '974495888', 'region': 'us-west-2', 'topology_kubernetes_io_region': 'us-west-2', 'topology_kubernetes_io_zone': 'us-west-2a'} 1797260581.971
+## 2026-12-14T15:09:11Z min_over_time(timestamp(ALERTS{alertname="GuardrailFailOpenFired",alertstate="pending"})[3h:15s])
+(no series)

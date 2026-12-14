@@ -1,0 +1,9 @@
+## CloudWatch AWS/Bedrock/Guardrails Operation=ApplyGuardrail 2026-12-13T15:39:34Z to 2026-12-14T15:39:34Z, period 60 s
+Invocations: total=6 datapoints=2 peak_per_60s=4 peak_per_s~0.067
+TextUnitCount: total=12 datapoints=2 peak_per_60s=8 peak_per_s~0.133
+InvocationsIntervened: total=1 datapoints=2 peak_per_60s=1 peak_per_s~0.017
+InvocationThrottles: total=0 datapoints=0 peak_per_60s=0 peak_per_s~0.000
+InvocationClientErrors: total=0 datapoints=0 peak_per_60s=0 peak_per_s~0.000
+InvocationServerErrors: total=0 datapoints=0 peak_per_60s=0 peak_per_s~0.000
+InvocationLatency Average: 10:02=558ms, 10:06=361ms
+InvocationLatency Maximum: 10:02=1139ms, 10:06=399ms

@@ -1,0 +1,8 @@
+2026-12-14T14:15:30Z
+## Service annotations (oap-dev)
+{"argocd.argoproj.io/tracking-id":"argocd_agent-gateway-oap-dev:/Service:agentgateway-system/agentgateway-proxy-metrics"}
+{"app.kubernetes.io/instance":"agentgateway-proxy","app.kubernetes.io/name":"agentgateway-proxy"}
+## proxy pod annotations
+{"checksum/config":"a1d5389b85c9962ad6bb9a189ecdfa51e1d0f4576e9b0b898ea11c413b8d4197","checksum/session-key":"6f87f3f5883fe1b2cbfe2453c13fa50e1a541a3a95dc25a7e61f8e5dfd534100","checksum/xds-ca":"41508d71ba12166d98e3bebe13cb94f17b6a62bccfa17dbf9b76d5086483206f","prometheus.io/path":"/metrics","prometheus.io/port":"15020","prometheus.io/scrape":"true"}
+## hub Service
+{"argocd.argoproj.io/tracking-id":"argocd_agent-gateway-hub:/Service:agentgateway-system/agentgateway-proxy-metrics"}

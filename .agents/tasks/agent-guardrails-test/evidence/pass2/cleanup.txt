@@ -1,0 +1,12 @@
+## 2026-12-14T16:34:32Z cleanup
+namespace "gr-pass2" deleted
+namespace "gr-pass2" deleted
+### hub namespaces with oap.dev/live-test or gr- prefix
+No resources found
+### hub scratch routes
+No resources found
+### oap-dev namespaces with oap.dev/live-test or gr- prefix
+No resources found
+### oap-dev scratch routes
+No resources found
+crossplane-1796849158

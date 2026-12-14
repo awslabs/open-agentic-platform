@@ -1,0 +1,22 @@
+## 2026-12-14T15:46:53Z CloudTrail lookup-events
+### UpdateGuardrail since 2026-12-09
+2026-12-14T10:42:14-05:00 UpdateGuardrail role=oap-dev-bedrock-provider-role guardrail=…83fbolxw36rd source=bedrock.amazonaws.com type=Management/True error=None
+2026-12-14T10:42:03-05:00 UpdateGuardrail role=oap-dev-bedrock-provider-role guardrail=…83fbolxw36rd source=bedrock.amazonaws.com type=Management/True error=None
+summary {'oap-dev-bedrock-provider-role error=None': 2} events 2
+### CreateGuardrail since 2026-12-09
+2026-12-10T10:42:35-05:00 CreateGuardrail role=oap-dev-bedrock-provider-role guardrail=…4d60q8wayiu8 source=bedrock.amazonaws.com type=Management/True error=None
+2026-12-10T10:41:35-05:00 CreateGuardrail role=oap-dev-bedrock-provider-role guardrail=…pmdsayt7yiq1 source=bedrock.amazonaws.com type=Management/True error=None
+2026-12-10T10:40:35-05:00 CreateGuardrail role=oap-dev-bedrock-provider-role guardrail=…83fbolxw36rd source=bedrock.amazonaws.com type=Management/True error=None
+2026-12-10T10:39:35-05:00 CreateGuardrail role=hub-bedrock-provider-role guardrail=…jrhifcmaxloj source=bedrock.amazonaws.com type=Management/True error=None
+2026-12-10T10:39:34-05:00 CreateGuardrail role=hub-bedrock-provider-role guardrail=…r3zvkyugmubx source=bedrock.amazonaws.com type=Management/True error=None
+2026-12-10T10:39:33-05:00 CreateGuardrail role=hub-bedrock-provider-role guardrail=…4xg83dcv98ee source=bedrock.amazonaws.com type=Management/True error=None
+summary {'oap-dev-bedrock-provider-role error=None': 3, 'hub-bedrock-provider-role error=None': 3} events 6
+### GetGuardrail last 2h (max 20)
+2026-12-14T10:43:11-05:00 GetGuardrail role=Admin guardrail=…83fbolxw36rd source=bedrock.amazonaws.com type=Management/True error=None
+2026-12-14T10:43:03-05:00 GetGuardrail role=Admin guardrail=…83fbolxw36rd source=bedrock.amazonaws.com type=Management/True error=None
+2026-12-14T10:42:56-05:00 GetGuardrail role=Admin guardrail=…83fbolxw36rd source=bedrock.amazonaws.com type=Management/True error=None
+2026-12-14T10:42:48-05:00 GetGuardrail role=Admin guardrail=…83fbolxw36rd source=bedrock.amazonaws.com type=Management/True error=None
+2026-12-14T10:42:40-05:00 GetGuardrail role=Admin guardrail=…83fbolxw36rd source=bedrock.amazonaws.com type=Management/True error=None
+summary {'Admin error=None': 18, 'AWSServiceRoleForResourceExplorer error=None': 1, 'oap-dev-bedrock-provider-role error=None': 1} events 20
+### ApplyGuardrail last 2h (max 50)
+summary {} events 0

@@ -1,0 +1,9 @@
+2026-12-14T16:05:11Z
+application.core.oam.dev/mcp-time-server created
+application.core.oam.dev/my-assistant created
+NAMESPACE   NAME              COMPONENT         TYPE         PHASE     HEALTHY   STATUS   AGE
+default     mcp-time-server   mcp-time          mcp-server   running   true               93s
+default     my-assistant      oap-assistant-a   agent        running   true               92s
+NAME                              READY   STATUS    RESTARTS   AGE
+mcp-time-9bcc7d756-747c4          1/1     Running   0          93s
+oap-assistant-a-d7897d945-kqdfk   1/1     Running   0          92s

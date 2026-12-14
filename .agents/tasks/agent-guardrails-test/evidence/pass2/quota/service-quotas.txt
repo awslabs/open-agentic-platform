@@ -1,0 +1,38 @@
+2026-12-14T15:38:24Z
+L-F86AE9DD	(Guardrails) On-demand ApplyGuardrail contextual grounding policy text units burst rate	106.0	None	True
+L-C0BA182F	(Guardrails) Content policy maximum input size in text units (Standard tier - Recommended)	1000.0	None	True
+L-392F9C48	(Guardrails) Contextual grounding policy maximum input size in text units	106.0	None	True
+L-70AC14D9	(Guardrails) On-demand InvokeGuardrailChecks requests burst rate	1500.0	None	True
+L-B90A0AF2	(Guardrails) Content policy maximum input size in text units (Classic tier)	1000.0	None	True
+L-01F3CD81	(Guardrails) On-demand ApplyGuardrail Content filter policy text units per second (Classic tier)	200.0	None	True
+L-DF49A520	(Guardrails) Word length in characters	100.0	None	False
+L-3CD2AF6F	(Guardrails) On-demand ApplyGuardrail Word filter policy text units burst rate	1000.0	None	True
+L-250F1B4E	(Guardrails) On-demand InvokeGuardrailChecks requests per minute	1500.0	None	True
+L-85DABFD4	(Guardrails) Words per word policy	10000.0	None	False
+L-81F241B6	(Guardrails) Automated Reasoning policies per guardrail	2.0	None	False
+L-5755FAB6	(Guardrails) On-demand ApplyGuardrail Denied topic policy text units per second (Standard tier - Recommended)	200.0	None	True
+L-A88E7250	(Guardrails) Word policy maximum input size in text units	1000.0	None	True
+L-6F139B4D	(Guardrails) Contextual grounding response length in text units	5.0	None	False
+L-6F08AA6D	(Guardrails) Regex length in characters	500.0	None	False
+L-CC3FC244	(Guardrails) On-demand ApplyGuardrail Sensitive information filter policy text units burst rate	1000.0	None	True
+L-9807BAA2	(Guardrails) On-demand ApplyGuardrail Content filter policy text units burst rate (Standard tier - Recommended)	1000.0	None	True
+L-9072D6F0	(Guardrails) On-demand ApplyGuardrail requests per second	100.0	None	True
+L-7ABD27EC	(Guardrails) On-demand ApplyGuardrail Denied topic policy text units burst rate (Standard tier - Recommended)	1000.0	None	True
+L-D471AEAB	(Guardrails) Versions per guardrail	20.0	None	False
+L-C07B5EA2	(Guardrails) On-demand ApplyGuardrail requests burst rate	100.0	None	True
+L-4F4FC597	(Guardrails) Regex entities in Sensitive Information Filter	30.0	None	False
+L-124DCF3D	(Guardrails) On-demand ApplyGuardrail Denied topic policy text units per second (Classic tier)	50.0	None	True
+L-4A0EAD70	(Guardrails) On-demand ApplyGuardrail Content filter policy text units burst rate (Classic tier)	1000.0	None	True
+L-DD0273B7	(Guardrails) Topic policy maximum input size in text units (Classic tier)	200.0	None	True
+L-CFCAAB0E	(Guardrails) On-demand ApplyGuardrail Sensitive information filter policy text units per second	500.0	None	True
+L-437802FD	(Guardrails) Sensitive information policy maximum input size in text units	1000.0	None	True
+L-9F4DB459	(Guardrails) On-demand ApplyGuardrail Word filter policy text units per second	500.0	None	True
+L-086556D1	(Guardrails) On-demand ApplyGuardrail contextual grounding policy text units per second	106.0	None	True
+L-5618D36B	(Guardrails) Contextual grounding query length in text units	1.0	None	False
+L-99EDA841	(Guardrails) Example phrases per Topic	5.0	None	False
+L-6CA39F00	(Guardrails) Topics per guardrail	30.0	None	False
+L-0E5A840C	(Guardrails) Guardrails per account	100.0	None	False
+L-3B60C1ED	(Guardrails) Topic policy maximum input size in text units (Standard tier - Recommended)	1000.0	None	True
+L-AFD14A53	(Guardrails) On-demand ApplyGuardrail Denied topic policy text units burst rate (Classic tier)	200.0	None	True
+L-893F8BF9	(Guardrails) Contextual grounding source length in text units	100.0	None	False
+L-6B3D3DE4	(Guardrails) On-demand ApplyGuardrail Content filter policy text units per second (Standard tier - Recommended)	200.0	None	True

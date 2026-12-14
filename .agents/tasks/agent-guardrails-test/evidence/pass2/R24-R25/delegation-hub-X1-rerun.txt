@@ -1,0 +1,6 @@
+2026-12-14T16:32:50Z
+namespace/agents created
+namespace/agents labeled
+.                                                                        [100%]
+1 passed, 59 deselected in 1.63s
+namespace "agents" deleted

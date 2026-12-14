@@ -1,0 +1,8 @@
+op Succeeded 2026-12-14T15:28:00Z 2026-12-14T15:28:01Z successfully synced (all tasks run)
+syncOptions ['CreateNamespace=true', 'ServerSideApply=true', 'RespectIgnoreDifferences=true']
+syncres llm-standard-guard Synced agentgatewaypolicy.agentgateway.dev/llm-standard-guard serverside-applied
+res AgentgatewayPolicy llm-standard-guard OutOfSync
+res Job guardrail-binder None
+argocd-controller Apply 2026-12-09T21:26:52Z {"f:metadata": {"f:annotations": {"f:argocd.argoproj.io/tracking-id": {}}, "f:labels": {"f:app.kubernetes.io/managed-by": {}, "f:oap.dev/guardrail-profile": {}}}, "f:spec": {"f:backend": {"f:ai": {"f:promptGuard": {"f:request": {}}}}, "f:targetRefs": {}}}
+OpenAPI-Generator Update 2026-12-11T17:28:30Z {"f:spec": {"f:backend": {"f:ai": {"f:promptGuard": {"f:request": {}}}}}}
+agentgateway Update 2026-12-11T17:28:30Z {"f:status": {".": {}, "f:ancestors": {}}}

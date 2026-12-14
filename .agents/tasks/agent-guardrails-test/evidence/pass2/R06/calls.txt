@@ -1,0 +1,10 @@
+2026-12-14T15:02:36Z /llm/standard/v1 200 1.709 ok
+2026-12-14T15:02:39Z /llm/standard/v1 200 1.958 ok
+2026-12-14T15:02:42Z /llm/standard/v1 200 1.172 ok
+2026-12-14T15:02:44Z /llm/standard/v1 403 0.826 The request was blocked by the platform guardrail.
+2026-12-14T15:02:45Z /llm/gr-failclosed-test/v1 503 0.587 failed to process LLM request
+2026-12-14T15:02:46Z /llm/gr-failclosed-test/v1 503 0.517 failed to process LLM request
+2026-12-14T15:02:49Z /llm/gr-failopen-test/v1 200 0.769 ok
+2026-12-14T15:02:50Z /llm/gr-failopen-test/v1 200 0.756 ok
+2026-12-14T15:06:34Z /llm/standard/v1 200 1.227 ok
+2026-12-14T15:06:36Z /llm/standard/v1 200 1.135 ok

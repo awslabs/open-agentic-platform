@@ -1,0 +1,7 @@
+## 2026-12-14T15:54:25Z per guardrail, 15:40Z to 15:43Z, version 1
+hub standard guardrail …jrhifcmaxloj Invocations=26.0
+hub standard guardrail …jrhifcmaxloj TextUnitCount=52.0
+hub standard guardrail …jrhifcmaxloj InvocationThrottles=0
+oap-dev standard guardrail …4d60q8wayiu8 Invocations=25.0
+oap-dev standard guardrail …4d60q8wayiu8 TextUnitCount=50.0
+oap-dev standard guardrail …4d60q8wayiu8 InvocationThrottles=0

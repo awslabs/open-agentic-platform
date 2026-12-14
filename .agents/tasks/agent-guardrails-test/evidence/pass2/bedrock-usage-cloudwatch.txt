@@ -1,0 +1,7 @@
+## CloudWatch ApplyGuardrail, whole pass 2 window 2026-12-14T13:40:00Z to 2026-12-14T16:35:53Z, period 3600 s
+Invocations: total=57 datapoints=2 peak_per_3600s=51 peak_per_s~0.014
+TextUnitCount: total=114 datapoints=2 peak_per_3600s=102 peak_per_s~0.028
+InvocationsIntervened: total=1 datapoints=2 peak_per_3600s=1 peak_per_s~0.000
+InvocationThrottles: total=0 datapoints=0 peak_per_3600s=0 peak_per_s~0.000
+InvocationClientErrors: total=0 datapoints=0 peak_per_3600s=0 peak_per_s~0.000
+InvocationServerErrors: total=0 datapoints=0 peak_per_3600s=0 peak_per_s~0.000

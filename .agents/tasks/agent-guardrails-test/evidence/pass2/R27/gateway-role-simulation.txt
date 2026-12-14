@@ -1,0 +1,7 @@
+## 2026-12-14T15:52:45Z simulate bedrock:ApplyGuardrail for the gateway roles
+hub-agentgateway-proxy-guardrail-role tag=none bedrock:ApplyGuardrail implicitDeny bedrock:UpdateGuardrail implicitDeny 
+hub-agentgateway-proxy-guardrail-role tag=hub bedrock:ApplyGuardrail allowed bedrock:UpdateGuardrail implicitDeny 
+hub-agentgateway-proxy-guardrail-role tag=oap-dev bedrock:ApplyGuardrail implicitDeny bedrock:UpdateGuardrail implicitDeny 
+oap-dev-agentgateway-proxy-guardrail-role tag=none bedrock:ApplyGuardrail implicitDeny bedrock:UpdateGuardrail implicitDeny 
+oap-dev-agentgateway-proxy-guardrail-role tag=hub bedrock:ApplyGuardrail implicitDeny bedrock:UpdateGuardrail implicitDeny 
+oap-dev-agentgateway-proxy-guardrail-role tag=oap-dev bedrock:ApplyGuardrail allowed bedrock:UpdateGuardrail implicitDeny 

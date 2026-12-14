@@ -1,0 +1,13 @@
+## 2026-12-14T15:46:33Z simulate-principal-policy, role oap-dev-bedrock-provider-role, resource guardrail/untaggedexample0
+### 1. no tag context (untagged guardrail)
+bedrock:UpdateGuardrail	implicitDeny	
+bedrock:DeleteGuardrail	implicitDeny	
+bedrock:CreateGuardrailVersion	implicitDeny	
+### 2. tag platform.gitops.io/cluster=oap-dev
+bedrock:UpdateGuardrail	allowed	role_oap-dev-bedrock-provider-role_BedrockGuardrailManagement
+bedrock:DeleteGuardrail	allowed	role_oap-dev-bedrock-provider-role_BedrockGuardrailManagement
+bedrock:CreateGuardrailVersion	allowed	role_oap-dev-bedrock-provider-role_BedrockGuardrailManagement
+### 3. tag platform.gitops.io/cluster=hub (other cluster)
+bedrock:UpdateGuardrail	implicitDeny	
+bedrock:DeleteGuardrail	implicitDeny	
+bedrock:CreateGuardrailVersion	implicitDeny	
