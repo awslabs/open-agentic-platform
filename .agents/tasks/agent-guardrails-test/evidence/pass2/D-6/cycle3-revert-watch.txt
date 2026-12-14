@@ -1,0 +1,11 @@
+pushed 63b6add1 17:37:43Z
+17:37:47Z argo=OutOfSync/Healthy/Running rev=63b6add1 id=…4d60q8wayiu8 version=1 failureMode=FailClosed scope=['SystemPrompt', 'Messages', 'ToolOutput']
+17:37:55Z argo=Synced/Healthy/Running rev=63b6add1 id=…4d60q8wayiu8 version=1 failureMode=FailClosed scope=['SystemPrompt', 'Messages', 'ToolOutput']
+17:38:02Z argo=Synced/Healthy/Running rev=63b6add1 id=…4d60q8wayiu8 version=1 failureMode=FailClosed scope=['Messages', 'ToolOutput']
+converged
+17:38:09Z argo=Synced/Healthy/Succeeded rev=63b6add1 id=…4d60q8wayiu8 version=1 failureMode=FailClosed scope=['Messages', 'ToolOutput']
+17:38:17Z argo=Synced/Healthy/Succeeded rev=63b6add1 id=…4d60q8wayiu8 version=1 failureMode=FailClosed scope=['Messages', 'ToolOutput']
+17:38:24Z argo=Synced/Healthy/Succeeded rev=63b6add1 id=…4d60q8wayiu8 version=1 failureMode=FailClosed scope=['Messages', 'ToolOutput']
+17:38:32Z argo=Synced/Healthy/Succeeded rev=63b6add1 id=…4d60q8wayiu8 version=1 failureMode=FailClosed scope=['Messages', 'ToolOutput']
+17:38:39Z argo=Synced/Healthy/Succeeded rev=63b6add1 id=…4d60q8wayiu8 version=1 failureMode=FailClosed scope=['Messages', 'ToolOutput']
+2026-12-14T17:38:42Z /llm/standard/v1 403 0.729 The request was blocked by the platform guardrail.

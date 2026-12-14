@@ -1,0 +1,3 @@
+bound profile standard to guardrail version 1
+all guardrail profiles bound
+2026-12-14T17:25:49Z 2026-12-14T17:25:54Z 1

@@ -1,20 +1,13 @@
-## 2026-12-14T16:35:41Z hub Argo CD applications
-total 87, Synced+Healthy 85
+## 2026-12-14T17:40:35Z hub Argo CD applications
+total 87, Synced+Healthy 87
 ### not Synced+Healthy
-argo-workflows-hub Synced Degraded c19adb1f
-backstage-hub Synced Degraded c19adb1f
 ### guardrail apps
-agent-gateway-hub Synced Healthy c58d7aac
-agent-gateway-oap-dev Synced Healthy c58d7aac
-bifrost-hub Synced Healthy c58d7aac
-bifrost-oap-dev Synced Healthy c58d7aac
-crossplane-agentcore-hub Synced Healthy c58d7aac
-crossplane-agentcore-oap-dev Synced Healthy c58d7aac
-otel-collector-hub Synced Healthy c58d7aac
-otel-collector-oap-dev Synced Healthy c58d7aac
-### rule namespaces
-NAME                         SYNCED   READY   EXTERNAL-NAME                    AGE
-peeks-alerting-rules         True     True    peeks-alerting-rules             4d19h
-peeks-oap-agent-guardrails   True     True    peeks-oap-agent-guardrails       167m
-peeks-recording-rules        True     True    accelerator-v2-recording-rules   4d19h
-[{"group":"agentgateway.dev","jqPathExpressions":[".spec.backend.ai.promptGuard.request[].bedrockGuardrails.identifier",".spec.backend.ai.promptGuard.request[].bedrockGuardrails.version"],"kind":"AgentgatewayPolicy"}]
+agent-gateway-hub Synced Healthy 67a0d11f
+agent-gateway-oap-dev Synced Healthy 63b6add1
+bifrost-hub Synced Healthy 67a0d11f
+bifrost-oap-dev Synced Healthy 67a0d11f
+crossplane-agentcore-hub Synced Healthy 67a0d11f
+crossplane-agentcore-oap-dev Synced Healthy 67a0d11f
+otel-collector-hub Synced Healthy 67a0d11f
+otel-collector-oap-dev Synced Healthy 67a0d11f
+[{"group":"agentgateway.dev","jsonPointers":["/spec/backend/ai/promptGuard/request"],"kind":"AgentgatewayPolicy"}]

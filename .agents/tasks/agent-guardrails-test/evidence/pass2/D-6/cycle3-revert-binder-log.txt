@@ -1,0 +1,2 @@
+bound profile standard to guardrail version 1
+all guardrail profiles bound

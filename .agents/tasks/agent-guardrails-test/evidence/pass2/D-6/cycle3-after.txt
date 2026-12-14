@@ -1,0 +1,6 @@
+## 2026-12-14T17:38:55Z after cycle 3 proof
+llm-observe-guard identifier=…83fbolxw36rd version=1 failureMode=FailClosed action=Audit scope=["Messages", "ToolOutput"]
+llm-standard-guard identifier=…4d60q8wayiu8 version=1 failureMode=FailClosed action=Reject scope=["Messages", "ToolOutput"]
+llm-strict-guard identifier=…pmdsayt7yiq1 version=1 failureMode=FailClosed action=Reject scope=["Messages", "ToolOutput"]
+agent-gateway-oap-dev Synced Healthy 63b6add18df803e152ec6e90b6f1cdc986239270
+agent-gateway-hub Synced Healthy 67a0d11f074f8ba5b41809ac933a0ebd1149284b

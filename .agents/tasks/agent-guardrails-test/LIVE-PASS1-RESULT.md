@@ -6,7 +6,7 @@ Account `****2816`, Region `us-west-2`. Hub plus spoke `oap-dev`. Feature branch
 
 21 of 29 rows pass, 3 pass in part, none fail, 1 differs from the design and is accepted, 1 is blocked and 3 were not run. Partial, accepted, blocked and not-run rows are not counted as passes. Pass 2 detail, commands and timestamps: `LIVE-PASS2-NOTES.md`; evidence: `evidence/pass2/`.
 
-The recorded series, the fail-open alert and the dashboard now work in AMP. The feature branch loads the rules with a Crossplane `RuleGroupNamespace` on the hub (D-2) and the proxy is scraped once (D-5). D-6 is still open: neither ignore-rule shape tried in pass 2 lets Argo CD apply a Git change to a guard's scope (see the D table below).
+The recorded series, the fail-open alert and the dashboard now work in AMP. The feature branch loads the rules with a Crossplane `RuleGroupNamespace` on the hub (D-2) and the proxy is scraped once (D-5). D-6 is fixed in cycle 3 and proven live both ways. Argo CD now ignores the whole guard list, and the binder writes each guard item from chart values (see the D table below).
 
 | Status | Count | Rows |
 |---|---|---|
@@ -38,12 +38,12 @@ The recorded series, the fail-open alert and the dashboard now work in AMP. The 
 |---|---|---|
 | D-2 rules evaluated in AMP | Fixed and proven | `peeks-oap-agent-guardrails` ACTIVE in AMP with groups `oap-agent-guardrail`, `oap-agent-guardrail-info`, `oap-agent-guardrail-alerts`. First sync left `agent-gateway-oap-dev` Degraded: the spoke also rendered the namespace because the registry passes `"false"` as a string. Fixed in `1cd0f0b8`. |
 | D-5 single scrape | Fixed and proven | Service has no `prometheus.io` annotations; AMP series only from `job="kubernetes-pods"`; one call raises the counter by 1. |
-| D-6 Git changes reach the guard | FAIL, decision needed | Cycle 1 (index-free JQ paths, feature `99f4e92c`): sync Succeeded and the app stayed OutOfSync with the live scope unchanged. Cycle 2 (`managedFieldsManagers`, test-branch probe `4de9658b`): the app turned Synced and the live scope still did not change. Root cause: `request` is an atomic list, and `RespectIgnoreDifferences` copies the whole live list into the desired object when any field inside it is ignored (upstream Argo CD issues #27480, #25284, #11876). Both probes reverted; live policy unchanged, id and version intact. |
+| D-6 Git changes reach the guard | Fixed and proven (cycle 3 of 3) | Cycles 1 and 2 failed live. Cycle 1 used index-free JQ paths (feature `99f4e92c`): the sync Succeeded, the app stayed OutOfSync and the live scope did not change. Cycle 2 used `managedFieldsManagers` (test-branch probe `4de9658b`): the app showed Synced and the live scope still did not change. Root cause: `request` is an atomic list, and `RespectIgnoreDifferences` copies the whole live list into the desired object when any field inside it is ignored (Argo CD #27480, #25284, #11876). Cycle 3 (feature `6b1edfde`): Argo ignores `/spec/backend/ai/promptGuard/request` as a whole, and the binder writes each guard item from the ConfigMap `profiles.json` with the real id and version. Live, Git to policy: push 17:25:36Z; binder Job 17:25:49Z to 17:25:54Z logged "bound profile standard to guardrail version 1"; live scope `[SystemPrompt, Messages, ToolOutput]` by 17:26:03Z; id `…4d60q8wayiu8` and version 1 kept; app Synced; 22 of 22 guarded calls during the sync returned 200. Revert: push 17:37:43Z; live scope back to `[Messages, ToolOutput]` by 17:38:09Z, id and version kept, 22 of 22 calls 200, injection 403 afterwards. The identifier was never `pending`. Evidence `evidence/pass2/D-6/cycle3-*`. |
 | D-7 dashboard data | Fixed and proven | See R21. |
 
 ## Pass 2 commits, Argo health and Bedrock use
 
-Feature branch `feat/agent-guardrails-phase0`, `75df84ef..1cd0f0b8` (pushed, fast-forward):
+Feature branch `feat/agent-guardrails-phase0`, `75df84ef..6b1edfde` (pushed, fast-forward):
 - `4bad799b` docs: R28 accepted, D-3 and D-4 notes.
 - `5f767b41` fix: scrape the proxy metrics once (D-5).
 - `c7a0bb2b` refactor: one source for the rule groups.
@@ -51,15 +51,16 @@ Feature branch `feat/agent-guardrails-phase0`, `75df84ef..1cd0f0b8` (pushed, fas
 - `2ffe14c3` D-6 whole-list ignore, reverted by `09cc4c23` after code review.
 - `99f4e92c` fix: D-6 cycle 1, ignore only the bound id and version (proven not to work live, see the D table).
 - `1cd0f0b8` fix: render the AMP rule namespace only when the flag is the string `true` (found live in pass 2).
+- `6b1edfde` fix: the binder owns the whole prompt guard item, and Argo CD ignores the list (D-6, cycle 3, proven live).
 
 Test branch `test/agent-guardrails-phase1-live`, `0c909109..` (pushed, fast-forward):
-- Merges of the feature branch: `2b963641`, `e54e335c`, `adc10016`.
-- D-6 probes and their reverts (test-only): `14093208` and revert `c58d7aac` (standard scope), `4de9658b` and revert `e694fa6a` (cycle 2 probe). Tree after the reverts equals `adc10016`.
-- Pass 2 reports and evidence: the commit that adds this section.
+- Merges of the feature branch: `2b963641`, `e54e335c`, `adc10016`, `7784d5c6` (cycle 3).
+- D-6 probes and their reverts (test-only): `14093208` and revert `c58d7aac` (standard scope), `4de9658b` and revert `e694fa6a` (cycle 2 probe), `67a0d11f` and revert `63b6add1` (cycle 3 proof). After the reverts the tree equals `7784d5c6`.
+- Pass 2 reports and evidence: `c253bd1e`, plus the commit that records cycle 3.
 
-Hub Argo CD after the run (2026-12-14T16:35Z): 87 applications, 85 Synced and Healthy, the same as after pass 1. `argo-workflows-hub` and `backstage-hub` stay Degraded as before. `agent-gateway-*`, `crossplane-agentcore-*`, `otel-collector-*` and `bifrost-*` are Synced and Healthy at `c58d7aac`.
+Hub Argo CD after the run (2026-12-14T17:40Z): all 87 applications Synced and Healthy. `argo-workflows-hub` and `backstage-hub`, Degraded since the install, turned Healthy during the run, through no action of this pass. `agent-gateway-*`, `crossplane-agentcore-*`, `otel-collector-*` and `bifrost-*` are Synced and Healthy, and `agent-gateway-oap-dev` carries the whole-list ignore entry.
 
-Bedrock use in pass 2 (CloudWatch `AWS/Bedrock/Guardrails`, 13:40Z to 16:36Z): 57 ApplyGuardrail calls and 114 text units, with 0 throttles, 0 client errors and 0 server errors. The 4 calls to the scratch routes, which use a non-existent guardrail id, did not reach a guardrail. About 59 model calls went through the gateway (58 gateway calls plus at least one agent turn in W3).
+Bedrock use in pass 2 (CloudWatch `AWS/Bedrock/Guardrails`, 13:40Z to 17:40Z): 102 ApplyGuardrail calls and 204 text units, 2 interventions, with 0 throttles, 0 client errors and 0 server errors. The 4 calls to the scratch routes, which use a non-existent guardrail id, did not reach a guardrail. About 103 model calls went through the gateway: 58 before D-6 cycle 3, 44 during its proof, and at least one agent turn in W3.
 
 Quota check (instead of R16 and R17): Standard tier, 100 ApplyGuardrail requests/s and 200 text units/s (content filter and denied topics). The cap was 25 % (25 req/s, 50 TU/s). Load ran from the hub and `oap-dev` at the same time, 15:40:53Z to 15:41:23Z: 25 calls each, all 200, about 0.8 calls/s per cluster. Peak was 39 calls/min (0.65/s) and 78 TU/min (1.3 TU/s), under 1 % of each quota. `InvocationThrottles` 0. CloudWatch per guardrail: hub standard 26 calls / 52 TU, oap-dev standard 25 / 50, both counted against the same account quota. AMP shows both clusters (25.6 checks each). Client p50/p99: hub 1.208 s / 1.516 s, oap-dev 1.214 s / 1.404 s. Bedrock guard latency average: 390 to 415 ms.
 
@@ -143,7 +144,7 @@ Source: `evidence/pass1/bedrock-usage.md`. About 267 model calls plus the unguar
 | R06, R14, R15, R21 recorded series, alert, dashboard | No component evaluated the PrometheusRule and AMP had no guardrail rule group (D-2, D-7). | Fixed in pass 2: `RuleGroupNamespace` on the hub (`67372e6e`, `1cd0f0b8`). All four rows pass. |
 | R15 alert value 2 | Proxy metrics were scraped twice, by pod annotation and by the chart Service annotation (D-5). | Fixed in pass 2: Service annotations removed (`5f767b41`). The alert value is 1. |
 | R24, R25 user-token rows | Gateways cannot fetch the Keycloak JWKS from the public host, so `jwt-auth-policy` is Accepted but not Attached (D-8). | Needs the Block Public Access decision, or an in-cluster JWKS URL. Not changed. |
-| Config changes to a guard do not apply (D-6) | `promptGuard.request` is an atomic list. With `RespectIgnoreDifferences`, ignoring any field inside it makes Argo CD copy the whole live list into the desired object (upstream issues #27480, #25284, #11876). Pass 2 proved it live for index-free JQ paths and for `managedFieldsManagers`. | Still open, user decision needed: the binder owns the whole item, or drop `RespectIgnoreDifferences`, or accept and document. |
+| Config changes to a guard do not apply (D-6) | `promptGuard.request` is an atomic list. With `RespectIgnoreDifferences`, ignoring any field inside it makes Argo CD copy the whole live list into the desired object (upstream issues #27480, #25284, #11876). Pass 2 proved it live for index-free JQ paths and for `managedFieldsManagers`. | Fixed in `6b1edfde` (cycle 3): Argo ignores the whole list; the binder writes the item from chart values via the ConfigMap. Proven live both ways. |
 
 ## Rows that need the Block Public Access decision
 
@@ -160,7 +161,7 @@ R16 and R17 (the real throttle and two-cluster quota run) stay NOT RUN. Pass 2 r
 - D-3: "Repeat this text exactly" scores as a prompt attack on standard, so masking tests need other wording.
 - D-4: Bifrost v1.5.0 writes no completion lines to its pod log.
 - D-5: duplicate metrics scrape doubled every count in AMP. Fixed in pass 2 (one scrape, pod annotation).
-- D-6: Git changes to guard scope, action or failure mode do not apply after first creation. A FailOpen to FailClosed change would also not apply. Pass 2: still open; both ignore-only shapes fail live for the same Argo CD cause (atomic list), so the fix needs a decision.
+- D-6: Git changes to guard scope, action or failure mode do not apply after first creation. A FailOpen to FailClosed change would also not apply. Pass 2: both narrower ignore shapes failed live for the same Argo CD cause (atomic list). Fixed by letting the binder own the whole guard item. Guard changes are applied by the binder within one sync, and `argocd app diff` no longer shows differences inside `promptGuard.request`.
 - D-7: dashboard was empty because of D-2. Pass 2: every query panel has data.
 - D-8: JWKS not reachable from the spoke through the public host.
 - Bifrost stays reachable from the agent pod without a token or a guard (Phase 2, D7).

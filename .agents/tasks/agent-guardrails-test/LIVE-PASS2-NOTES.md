@@ -2,7 +2,7 @@
 
 Run 2026-12-14, 13:46Z to 16:36Z (UTC). Account `****2816`, Region `us-west-2` (from `config.local.yaml`; the CLI default is `us-east-1`, so every AWS call passes `us-west-2`). Hub `~/.kube/hub-guardrails.kc` context `hub`, spoke `~/.kube/oap-dev-guardrails.kc` context `oap-dev`. `AWS_PROFILE` unset, caller role `Admin` (Isengard). Argo CD is the EKS Capability (managed). Evidence: `evidence/pass2/` (account masked, operator IP masked, no tokens or passwords). Helper scripts: `evidence/pass2/environment/`. Status table: `LIVE-PASS1-RESULT.md`.
 
-Versions: EKS `v1.37.1-eks-91f89a9` (hub and `oap-dev`), kubectl `v1.34.1`, aws-cli `2.34.40`, helm `v3.18.4`, promtool `3.16.0`, agentgateway controller and proxy `v1.7.0`, Bifrost `v1.5.0`. Feature head `1cd0f0b8`, test head before the reports `c58d7aac`.
+Versions: EKS `v1.37.1-eks-91f89a9` (hub and `oap-dev`), kubectl `v1.34.1`, aws-cli `2.34.40`, helm `v3.18.4`, promtool `3.16.0`, agentgateway controller and proxy `v1.7.0`, Bifrost `v1.5.0`. Feature head `6b1edfde` (it was `1cd0f0b8` until D-6 cycle 3). Test head before the first report commit: `c58d7aac`.
 
 Not done, by instruction: no task install or destroy, `oap-prod` not touched, no VPC Block Public Access, security group or network control changed, no IAM permission added, no ExtMCP stub, no R16 or R17 throttle test, gateway auth policy unchanged.
 
@@ -35,15 +35,22 @@ Scratch objects `evidence/pass2/R15/scratch-routes.yaml`, label `oap.dev/live-te
 - R15 (`R15/amp-alerts-firing.txt`): `ALERTS{alertname="GuardrailFailOpenFired",alertstate="firing",cluster="oap-dev",component="agent-guardrails",severity="warning"}` 1. The first firing sample is at 1797260582 (15:03:02Z), with the first FailOpen counter sample at the same time; the first FailOpen call was at 15:02:49Z. It never showed as pending (the rule has no `for`). Severity is `warning` because the scratch profile is not in `deliberateFailOpen`.
 - Cleanup at 15:09:18Z (`R15/cleanup.txt`). At 15:54:45Z `ALERTS{component="agent-guardrails"}` returned no series, so the alert had resolved (it uses a 10-minute window).
 
-## 5. D-6 (15:25Z to 15:37Z)
+## 5. D-6 (15:25Z to 17:39Z)
 
 Before (`D-6/before.txt`): `llm-standard-guard` identifier `…4d60q8wayiu8`, version 1, FailClosed, Reject, scope `[Messages, ToolOutput]`. Live ignore entry: jqPathExpressions `.spec.backend.ai.promptGuard.request[].bedrockGuardrails.identifier` and `.version`, syncOptions `ServerSideApply=true`, `RespectIgnoreDifferences=true`.
 
 - Cycle 1 (feature `99f4e92c`, already live). The test-only commit `14093208` adds `SystemPrompt` to the standard scope in the dev overlay. It was pushed at 15:26:18Z, and Argo synced `14093208` at 15:28:00Z: "successfully synced (all tasks run)", policy `serverside-applied`. The app stayed OutOfSync on `AgentgatewayPolicy llm-standard-guard`, and the live scope did not change through 15:29:46Z (`D-6/watch-change.txt`). managedFields (`D-6/argo-cycle1.txt`): `f:spec.f:backend.f:ai.f:promptGuard.f:request: {}` is owned by `argocd-controller` (Apply, last 2026-12-09) and by `OpenAPI-Generator` (the binder, Update 2026-12-11), so the list is atomic.
 - Cycle 2 probe (test-only `4de9658b`, registry entry plus `managedFieldsManagers: [OpenAPI-Generator]`). The ApplicationSet picked it up at 15:35:47Z. The app turned Synced while the live scope was still `[Messages, ToolOutput]` (`D-6/watch-cycle2.txt`), so Argo then hid the Git change completely.
-- Root cause: with `RespectIgnoreDifferences=true`, Argo CD patches the desired object with live values for ignored paths. For a custom resource that patch replaces arrays whole, so any ignored field inside `request[]` brings back the whole live list. This matches upstream issues argoproj/argo-cd #27480, #25284 and #11876. Cycle 3 is the plan's "binder owns the whole item", which was implemented as `2ffe14c3` and then reverted in code review. It needs a user decision, so it was not retried.
+- Root cause: with `RespectIgnoreDifferences=true`, Argo CD patches the desired object with live values for ignored paths. For a custom resource that patch replaces arrays whole, so any ignored field inside `request[]` brings back the whole live list. This matches upstream issues argoproj/argo-cd #27480, #25284 and #11876. Cycle 3 is the plan's "binder owns the whole item"; it was first implemented as `2ffe14c3` and reverted in code review, so it went to the orchestrator for a decision, which chose it (option A).
 - Restore: reverts `e694fa6a` and `c58d7aac` were pushed at 15:36:44Z, and the tree equals `adc10016`. The live policy kept identifier `…4d60q8wayiu8`, version 1, FailClosed, `[Messages, ToolOutput]` the whole time. It was never `pending`, and guarded calls kept working (the 15:40Z burst got 50 of 50 200s).
-- Cycle count for this root cause: 2 of 3 used.
+- Cycle 3 (feature `6b1edfde`, merged as `7784d5c6`, 16:45Z):
+  - Argo ignores `/spec/backend/ai/promptGuard/request` as a whole (one JSON pointer). The chart renders each profile's desired guard item (failureMode, action, scope, region, response, guardrail and policy names) into the `guardrail-binder` ConfigMap as `profiles.json`. The binder writes the whole item with the real id and version, as a JSON patch with a `test` of the old item. It never writes `pending`. A failed write logs `cannot write policy <ns>/<name>` and fails the Job. RBAC is unchanged.
+  - Tests: `-k guardrails` 189 passed; the full agent-evaluation suite 601 passed.
+  - Rollout: the app synced `7784d5c6` at 16:47:17Z. The binder Job logged "all guardrail profiles bound" with no write (live already matched). The ApplicationSet regenerated the ignore entry at 16:55:55Z, and the app was Synced and Healthy (`D-6/cycle3-sync.txt`).
+  - Git to policy (`D-6/cycle3-forward-*`): test-only commit `67a0d11f` (standard scope plus `SystemPrompt`) pushed at 17:25:36Z. A guarded call ran every 3 s on `/llm/standard/v1` from 17:25:29Z. Argo synced `67a0d11f`; the PostSync binder ran 17:25:49Z to 17:25:54Z and logged "bound profile standard to guardrail version 1". The live scope was `[SystemPrompt, Messages, ToolOutput]` at 17:26:03Z, with id `…4d60q8wayiu8`, version 1 and FailClosed kept. The app stayed Synced and Healthy. All 22 calls returned 200; none got 503.
+  - Revert (`D-6/cycle3-revert-*`): revert `63b6add1` pushed at 17:37:43Z. The live scope was back to `[Messages, ToolOutput]` by 17:38:09Z, id and version kept, 22 of 22 calls 200. An injection afterwards got 403. The binder logged "bound profile standard to guardrail version 1".
+  - State after (`D-6/cycle3-after.txt`): all three guard policies hold their real id and version 1 and their Git values. The tree equals `7784d5c6`.
+  - Result: D-6 PASS, cycle 3 of 3. No identifier was ever `pending` during a normal sync.
 
 ## 6. R21 (15:37Z)
 
@@ -77,8 +84,8 @@ Temporary AMG VIEWER service account `gr-pass2-r21-viewer` (id 5), with a 1800 s
 
 ## 10. Cleanup and final state (16:34Z to 16:36Z)
 
-Namespaces `gr-pass2` deleted on both clusters. No namespace with label `oap.dev/live-test` and no labeled scratch route or policy remain on either cluster. The only AMG service account is `crossplane-1796849158`. Hub Argo CD: 87 applications, 85 Synced and Healthy (`argo-workflows-hub`, `backstage-hub` Degraded as before), all guardrail apps Synced and Healthy at `c58d7aac` (`evidence/pass2/argo-health/argo-after.txt`).
+Namespaces `gr-pass2` deleted on both clusters (the `oap-dev` one again after the D-6 proof, 17:39Z). No namespace with label `oap.dev/live-test` and no labeled scratch route or policy remain on either cluster. The only AMG service account is `crossplane-1796849158`. Hub Argo CD at 17:40Z: all 87 applications Synced and Healthy, including `argo-workflows-hub` and `backstage-hub`, which recovered on their own (`evidence/pass2/argo-health/argo-after.txt`).
 
 ## Bedrock use in pass 2
 
-57 ApplyGuardrail calls and 114 text units, 1 intervention (the injection), from CloudWatch 13:40Z to 16:36Z (`evidence/pass2/bedrock-usage-cloudwatch.txt`). About 59 model calls through Bifrost: 5 standard, 2 FailOpen, 1 hub check, 50 burst, plus at least one agent turn in W3.
+102 ApplyGuardrail calls and 204 text units, 2 interventions (the two injections), from CloudWatch 13:40Z to 17:40Z (`evidence/pass2/bedrock-usage-cloudwatch.txt`). About 103 model calls through Bifrost: 5 standard, 2 FailOpen, 1 hub check, 50 burst, 44 during the D-6 proof, plus at least one agent turn in W3.
