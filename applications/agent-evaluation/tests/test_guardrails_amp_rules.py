@@ -36,6 +36,20 @@ def test_flag_off_renders_nothing():
     assert _ns(render(CHART, *BASE, *AMP[len(ON):], *XP)) == []
 
 
+@pytest.mark.parametrize("value", ["false", "False", ""])
+def test_the_string_false_from_the_registry_renders_nothing(value):
+    # The registry template renders the flag as a string; "false" is truthy in Helm.
+    args = [*ON, "--set-string", f"guardrails.amp.rules.enabled={value}",
+            "--set", "guardrails.amp.resourcePrefix=pfx", "--set", "guardrails.amp.workspaceRefName=pfx-amp"]
+    assert _ns(render(CHART, *args, *XP)) == []
+
+
+def test_the_string_true_from_the_registry_renders_one_namespace():
+    args = [*ON, "--set-string", "guardrails.amp.rules.enabled=true",
+            "--set", "guardrails.amp.resourcePrefix=pfx", "--set", "guardrails.amp.workspaceRefName=pfx-amp"]
+    assert len(_ns(render(CHART, *args, *XP))) == 1
+
+
 def test_without_the_crossplane_api_nothing_renders_and_the_chart_still_renders():
     docs = render(CHART, *AMP)
     assert _ns(docs) == []

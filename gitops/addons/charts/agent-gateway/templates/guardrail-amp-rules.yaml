@@ -13,9 +13,10 @@ series constants (failure mode, catalog revision) come from this cluster's value
 fleet-wide. A PrometheusRule can still render on the same cluster: nothing evaluates it
 there, so it is harmless.
 Gated on guardrails.enabled, guardrails.amp.rules.enabled and the Crossplane AMP API, so a
-cluster without the provider still renders the rest of the chart.
+cluster without the provider still renders the rest of the chart. The registry passes the flag
+as the string "false" on spokes, which Helm treats as true, so compare the string form.
 */ -}}
-{{- if and (eq (toString .Values.guardrails.enabled) "true") .Values.guardrails.amp.rules.enabled (.Capabilities.APIVersions.Has "amp.aws.upbound.io/v1beta1/RuleGroupNamespace") }}
+{{- if and (eq (toString .Values.guardrails.enabled) "true") (eq (toString .Values.guardrails.amp.rules.enabled) "true") (.Capabilities.APIVersions.Has "amp.aws.upbound.io/v1beta1/RuleGroupNamespace") }}
 {{- include "agent-gateway.guardrailsValidate" . }}
 {{- $amp := .Values.guardrails.amp }}
 {{- if not $amp.resourcePrefix }}
