@@ -85,8 +85,11 @@ ServiceAccount token and sets `LLM_GATEWAY_AUTH_MODE=workload-token`. The v1.8.0
 the token as the bearer on every model call and re-reads the file, so a rotated token is
 picked up without a restart. You do not add the `gateway-identity` trait for this. The
 volume is the same one the trait mounts, so an agent with both gets one volume.
-The gateway removes the bearer after it validates it, because `preserveToken` is not set in
-the chart, so the token is expected not to reach Bifrost. **Not verified** on a cluster.
+The token does reach Bifrost on the `/llm` routes, because `credentialPassthrough` is on
+(pass 1 saw it on every forwarded call). Bifrost runs with `is_vk_mandatory: false`, so it ignores the token.
+Differs from design, accepted: driven by `credentialPassthrough`. Revisit when Bifrost sets
+`is_vk_mandatory: true` (Phase 2 bypass chain): the `/llm` routes must then stop forwarding the
+agent token and send the per-workload virtual key.
 
 ### 2.5 `observe` grants
 `observe` records findings without rejecting. Because it is weaker than the default, an
@@ -268,3 +271,5 @@ account until the `Guardrail` objects are deleted.
 | The agent is rejected as below the minimum | raise `profile` to the namespace minimum named in the message |
 | No per-agent series | check that the metrics attribute policy rendered and is accepted, that the proxy metrics Service has targets, and that the agent calls with a ServiceAccount token (other callers read `other`) |
 | `agentgateway-proxy-metrics` has no targets | the metrics Service selects the proxy pods by the Gateway name. Check the labels on the proxy pod |
+| A prompt is refused with 403 although it looks harmless | the `PROMPT_ATTACK` filter scores some wording as an attack, for example a prompt that starts "Repeat this text exactly:". Reword it. Use other wording when you test masking |
+| No completion lines in the Bifrost pod log | Bifrost v1.5.0 writes none. Read its request log through the `/api/logs` endpoint with the admin credential |

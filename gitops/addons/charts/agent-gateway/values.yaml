@@ -100,6 +100,11 @@ workloadIdentity:
 #
 # Disable on clusters that use backend.auth.oauthTokenExchange instead, which
 # gives tools a reduced-scope token rather than the caller's original one.
+#
+# Guardrails note: this is also why the agent token reaches Bifrost on the /llm
+# routes. Accepted while Bifrost runs is_vk_mandatory: false. Revisit when Bifrost
+# sets is_vk_mandatory: true: the /llm routes must then stop forwarding the agent
+# token and send the per-workload virtual key.
 credentialPassthrough:
   enabled: true
 
