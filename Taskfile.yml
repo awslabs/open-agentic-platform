@@ -724,10 +724,23 @@ tasks:
         # services.k8s.aws/deletion-policy: retain, so the normal path never needs
         # this. It is needed when that is set to false and the bucket must go.
         #
-        # ORDER. The pods keep uploading events for as long as they run, so emptying
-        # a live bucket just races the writers. This task therefore scales the web and
-        # worker Deployments to 0 FIRST and does not scale them back: it is a teardown
-        # step, not a maintenance one. The restore command is printed at the end.
+        # ORDER, and it is the whole subtlety. The pods keep uploading events for as
+        # long as they run, so emptying a live bucket races the writers. Scaling the
+        # Deployments to 0 from here does NOT work either: every addon inherits
+        # automated.selfHeal from gitops/addons/registry/_defaults.yaml, and both
+        # Deployments render replicas from values, so Argo CD sees replicas: 0 as
+        # drift and restores it within seconds.
+        #
+        # The order that converges is the other way round:
+        #   1. set s3.retainOnDelete: false and remove the Application (or its label)
+        #   2. Argo prunes the Deployments, so the writers are gone for good
+        #   3. the Bucket CR stays in deletion, held by its finalizer, because
+        #      DeleteBucket fails on a non-empty bucket; ACK keeps retrying
+        #   4. run this task: it finds that stuck CR (which is why it resolves the
+        #      bucket from the CR and not from langfuse-config, already pruned)
+        #   5. the next ACK retry deletes the now-empty bucket
+        #
+        # So this task does not stop the writers itself. Run it at step 4.
         #
         # This task does NOT delete the bucket. ACK owns that lifecycle; this removes
         # only the objects that block it.
@@ -739,9 +752,12 @@ tasks:
         # time. Prefer the ACK Bucket CR, because it survives when a delete is stuck
         # -- which is exactly when this task is needed -- whereas langfuse-config is
         # already gone once the Application has been pruned.
+        # Selected by the chart's label, NOT by a name suffix: an adopted bucket
+        # (explicit s3.bucket) need not end in -langfuse-events, and that is exactly
+        # the case this CR lookup exists for.
         BUCKET=$(kubectl --context "$CTX" get buckets.s3.services.k8s.aws -A \
-          -o jsonpath='{range .items[*]}{.spec.name}{"\n"}{end}' \
-          | grep -- '-langfuse-events$' | head -1 || true)
+          -l app.kubernetes.io/component=langfuse-blob-store \
+          -o jsonpath='{range .items[*]}{.spec.name}{"\n"}{end}' | head -1 || true)
         NS=$(kubectl --context "$CTX" get configmap -A \
           -o jsonpath='{range .items[?(@.metadata.name=="langfuse-config")]}{.metadata.namespace}{"\n"}{end}' \
           | head -1 || true)
@@ -780,16 +796,22 @@ tasks:
           exit 1
         fi
 
+        # Refuse rather than race. If the Deployments are still up, emptying is
+        # pointless: they refill the bucket before DeleteBucket runs, and scaling
+        # them down from here would be reverted by selfHeal (see ORDER above).
+        WRITERS=0
         if [ -n "$NS" ]; then
-          printf '▸ Scaling langfuse and langfuse-worker to 0 in %s so nothing writes\n' "$NS"
-          kubectl --context "$CTX" scale deployment langfuse langfuse-worker \
-            -n "$NS" --replicas=0
-          kubectl --context "$CTX" wait --for=delete pod \
-            -l 'app in (langfuse,langfuse-worker)' -n "$NS" --timeout=120s || true
-        else
-          printf '▸ No langfuse namespace found, so the Application is already gone;\n'
-          printf '  no writers to stop.\n'
+          WRITERS=$(kubectl --context "$CTX" get deployment langfuse langfuse-worker \
+            -n "$NS" -o jsonpath='{range .items[*]}{.spec.replicas}{"\n"}{end}' 2>/dev/null \
+            | awk '{s+=$1} END {print s+0}')
         fi
+        if [ "$WRITERS" -gt 0 ]; then
+          printf '✗ langfuse is still running in %s (%s replica(s) across web+worker).\n' "$NS" "$WRITERS" >&2
+          printf '  Emptying now would race the writers. Remove the Application first, with\n' >&2
+          printf '  s3.retainOnDelete: false, then re-run this task against the stuck Bucket CR.\n' >&2
+          exit 1
+        fi
+        printf '▸ No writers running; safe to empty.\n'
 
         printf '▸ Emptying %s ...\n' "$BUCKET"
         # Page explicitly: delete-objects accepts at most 1000 keys per call. The
@@ -798,15 +820,21 @@ tasks:
         # response ROOT, which always yielded null, so the loop broke on its first
         # pass and the task reported success having deleted nothing.
         ITER=0
+        DONE=0
         MAXITER=$(( TOTAL / 1000 + 3 ))
         while [ "$ITER" -lt "$MAXITER" ]; do
           ITER=$(( ITER + 1 ))
+          # --max-items bounds the pagination the CLI does BEFORE --query is applied.
+          # Without it each pass lists the entire bucket and keeps the first 1000,
+          # which is quadratic: 2,500 entries took 10 list calls for 3 deletes.
+          # The [:1000] slice stays: it is what keeps the request within S3's
+          # 1000-key limit for DeleteObjects.
           PAYLOAD=$(aws s3api list-object-versions --bucket "$BUCKET" \
-            --region {{.AWS_REGION}} --profile {{.AWS_PROFILE}} \
+            --region {{.AWS_REGION}} --profile {{.AWS_PROFILE}} --max-items 1000 \
             --query '{Objects: [Versions[].{Key: Key, VersionId: VersionId}, DeleteMarkers[].{Key: Key, VersionId: VersionId}][][] | [:1000]}' \
             --output json)
           COUNT=$(printf '%s' "$PAYLOAD" | yq -r '.Objects | length // 0')
-          [ "$COUNT" -eq 0 ] && break
+          if [ "$COUNT" -eq 0 ]; then DONE=1; break; fi
           # DeleteObjects returns HTTP 200 with a per-key <Error> list and the CLI
           # still exits 0, so a bucket with Object Lock or a missing permission
           # would otherwise loop forever printing "removed N".
@@ -821,7 +849,10 @@ tasks:
           fi
           printf '  removed %s object(s)\n' "$COUNT"
         done
-        if [ "$ITER" -ge "$MAXITER" ]; then
+        # Keyed on DONE, not on the counter: a break taken on the LAST allowed pass
+        # leaves ITER == MAXITER, which would report "still not empty" about a
+        # bucket that is in fact empty.
+        if [ "$DONE" -ne 1 ]; then
           printf '✗ Still not empty after %s passes. Something is re-creating objects\n' "$MAXITER" >&2
           printf '  or the deletes are not taking effect; investigate before retrying.\n' >&2
           exit 1
@@ -830,19 +861,19 @@ tasks:
         # Verify rather than assert. The whole point of this task is that the next
         # DeleteBucket succeeds, and the previous version claimed success without
         # ever checking.
+        # JMESPath has NO arithmetic `+`. The obvious `length(a) + length(b)` is
+        # rejected by the CLI as a bad expression, which made every run that
+        # deleted anything exit 252 AFTER the objects were gone -- the task could
+        # not report success. Flatten into one list and take its length instead.
         LEFT=$(aws s3api list-object-versions --bucket "$BUCKET" \
           --region {{.AWS_REGION}} --profile {{.AWS_PROFILE}} \
-          --query 'length(Versions || `[]`) + length(DeleteMarkers || `[]`)' --output text)
+          --query 'length([Versions || `[]`, DeleteMarkers || `[]`][])' --output text)
         if [ "$LEFT" != "0" ]; then
           printf '✗ %s still holds %s entries after emptying.\n' "$BUCKET" "$LEFT" >&2
           exit 1
         fi
-        printf '✓ %s is empty (verified). The bucket itself still exists; ACK deletes\n' "$BUCKET"
-        printf '  it when s3.retainOnDelete is false and the Application is pruned.\n'
-        if [ -n "$NS" ]; then
-          printf '  Langfuse is scaled to 0. To bring it back without a teardown:\n'
-          printf '    kubectl --context %s scale deployment langfuse langfuse-worker -n %s --replicas=1\n' "$CTX" "$NS"
-        fi
+        printf '✓ %s is empty (verified). The bucket itself still exists; the next ACK\n' "$BUCKET"
+        printf '  DeleteBucket retry removes it, now that it has nothing in it.\n'
 
   destroy:
     desc: Remove agentic platform components (does not destroy the base platform)

@@ -35,6 +35,12 @@ kind: Bucket
 metadata:
   name: {{ $bucket }}
   namespace: {{ .Release.Namespace }}
+  labels:
+    # How `task langfuse:empty-blob-store` finds this bucket. It cannot match on
+    # the name: an adopted bucket (explicit s3.bucket) need not end in
+    # -langfuse-events, and that is exactly the case the task's CR lookup exists
+    # for, since the CR outlives a stuck delete while langfuse-config does not.
+    app.kubernetes.io/component: langfuse-blob-store
   annotations:
     argocd.argoproj.io/sync-wave: "-4"
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true

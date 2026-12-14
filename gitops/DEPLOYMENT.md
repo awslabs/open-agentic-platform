@@ -37,16 +37,31 @@ controller** (`templates/s3-blob-store.yaml`). The IAM role and the Pod Identity
 associations use Crossplane, as everywhere else in this chart; only the bucket
 uses ACK, because the platform does not install `provider-aws-s3`.
 
-**Prerequisite, and it is not optional:** the cluster must carry the label
+**Which controller serves the Bucket.** On these hubs ACK runs as the **EKS managed
+capability**, not as the in-cluster open-source controllers: `rg-eks.yaml` declares
+`kind: Capability` / `name: ack` / `type: ACK`, and every `ack_*` flag in
+`gitops/overlays/environments/control-plane/enabled-addons.yaml` is `false`
+(`ack_iam`, `ack_eks`, `ack_ec2`, `ack_ecr`, `ack_s3`, `ack_dynamodb`, `ack_efs`)
+while spokes are nonetheless provisioned by ACK. So the
+`buckets.s3.services.k8s.aws` CRD comes from the capability, and **`ack_s3` should
+stay `false`** — enabling it would install a second, self-managed S3 controller on
+top of the capability, and appmod creates no Pod Identity association for it.
 
-```
-enable_ack_s3: "true"
-```
+**The prerequisite is an IAM one, not an addon one.** By design
+`<resourcePrefix>-ack-capability-role` carries no service permissions: it only holds
+`sts:AssumeRole` on `<resourcePrefix>-cluster-mgmt-*`, and those roles carry the real
+permissions. An `IAMRoleSelector` maps a namespace to the role ACK assumes for the
+resources in it (`multi_acct`, `gitops/configs/multi-acct/values.yaml`). Where no
+selector covers a namespace, ACK falls back to the capability role, which has no S3
+permission, and the Bucket is never created — the same failure mode the overlay
+already documents for `ec2:CreateVpc` on spoke namespaces.
 
-which installs the `ack-s3` addon (appmod-blueprints
-`gitops/addons/registry/platform.yaml`, `s3-chart` 1.3.1). Without it there is no
-`buckets.s3.services.k8s.aws` CRD, the bucket cannot be applied, and the Langfuse
-Application fails to sync. That label is not set by default on any cluster.
+So the Langfuse namespace needs a selector pointing at a `cluster-mgmt` role that
+allows S3 on `arn:aws:s3:::<resourcePrefix>-*-langfuse-events`. Since wave ordering
+is apply-order only (this repo defines no Argo CD health customisation for ACK
+resources), a missing grant does not fail the sync: the pods start, the UI looks
+healthy, and every event upload fails. Check with
+`kubectl -n <langfuse-namespace> describe bucket` after a sync.
 
 #### Upgrading an existing install
 
