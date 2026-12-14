@@ -261,3 +261,17 @@ guardrails.alerts.deliberateFailOpen and the list is not empty. Otherwise it is 
           guard fails on every request (see GuardrailFailClosedRefusals), the model path is
           down, or the proxy metrics are not scraped (the prometheus.io annotations on the proxy pods).
 {{- end }}
+
+{{/*
+  The prompt guard item of one profile as JSON, without identifier and version: the part of
+  promptGuard.request[0] that comes from chart values. Used by guardrail-policy.yaml (which
+  adds the "pending" placeholders) and by guardrail-binder.yaml (the binder writes the whole
+  item, with the real identifier and version, so Argo CD can ignore the list). Call with a
+  dict holding the root context as "root" and the profile name as "name".
+*/}}
+{{- define "agent-gateway.guardrailItem" -}}
+{{- $g := .root.Values.guardrails -}}
+{{- $p := get $g.profiles .name -}}
+{{- $region := required "global.awsRegion is required when guardrails are enabled" .root.Values.global.awsRegion -}}
+{{- dict "bedrockGuardrails" (dict "region" $region "failureMode" $p.failureMode "action" $p.action "policies" (dict "auth" (dict "aws" (dict)))) "scope" $p.scope "response" (dict "message" $g.rejectMessage "statusCode" 403) | toJson -}}
+{{- end }}
