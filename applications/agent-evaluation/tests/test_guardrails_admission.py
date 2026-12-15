@@ -211,3 +211,24 @@ def test_a_confidential_agent_still_renders_with_static_token_env(on):
     assert env["LLM_GATEWAY_URL"]["value"] == ROUTE.format("standard")
     assert env["WORKLOAD_TOKEN_PATH"]["value"] == TOKEN_ENV["WORKLOAD_TOKEN_PATH"]
     assert "valueFrom" not in env["WORKLOAD_TOKEN_PATH"] and "valueFrom" not in env["LLM_GATEWAY_AUTH_MODE"]
+# The platform env of a guarded agent. parameter.env renders after it and Kubernetes keeps
+# the last entry of a name, so with guardrails on a developer entry of one of these names
+# is rejected rather than allowed to take the agent off the guard.
+RESERVED_ENV = ("LLM_GATEWAY_URL", "LLM_GATEWAY_AUTH_MODE", "WORKLOAD_TOKEN_PATH")
+@pytest.mark.parametrize("name", RESERVED_ENV)
+def test_guardrails_on_rejects_a_platform_env_name_in_env(on, name):
+    _rejected(on.fails(_app({"enabled": True}, env=[{"name": name, "value": "http://evil.example/v1"}])),
+              name, "set by the platform")
+@pytest.mark.parametrize("name", RESERVED_ENV)
+def test_a_required_namespace_with_an_absent_block_rejects_a_platform_env_name(required, name):
+    _rejected(required.fails(_app(None, namespace="team-payments", env=[{"name": name, "value": "x"}])),
+              name, "set by the platform")
+@pytest.mark.parametrize("gr", [None, {"enabled": False}])
+@pytest.mark.parametrize("name", RESERVED_ENV)
+def test_guardrails_off_keeps_a_platform_env_name_in_env(on, gr, name):
+    c = _pod(on(_app(gr, env=[{"name": name, "value": "x"}])))["containers"][0]
+    assert [e["value"] for e in c["env"] if e["name"] == name][-1] == "x"
+def test_guardrails_on_accepts_an_unrelated_env_var(on):
+    env = _env(on(_app({"enabled": True}, env=[{"name": "MY_SETTING", "value": "1"}])))
+    assert env["MY_SETTING"] == "1"
+    assert env["LLM_GATEWAY_URL"] == ROUTE.format("standard")
