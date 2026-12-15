@@ -87,11 +87,10 @@ otel-collector:
       awsRegion: '{{.metadata.annotations.aws_region}}'
     langfuse:
       enabled: true
-      # Single hub Langfuse for the whole fleet. The hub sets ingress_domain_name
-      # (its CloudFront host) and uses it directly. A spoke has an EMPTY
-      # ingress_domain_name and no public domain of its own, so it falls back to
-      # the host of oidc_issuer_url (every spoke carries it, pointing at the hub
-      # domain) -> spoke ADOT collectors export traces to the hub Langfuse.
+      # Single hub Langfuse for the whole fleet. A spoke runs no Langfuse, so it
+      # exports to the host of oidc_issuer_url (every spoke carries it, pointing
+      # at the hub domain) -> spoke ADOT collectors export traces to the hub
+      # Langfuse. This holds whether or not the spoke has a public domain of its own.
       #
       # THE HUB EXPORTS IN-CLUSTER, not through its own public domain. Sending
       # hub traces out to the ALB and straight back in is a pointless round trip,
@@ -170,10 +169,10 @@ prometheus-operator-crds:
 # decide how the whole fleet is scored.
 #
 # role is derived the same way the otel-collector derives its Langfuse endpoint:
-# the hub is the cluster with a non-empty ingress_domain_name (its own public
-# domain), and a spoke has none. langfuse.url follows from the same test — the
-# hub reaches Langfuse in-cluster, a spoke over HTTPS on the hub domain (which
-# every spoke carries in oidc_issuer_url).
+# the hub is the cluster labelled fleet_member: control-plane, every other cluster
+# is a spoke (a spoke may have its own public domain). langfuse.url follows from
+# the same test: the hub reaches Langfuse in-cluster, a spoke over HTTPS on the
+# hub domain (which every spoke carries in oidc_issuer_url).
 agent-evaluation:
   namespace: agent-evaluation
   defaultVersion: '0.2.2'
@@ -231,13 +230,13 @@ agent-evaluation:
     # EXPLICIT FIRST, inference only as a fallback.
     #
     # An `agent_evaluation_role` annotation on the cluster secret wins outright.
-    # Inferring from `ingress_domain_name` is convenient but it decides something
-    # too important to leave implicit: the hub is the single writer of the
-    # project-wide Langfuse objects, so a spoke that is given its own public
-    # domain for an unrelated reason would silently promote itself to hub and
-    # start republishing the catalog evaluators and the judge connection that the
-    # real hub owns. Two hubs is the one state the ownership model has no answer
-    # for.
+    # Otherwise the role is inferred from the `fleet_member` label
+    # (`control-plane` is the hub). The inference decides something too
+    # important to leave implicit: the hub is the single writer of the
+    # project-wide Langfuse objects, so a cluster wrongly labelled as the hub
+    # would start republishing the catalog evaluators and the judge connection
+    # that the real hub owns. Two hubs is the one state the ownership model has
+    # no answer for.
     #
     # Setting it explicitly on the hub, and leaving every spoke to infer, is the
     # recommended configuration.
