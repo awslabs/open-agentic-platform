@@ -800,9 +800,9 @@ tasks:
         fi
 
         if [ "{{.CONFIRM}}" != "yes" ]; then
-          printf '\n⚠ This scales Langfuse to zero and deletes EVERY object and version\n'
-          printf '  above. Event blobs are the raw traces behind the UI and are not\n'
-          printf '  recoverable afterwards. Re-run with CONFIRM=yes to proceed:\n'
+          printf '\n⚠ This deletes EVERY object and version above (the task refuses to run\n'
+          printf '  while Langfuse is still up). Event blobs are the raw traces behind the\n'
+          printf '  UI and are not recoverable afterwards. Re-run with CONFIRM=yes to proceed:\n'
           printf '    task langfuse:empty-blob-store CONFIRM=yes\n'
           exit 1
         fi
@@ -810,10 +810,17 @@ tasks:
         # Refuse rather than race. If the Deployments are still up, emptying is
         # pointless: they refill the bucket before DeleteBucket runs, and scaling
         # them down from here would be reverted by selfHeal (see ORDER above).
+        # --ignore-not-found, because on the preserveResourcesOnDeletion: true path
+        # the Deployments are deleted by hand while langfuse-config (hence NS)
+        # survives: a plain get then exits 1 on NotFound and, under pipefail, kills
+        # the script with no message. stderr is NOT redirected, so a real failure
+        # (auth, connection) still stops the task and says why.
+        # scripts/test-empty-blob-store.sh pins the gone / half / running cases.
         WRITERS=0
         if [ -n "$NS" ]; then
           WRITERS=$(kubectl --context "$CTX" get deployment langfuse langfuse-worker \
-            -n "$NS" -o jsonpath='{range .items[*]}{.spec.replicas}{"\n"}{end}' 2>/dev/null \
+            -n "$NS" --ignore-not-found \
+            -o jsonpath='{range .items[*]}{.spec.replicas}{"\n"}{end}' \
             | awk '{s+=$1} END {print s+0}')
         fi
         if [ "$WRITERS" -gt 0 ]; then

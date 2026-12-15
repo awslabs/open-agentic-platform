@@ -47,7 +47,8 @@ while spokes are nonetheless provisioned by ACK. So the
 stay `false`** — enabling it would install a second, self-managed S3 controller on
 top of the capability, and appmod creates no Pod Identity association for it.
 
-**The prerequisite is an IAM one, and the chart ships it.** The capability role is
+**The prerequisite is an IAM one, and the chart ships it.** On hubs built by the
+kro/ACK provider (`rg-eks`), the capability role is
 `<cluster-name>-ack-capability-role` (named after the cluster in appmod `rg-eks.yaml`,
 not after the resource prefix). It is scoped, not empty: on a control-plane hub it
 carries `AssumeWorkloadRoles` (`sts:AssumeRole` on `<resourcePrefix>-cluster-mgmt-*`),
@@ -56,11 +57,14 @@ as S3. ACK assumes a `cluster-mgmt` role only in a namespace an `IAMRoleSelector
 covers. The hub's `multi_acct` selectors cover the hub's own namespace, not
 `langfuse`, so the chart creates one more: `<namespace>-langfuse-s3`, mapping the
 `s3.services.k8s.aws` group in the Langfuse namespace, and only the chart's Bucket
-(by label), to `arn:aws:iam::<accountId>:role/<resourcePrefix>-cluster-mgmt-s3`. The
-cluster providers create that role with `AmazonS3FullAccess`. The account id comes
-from the cluster secret's `aws_account_id` annotation. Without the selector ACK falls
+(by label), to `arn:<partition>:iam::<accountId>:role/<resourcePrefix>-cluster-mgmt-s3`.
+The cluster providers create that role with `AmazonS3FullAccess`. The account id comes
+from the cluster secret's `aws_account_id` annotation, the partition from
+`aws_partition` (default `aws`). On an `rg-eks` hub, without the selector ACK falls
 back to the capability role and `CreateBucket` is denied, the same failure the
-overlay documents for `ec2:CreateVpc` on spoke namespaces.
+overlay documents for `ec2:CreateVpc` on spoke namespaces. On a `kind-crossplane` hub
+the capability role is `<hub>-ACKCapabilityRole`, which assumes `cluster-mgmt-*`
+through its `ack-assume-role` inline policy; the same selector works there.
 
 Do not fix a denial by granting S3 to the capability role: it is shared by every
 cluster in the fleet, and it is itself a kro/ACK-managed role, so an imperative

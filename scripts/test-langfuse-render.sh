@@ -370,6 +370,14 @@ selector retain retain $R $P $C
 # shellcheck disable=SC2086
 selector delete delete $R $P $C --set s3.retainOnDelete=false
 
+# Partition: the ARNs follow global.awsPartition (GovCloud / China hubs).
+# shellcheck disable=SC2086
+ok     'partition in selector ARN'      'arn: arn:aws-cn:iam::012345678901:role/peeks-cluster-mgmt-s3' $R $P $C --set global.awsPartition=aws-cn
+# shellcheck disable=SC2086
+ok     'partition in pod bucket policy' '"Resource": "arn:aws-cn:s3:::peeks-hub-langfuse-events/\*"'   $R $P $C --set global.awsPartition=aws-cn
+# shellcheck disable=SC2086
+absent 'no hardcoded arn:aws:s3 left'   'arn:aws:s3:::'                                                $R $P $C --set global.awsPartition=aws-cn
+
 # shellcheck disable=SC2086
 guard 'accountId required'   'global.accountId must be set'  $R $P $C --set-string global.accountId=
 # shellcheck disable=SC2086

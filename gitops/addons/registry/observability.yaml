@@ -24,6 +24,8 @@ langfuse:
       resourcePrefix: '{{.metadata.annotations.resource_prefix}}'
       # ARN of the cluster-mgmt-s3 role the ACK IAMRoleSelector points at.
       accountId: '{{ index .metadata.annotations "aws_account_id" }}'
+      # Partition for the same ARNs; "aws" unless the hub annotates otherwise.
+      awsPartition: '{{ default "aws" (index .metadata.annotations "aws_partition") }}'
     clusterName: '{{.metadata.annotations.aws_cluster_name}}'
     ingress:
       enabled: true

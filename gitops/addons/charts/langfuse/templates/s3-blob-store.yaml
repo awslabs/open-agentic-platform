@@ -20,14 +20,17 @@ adopts; never let this chart delete one it did not create. */ -}}
 # any addon. Leave `ack_s3` false: enabling it would stack a second, self-managed
 # controller that holds no AWS identity.
 #
-# WHICH ROLE ACK USES. The capability role (<cluster-name>-ack-capability-role)
-# is scoped: it may assume <resourcePrefix>-cluster-mgmt-*, but it carries no S3
-# data-plane permission. ACK assumes a cluster-mgmt role only for a namespace an
-# IAMRoleSelector covers, and the hub's multi-acct selectors cover the hub's own
-# namespace, not this one. So this file ships the selector for this namespace,
-# pointing at <resourcePrefix>-cluster-mgmt-s3, which the cluster providers
-# create with AmazonS3FullAccess. Without it ACK falls back to the capability
-# role and CreateBucket is denied.
+# WHICH ROLE ACK USES. On hubs built by the kro/ACK provider (rg-eks), the
+# capability role (<cluster-name>-ack-capability-role) is scoped: it may assume
+# <resourcePrefix>-cluster-mgmt-*, but it carries no S3 data-plane permission,
+# so without a selector ACK falls back to it and CreateBucket is denied. On a
+# kind-crossplane hub the capability role is <hub>-ACKCapabilityRole, which
+# assumes cluster-mgmt-* through its ack-assume-role inline policy. ACK assumes
+# a cluster-mgmt role only for a namespace an IAMRoleSelector covers, and the
+# hub's multi-acct selectors cover the hub's own namespace, not this one. So
+# this file ships the selector for this namespace, pointing at
+# <resourcePrefix>-cluster-mgmt-s3, which both providers create with
+# AmazonS3FullAccess; the selector works the same on either.
 #
 # WHY NOT appmod's s3bucket.kro.run RGD, which does the selector and the region
 # annotation for you. It has no deletion-policy input (ACK's default is delete),
@@ -64,7 +67,7 @@ metadata:
 {{- fail (printf "langfuse: global.accountId %q is not a 12-digit AWS account id" $account) }}
 {{- end }}
 spec:
-  arn: arn:aws:iam::{{ $account }}:role/{{ include "langfuse.resourcePrefix" . }}-cluster-mgmt-s3
+  arn: arn:{{ $.Values.global.awsPartition | default "aws" }}:iam::{{ $account }}:role/{{ include "langfuse.resourcePrefix" . }}-cluster-mgmt-s3
   namespaceSelector:
     names:
       - {{ .Release.Namespace }}
@@ -174,7 +177,7 @@ spec:
               {
                 "Effect": "Allow",
                 "Action": "s3:ListBucket",
-                "Resource": "arn:aws:s3:::{{ $bucket }}"
+                "Resource": "arn:{{ $.Values.global.awsPartition | default "aws" }}:s3:::{{ $bucket }}"
               },
               {
                 "Effect": "Allow",
@@ -184,7 +187,7 @@ spec:
                   "s3:DeleteObject",
                   "s3:AbortMultipartUpload"
                 ],
-                "Resource": "arn:aws:s3:::{{ $bucket }}/*"
+                "Resource": "arn:{{ $.Values.global.awsPartition | default "aws" }}:s3:::{{ $bucket }}/*"
               }
             ]
           }

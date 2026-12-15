@@ -17,6 +17,10 @@ global:
   # ACK IAMRoleSelector in templates/s3-blob-store.yaml points at. Empty on purpose:
   # the render fails without it rather than committing an account id to git.
   accountId: ""
+  # AWS partition for the ARNs in templates/s3-blob-store.yaml (the selector's
+  # role ARN and the pod role's bucket policy): aws, aws-cn or aws-us-gov. Set
+  # from the cluster secret's aws_partition annotation when present.
+  awsPartition: "aws"
 
 clusterName: ""
 
