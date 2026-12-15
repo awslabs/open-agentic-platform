@@ -108,9 +108,11 @@ jobs:
         with:
           version: "0.12.17"
 
+      # Same Node major as the browser-mcp base image, so npm install -g resolves
+      # its extra with the npm major the image ships.
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "26"
 
       - name: Generate ATTRIBUTION.md
         run: bash oss/run.sh -s "${{ matrix.component }}"
