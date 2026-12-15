@@ -113,6 +113,18 @@ def test_untag_of_the_cluster_key_is_denied():
     assert st["Condition"] == {"ForAnyValue:StringEquals": {"aws:TagKeys": ["platform.gitops.io/cluster"]}}
 
 
+def test_retagging_a_guardrail_to_another_cluster_is_denied():
+    # Only when the request sets the cluster tag: StringNotEquals on an absent key would
+    # match and deny every TagResource call that sets other tags.
+    st = _sid(_policy(), "DenyRetagToAnotherCluster")
+    assert st["Effect"] == "Deny" and st["Action"] == ["bedrock:TagResource"]
+    assert st["Resource"] == ["arn:aws:bedrock:us-west-2:111122223333:guardrail/*"]
+    assert st["Condition"] == {
+        "StringNotEquals": {"aws:RequestTag/platform.gitops.io/cluster": "c1"},
+        "Null": {"aws:RequestTag/platform.gitops.io/cluster": "false"},
+    }
+
+
 def test_guardrail_profile_statement_has_no_tag_condition():
     st = _sid(_policy(), "UseGuardrailProfile")
     assert set(st["Action"]) == {"bedrock:CreateGuardrail", "bedrock:UpdateGuardrail"}

@@ -657,7 +657,12 @@ are allowed on `guardrail/*` only when `aws:ResourceTag/platform.gitops.io/clust
 equals this cluster. `CreateGuardrail` lists no `guardrail` resource type, so it is
 allowed on `*` with `aws:RequestTag/platform.gitops.io/cluster` equal to this cluster.
 A `Deny` on `UntagResource` when `aws:TagKeys` contains the cluster key stops a
-guardrail from being untagged out of scope. The three reads `GetGuardrail`,
+guardrail from being untagged out of scope. A second `Deny`, `DenyRetagToAnotherCluster`,
+blocks `TagResource` when the request sets `aws:RequestTag/platform.gitops.io/cluster`
+to anything but this cluster (`StringNotEquals`, with `Null` false so calls that set
+other tags still work), so a guardrail in scope cannot be retagged to another cluster.
+The Service Authorization Reference lists `aws:RequestTag/${TagKey}` for `TagResource`
+on the `guardrail` resource type. The three reads `GetGuardrail`,
 `ListTagsForResource` and `ListGuardrails` carry no tag condition. All three are in
 one statement, `ReadGuardrailsWithoutTagCondition`, on `guardrail/*` in the account and
 Region, the resource type the Service Authorization Reference gives them. The live install showed why: the provider's first call
