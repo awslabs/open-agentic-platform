@@ -9,7 +9,7 @@ OFF = ["--set", "global.clusterName=c1", "--set", "global.awsRegion=us-west-2",
        "--set-string", "global.awsAccountId=111122223333"]
 ON = OFF + ["--set-string", "guardrails.enabled=true"]
 def _iam_roles(docs):
-    return [d for d in of_kind(docs, "Role") if d["apiVersion"].startswith("iam.aws.upbound.io")]
+    return [d for d in of_kind(docs, "Role") if d["apiVersion"].partition("/")[0] == "iam.aws.upbound.io"]
 def test_flag_off_renders_no_guardrail_role():
     docs = render(CHART, *OFF)
     assert _iam_roles(docs) == [] and of_kind(docs, "PodIdentityAssociation") == []
@@ -213,7 +213,7 @@ def test_flag_on_renders_a_cluster_ip_metrics_service():
     # D-5: the proxy pods carry the scrape annotations, so the Service must not, or the
     # same proxy is scraped twice.
     ann = svc["metadata"].get("annotations") or {}
-    assert not [k for k in ann if k.startswith("prometheus.io/")]
+    assert not [k for k in ann if k.partition("/")[0] == "prometheus.io"]
     assert svc["spec"]["selector"] == {
         "app.kubernetes.io/name": "agentgateway-proxy",
         "app.kubernetes.io/instance": "agentgateway-proxy",
