@@ -20,8 +20,11 @@ bash oss/run.sh -s browser-mcp
 bash oss/run.sh -a            # every component in oss/components.json
 ```
 
-Requirements: `python3`, `uv`, `node` and `npm`, and network access to PyPI and the
-npm registry. No JVM and no container runtime are needed.
+Requirements: `python3`, `uv`, Node.js 26 with the `npm` it bundles, and network
+access to PyPI and the npm registry. No JVM and no container runtime are needed.
+Node 26 is the major of the `browser-mcp` base image and of the CI workflow, so the
+`chrome-devtools-mcp` extra is resolved with the npm major the image ships and the
+document matches the one CI checks.
 
 `scan.py` and `render.py` have unit tests for licence parsing and mapping,
 site-packages and npm tree reading, curations, the licence-file search, the OS-layer
@@ -49,7 +52,7 @@ The analyzer per ecosystem:
 | Ecosystem | Source of the dependency tree | Source of licence data |
 |---|---|---|
 | Python (`uv`) | `uv pip install --target` of the component's `pyproject.toml`, with the same flags as its Dockerfile | `*.dist-info/METADATA` and the licence files in each `*.dist-info` |
-| npm | `package-lock.json`, runtime entries only (`dev` entries dropped) | `license` field of the lockfile, licence files from `npm ci --omit=dev --ignore-scripts` |
+| npm | `package-lock.json`, runtime entries only (`dev` entries dropped) | `license` field of the lockfile, else of the installed `package.json`; licence files from `npm ci --omit=dev --ignore-scripts` |
 
 The `strands-agent-base` Dockerfile installs from `pyproject.toml` with no lockfile,
 so the Python tree is the one uv resolves on the generation date, not necessarily
@@ -60,8 +63,9 @@ wheels or markers. The same holds for the `chrome-devtools-mcp` extra of
 its dependency tree is the one npm resolves on the generation date.
 
 Free-text licence names such as `Apache 2.0` are mapped to SPDX identifiers in
-`scan.py`. When a package's metadata has no usable licence value, add a curation to
-`ort/curations.yml` (ORT package curation format) with the file that supports it.
+`scan.py`. When a package's metadata has no usable licence value, `scan.py` fails and names
+the package; add a curation to `ort/curations.yml` (ORT package curation format)
+with the file that supports it.
 Curation ids are exact versions and exact names. When a component's tree has a
 curated package but not at the curated version, `scan.py` fails and names the
 curation, so the licence is checked again at the new version before the document is
@@ -115,3 +119,9 @@ Alpine-based images, which no current component uses.)
 Run `bash oss/run.sh -s <component>` after changing a dependency and commit the
 regenerated `ATTRIBUTION.md`. The `OSS attribution` workflow does the same on manual
 dispatch and opens one pull request per component.
+
+On every pull request that touches `oss/` or a pilot image's `Dockerfile`,
+`pyproject.toml`, `package.json` or `package-lock.json`, the workflow also runs the
+unit tests and regenerates `applications/browser-mcp/ATTRIBUTION.md`, and fails when
+the committed document differs. `strands-agent-base` is not compared that way: it has
+no lockfile, so its document changes with every matching PyPI release.

@@ -194,6 +194,43 @@ def test_scan_npm_tree_collects_bundled_third_party_notices(tmp_path):
         ["LICENSE", "dist/THIRD_PARTY_NOTICES.txt"]
 
 
+@pytest.mark.parametrize("pkg_json, expected", [
+    ({"license": "Apache-2.0"}, {"spdx_expression": "Apache-2.0"}),
+    ({"license": {"type": "MIT", "url": "https://example.com"}}, {"spdx_expression": "MIT"}),
+    ({"licenses": [{"type": "MIT"}]}, {}),
+    ({}, {}),
+])
+def test_scan_npm_tree_falls_back_to_package_json_licence(tmp_path, pkg_json, expected):
+    # Some npm versions leave `license` out of the lockfile entry.
+    project = _npm_project(tmp_path / "app", {
+        "node_modules/nolock": {"version": "1.6.0"},
+    }, files=[("node_modules/nolock/package.json", json.dumps(pkg_json))])
+
+    (pkg,) = scan.scan_npm_tree(project, tmp_path / "work")
+
+    assert pkg["declared_licenses_processed"] == expected
+
+
+def test_scan_npm_tree_prefers_the_lockfile_licence(tmp_path):
+    project = _npm_project(tmp_path / "app", {
+        "node_modules/both": {"version": "1.0.0", "license": "ISC"},
+    }, files=[("node_modules/both/package.json", json.dumps({"license": "MIT"}))])
+
+    (pkg,) = scan.scan_npm_tree(project, tmp_path / "work")
+
+    assert pkg["declared_licenses_processed"] == {"spdx_expression": "ISC"}
+
+
+def test_undeclared_lists_packages_without_licence_or_curation():
+    packages = [
+        scan.ort_package("NPM", "", "declared", "1", "MIT", "", ""),
+        {**scan.ort_package("PyPI", "", "curated", "1", None, "", ""),
+         "concluded_license": "BSD-2-Clause"},
+        scan.ort_package("NPM", "@s", "bare", "1", None, "", ""),
+    ]
+
+    assert scan.undeclared(packages) == ["NPM:@s:bare:1"]
+
 
 def test_stale_curations_reports_only_a_version_mismatch():
     packages = [{"id": "PyPI::a:2"}, {"id": "PyPI::b:1"}, {"id": "NPM:@s:c:1.0"}]

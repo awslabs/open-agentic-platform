@@ -257,8 +257,25 @@ def npm_urls(pkg_json: dict) -> tuple[str, str]:
     return homepage, repo
 
 
+def npm_license(entry: dict, pkg_json: dict) -> str | None:
+    """The `license` field of the lockfile entry, else of the installed package.json.
+
+    npm copies `license` into the lockfile from the registry, and not every npm
+    version does it for every package: npm 10.5 (Node 18) leaves it out for
+    chrome-devtools-mcp@1.6.0, whose package.json declares Apache-2.0. A package.json
+    may still use the deprecated object form {"type": ..., "url": ...}. The
+    deprecated `licenses` array is not read: such a package needs a curation.
+    """
+    lic = entry.get("license") or pkg_json.get("license")
+    if isinstance(lic, dict):
+        lic = lic.get("type")
+    if isinstance(lic, str) and lic.strip():
+        return lic.strip()
+    return None
+
+
 def scan_npm_tree(project: Path, work: Path) -> list[dict]:
-    """Read the lockfile of an installed project; licence files from node_modules."""
+    """Read the lockfile of an installed project; licence data and files from node_modules."""
     lock = json.loads((project / "package-lock.json").read_text())
     if lock.get("lockfileVersion", 0) < 2:
         die(f"{project / 'package-lock.json'}: lockfileVersion 2 or later is required")
@@ -287,7 +304,7 @@ def scan_npm_tree(project: Path, work: Path) -> list[dict]:
         copy_license_files(files, work / "src" / "NPM" / (namespace or "unknown") / base / version)
         homepage, vcs = npm_urls(pkg_json)
         seen[(name, version)] = ort_package("NPM", namespace, base, version,
-                                            entry.get("license"), homepage, vcs)
+                                            npm_license(entry, pkg_json), homepage, vcs)
     return [seen[k] for k in sorted(seen)]
 
 
@@ -370,6 +387,16 @@ def stale_curations(packages: list[dict], curations: dict[str, dict]) -> list[st
     return stale
 
 
+def undeclared(packages: list[dict]) -> list[str]:
+    """Ids of the packages with neither a declared licence nor a curation.
+
+    render.py would write `not declared` for them, which is not an acceptable
+    statement in a published attribution document.
+    """
+    return sorted(p["id"] for p in packages
+                  if not p["declared_licenses_processed"] and not p.get("concluded_license"))
+
+
 # --------------------------------------------------------------------------- main
 
 ANALYZERS = {"python-uv": analyze_python_uv, "npm": analyze_npm}
@@ -398,6 +425,11 @@ def main() -> None:
         die("curation for a version this tree does not have; check the package's "
             "licence at the new version and update the id in oss/ort/curations.yml: "
             + "; ".join(stale))
+    missing = undeclared(every_package)
+    if missing:
+        die("no licence in the package metadata and no curation; check the package's "
+            "licence file and add a curation to oss/ort/curations.yml: "
+            + "; ".join(missing))
 
     stages = dockerfile_stages(repo / comp["path"] / "Dockerfile")
     (work / "analyzer-result.json").write_text(json.dumps(
