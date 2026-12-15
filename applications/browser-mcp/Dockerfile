@@ -18,7 +18,16 @@
 # same content, served by AWS, so anonymous pulls are not subject to Docker Hub's
 # anonymous pull limit, which matters for repeated and CI builds. What makes the
 # base reproducible is the @sha256 pin, not the registry.
-FROM public.ecr.aws/docker/library/node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
+#
+# Node 26 (Active LTS from 2026-10-28, security support to 2029-04-30) rather
+# than 20, which left Maintenance LTS on 2026-04-30: the digest that pin
+# resolved to was built 2026-04-22 and upstream no longer rebuilds the tag, so
+# it only accumulates unpatched advisories, in the Debian packages and in the
+# JavaScript libraries npm bundles alike. OpenSSL is linked into the Node
+# binary, so it is not visible to an image scanner either way. Pinning is what
+# makes the base reproducible; it is not what keeps it patched, so the major
+# still has to be one upstream maintains.
+FROM public.ecr.aws/docker/library/node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
 
 # We attach to a REMOTE browser over CDP, so puppeteer must NOT download a local
 # Chromium (that would be the bulk of the image and is never used in connect mode).

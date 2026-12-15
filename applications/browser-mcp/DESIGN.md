@@ -819,7 +819,7 @@ Remaining:
   - `src/agentcore.js` — browser resolution, session start/stop, and the SigV4
     WS-upgrade signing ported from the Python SDK reference.
   - `src/catalog.js` — boot-time browser-less tool discovery + allow/deny filter.
-  - `src/config.js`, `src/log.js`, `Dockerfile` (node:20-bookworm-slim, pinned by digest),
+  - `src/config.js`, `src/log.js`, `Dockerfile` (node:26-bookworm-slim, pinned by digest),
     `package.json` (all deps pinned).
   - `test/e2e-multisession.js`, `test/idle-eviction.js`,
     `test/abandoned-session.js`, `test/dying-agent.js` — self-timeout harnesses;
