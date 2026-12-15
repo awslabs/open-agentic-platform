@@ -331,6 +331,15 @@ template: {
 		_guardrailsRequired: "set" & "namespace \(context.namespace) requires guardrails (minimum profile \(_gRequiredHere[0])): guardrails.enabled: false is rejected here. Remove the guardrails block to get the minimum profile, or set guardrails: {enabled: true, profile: \(_gRequiredHere[0])} or a stronger profile."
 	}
 	if _gEnabled {
+		// The guarded route and its token are platform env. parameter.env renders after
+		// them and Kubernetes keeps the last entry of a name, so a developer entry of
+		// the same name would take the agent off the guard. Rejected, not dropped, so
+		// the developer learns why their value is not used.
+		_gReservedEnv: ["LLM_GATEWAY_URL", "LLM_GATEWAY_AUTH_MODE", "WORKLOAD_TOKEN_PATH"]
+		_gEnvOverrides: [for e in parameter.env if list.Contains(_gReservedEnv, e.name) {e.name}]
+		if len(_gEnvOverrides) > 0 {
+			_guardrailsReservedEnv: "set" & "env \(strings.Join(_gEnvOverrides, ", ")) is set by the platform when guardrails are on (it routes model calls through the guardrail route and its token) and cannot be set in env. Remove \(strings.Join(_gEnvOverrides, ", ")) from env."
+		}
 		if !list.Contains(_gOrder, _gProfile) {
 			_guardrailsUnknownProfile: "set" & "guardrails.profile \(_gProfile) is not a profile on this platform. Known profiles, weakest first: \(strings.Join(_gOrder, ", "))."
 		}

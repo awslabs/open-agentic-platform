@@ -12,7 +12,10 @@
   guardrail resource type with aws:ResourceTag, so they carry that condition. The reads are
   the exception (see the ReadGuardrailsWithoutTagCondition statement below). CreateGuardrail
   lists no guardrail resource type, so it sits on "*" with an aws:RequestTag condition. A Deny stops the cluster tag from being removed, so a
-  guardrail cannot be untagged out of scope. bedrock:TagResource is needed to create a
+  guardrail cannot be untagged out of scope. A second Deny stops TagResource from setting the
+  cluster tag to another cluster's name, so a guardrail in scope cannot be retagged to another
+  cluster. The Service Authorization Reference lists aws:RequestTag for TagResource on the
+  guardrail resource type. bedrock:TagResource is needed to create a
   tagged guardrail, and how the create-time tag call meets the ResourceTag condition is not
   documented. The live test checks it. Do not add an unconditioned TagResource to work
   around a failure: it would let this role tag an out-of-scope guardrail into scope.
@@ -64,6 +67,14 @@
       "Action" (list "bedrock:UntagResource")
       "Resource" (list $guardrailArn)
       "Condition" (dict "ForAnyValue:StringEquals" (dict "aws:TagKeys" (list $tagKey)))) }}
+{{- /* Only when the request carries the cluster tag (Null false): a negated operator on an
+       absent key matches, so without it this Deny would block every TagResource call that sets
+       other tags. */}}
+{{- $requestTagKey := printf "aws:RequestTag/%s" $tagKey }}
+{{- $statements = append $statements (dict "Sid" "DenyRetagToAnotherCluster" "Effect" "Deny"
+      "Action" (list "bedrock:TagResource")
+      "Resource" (list $guardrailArn)
+      "Condition" (dict "StringNotEquals" (dict $requestTagKey $cluster) "Null" (dict $requestTagKey "false"))) }}
 {{- $policy := dict "Version" "2012-10-17" "Statement" $statements }}
 apiVersion: v1
 kind: ServiceAccount
