@@ -14,13 +14,16 @@
 # a typo and an upstream spelling change alike: pyasn1-modules does not match
 # pyasn1_modules, nor pyyaml PyYAML.
 
-- id: "PyPI::python-dateutil:2.9.0.post0"
+- id: "PyPI::python-dateutil:4.0.0"
   curations:
     comment: >-
-      Metadata declares "Dual License". The LICENSE file applies BSD-3-Clause to
-      all of the code ("The above BSD License Applies to all code, even that also
-      covered by Apache 2.0") and, in addition, Apache-2.0 to contributions after
-      2017-12-01 and to re-licensed code. Both licences apply at once, hence AND.
+      Metadata declares "License-Expression: BSD-3-Clause", which leaves out the
+      Apache-2.0 part. The LICENSE file, byte-identical to the one of 2.9.0.post0,
+      applies BSD-3-Clause to all of the code ("The above BSD License Applies to
+      all code, even that also covered by Apache 2.0") and, in addition, Apache-2.0
+      to contributions after 2017-12-01 and to re-licensed code; AUTHORS.md, also
+      shipped as a licence file, states the same dual licensing. Both licences
+      apply at once, hence AND.
     concluded_license: "Apache-2.0 AND BSD-3-Clause"
 
 - id: "PyPI::pyasn1_modules:0.4.2"
