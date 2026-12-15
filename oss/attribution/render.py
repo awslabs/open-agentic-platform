@@ -26,7 +26,8 @@
 #   input files. A package without a licence file is still listed, with a link to
 #   its SPDX licence page when its licence is a single SPDX identifier and with no
 #   link otherwise; upstream fetches a generic text or drops the package.
-# - Packages are sorted by name (case-insensitive), then version.
+# - Packages are sorted by name (case-insensitive), then version (digit runs compared
+#   as numbers).
 # - A component name in the title, a scope section, a summary table and a section
 #   for components shipped outside the package manager tree.
 #
@@ -130,9 +131,15 @@ def package_section(pkg: dict, src: Path) -> tuple[dict, str]:
     return row, "\n".join(out)
 
 
+def version_key(version: str) -> tuple:
+    """Compare runs of digits as numbers, so 1.9.0 sorts before 1.10.0."""
+    return tuple((0, int(t)) if t.isdigit() else (1, t)
+                 for t in re.split(r"(\d+)", version) if t)
+
+
 def sort_key(pkg: dict) -> tuple:
     pkg_type, namespace, name, version = parse_id(pkg["id"])
-    return (display_name(namespace, name, pkg_type).lower(), version)
+    return (display_name(namespace, name, pkg_type).lower(), version_key(version))
 
 
 def summary_table(rows: list[dict]) -> str:

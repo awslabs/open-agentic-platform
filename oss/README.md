@@ -53,7 +53,11 @@ The analyzer per ecosystem:
 
 The `strands-agent-base` Dockerfile installs from `pyproject.toml` with no lockfile,
 so the Python tree is the one uv resolves on the generation date, not necessarily
-the one in a given image build.
+the one in a given image build. uv resolves it for x86_64 Linux
+(`--python-platform linux`); an arm64 build could pull different platform-specific
+wheels or markers. The same holds for the `chrome-devtools-mcp` extra of
+`browser-mcp`: the Dockerfile installs it with `npm install -g` and no lockfile, so
+its dependency tree is the one npm resolves on the generation date.
 
 Free-text licence names such as `Apache 2.0` are mapped to SPDX identifiers in
 `scan.py`. When a package's metadata has no usable licence value, add a curation to

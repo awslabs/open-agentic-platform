@@ -282,3 +282,26 @@ def test_sort_key_orders_names_case_insensitively():
     packages = [{"id": i} for i in ("NPM::Zeta:1.0", "NPM::alpha:2.0", "NPM:@b:c:1.0")]
     assert [p["id"] for p in sorted(packages, key=render.sort_key)] == \
         ["NPM:@b:c:1.0", "NPM::alpha:2.0", "NPM::Zeta:1.0"]
+
+
+def test_sort_key_orders_versions_numerically():
+    packages = [{"id": i} for i in ("NPM::a:1.10.0", "NPM::a:1.9.0", "NPM::a:1.9.0-rc.1")]
+    assert [p["id"] for p in sorted(packages, key=render.sort_key)] == \
+        ["NPM::a:1.9.0", "NPM::a:1.9.0-rc.1", "NPM::a:1.10.0"]
+
+
+# --------------------------------------------------------------------------- committed documents
+
+COMPONENTS = json.loads((OSS / "components.json").read_text())
+
+
+@pytest.mark.parametrize("component", sorted(COMPONENTS))
+def test_committed_attribution_names_the_current_base_image(component):
+    """A Dockerfile base-image change must come with a regenerated ATTRIBUTION.md.
+
+    This only checks the base image line; it does not regenerate the document.
+    """
+    app = OSS.parent / COMPONENTS[component]["path"]
+    base = scan.dockerfile_stages(app / "Dockerfile")[-1]
+    assert f"The final stage of the Dockerfile is based on `{base}`." in \
+        (app / "ATTRIBUTION.md").read_text()
