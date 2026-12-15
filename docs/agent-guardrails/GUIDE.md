@@ -56,6 +56,10 @@ spec:
 There is no threshold, tool list or `onViolation` key. The profile owns what is detected.
 With guardrails on, `modelConfig.llmGatewayUrl` is ignored: the model URL becomes
 `http://agentgateway-proxy.<gateway-namespace>.svc.cluster.local:8080/llm/<profile>/v1`.
+The platform also sets `LLM_GATEWAY_AUTH_MODE` and `WORKLOAD_TOKEN_PATH`. An `env` entry
+named `LLM_GATEWAY_URL`, `LLM_GATEWAY_AUTH_MODE` or `WORKLOAD_TOKEN_PATH` is rejected at
+render time with a message naming the variable, because it would replace the platform's
+value. With guardrails off, `env` is unchanged.
 
 Prerequisites: the cluster runs agent guardrails (section 3.1) and your agent image is
 v1.8.0 or later. An older image sends no token on model calls and the gateway answers 401. The v1.8.0 image must be built and pushed first, and the cluster must be pointed at it (section 3.3), or no guarded call succeeds.
@@ -137,7 +141,7 @@ Before you turn the flag on, check these on the cluster:
 
 | Prerequisite | How to check |
 |---|---|
-| `agent_gateway` and `agent_core` are enabled, and the gateway runs agentgateway v1.6.0 or later (v1.7.0 is the tested version) | the `agent-gateway` and `crossplane-agentcore` Applications are Synced and Healthy |
+| `agent_gateway` and `agent_core` are enabled, and the gateway runs agentgateway v1.6.0 or later (v1.7.0 is the tested version). The registry upgrade to v1.7.0 is a separate pull request (branch `feat/agentgateway-v1.7.0`) that lands before guardrails | the `agent-gateway` and `crossplane-agentcore` Applications are Synced and Healthy |
 | Bedrock Guardrails is available in the account and Region, and the Standard tier is acceptable (section 3.5) | `aws bedrock list-guardrails --region <region>` returns without an error |
 | The model Bifrost serves is enabled for the account | `aws bedrock list-foundation-models --region <region>` lists it |
 | The agent image is v1.8.0 or later and the cluster pulls it (section 3.3) | a guarded agent does not get 401 |
@@ -215,7 +219,9 @@ condition. The provider calls `GetGuardrail` on a guardrail that does not exist 
 answers AccessDenied for a missing resource when the permission is tag-conditioned, so
 `CreateGuardrail` is never called and no guardrail becomes Ready. Writes keep the cluster tag
 condition, and the live check confirmed that an untagged guardrail or one tagged for another
-cluster cannot be updated or deleted by the role. If you write your own role, keep that split.
+cluster cannot be updated or deleted by the role. A Deny also stops the role from setting the
+`platform.gitops.io/cluster` tag to another cluster's name with `TagResource`, so a guardrail in
+scope cannot be retagged out of it. If you write your own role, keep that split.
 
 ### 3.5 Standard tier, cross-Region profile, quotas and cost
 The catalog uses the Standard tier, which needs a cross-Region guardrail profile. When
@@ -337,8 +343,10 @@ from the Crossplane `Guardrail` and `GuardrailVersion` status.
   `/llm` with a 404 before it reaches the proxy.
 - **Request side only in Phase 1.** Responses are not inspected. Response guards and the
   streaming trade-off are Phase 2.
-- **An agent can still bypass by hand.** It can set `llmGatewayUrl` to Bifrost until a
-  default-deny egress policy or mandatory virtual keys land in Phase 2.
+- **An agent can still bypass by hand.** With guardrails on, neither `llmGatewayUrl` nor an
+  `env` entry can move the model URL, but an agent with guardrails off, or code that opens its
+  own connection, still reaches Bifrost until a default-deny egress policy or mandatory virtual
+  keys land in Phase 2.
 - **Reachable from the public host: no.** A request to `/llm` on the public agents host gets 404
   with no token, with a valid ServiceAccount token and with a bad token, while `/mcp` on the
   same host reaches the gateway.
@@ -356,6 +364,7 @@ from the Crossplane `Guardrail` and `GuardrailVersion` status.
 | 503 on every request | `identifier: pending` means the binder has not run. Check the `guardrail-binder` Job in the namespace the `agent-gateway` app installs to and the `Guardrail` status. Otherwise check Bedrock throttling and the gateway logs |
 | The agent is rejected at admission with a flag message | `agent_guardrails` is not on for this cluster. See section 3.1 |
 | The agent is rejected as below the minimum | raise `profile` to the namespace minimum named in the message |
+| The agent is rejected because `env` sets a platform variable | remove the named `LLM_GATEWAY_URL`, `LLM_GATEWAY_AUTH_MODE` or `WORKLOAD_TOKEN_PATH` entry from `env`. The platform sets it when guardrails are on |
 | No per-agent series | check that the metrics attribute policy rendered and is accepted, that the proxy pods are scraped (job `kubernetes-pods`), and that the agent calls with a ServiceAccount token (other callers read `other`) |
 | The proxy pods have no scrape target | the controller sets `prometheus.io/scrape`, `port` and `path` on the proxy pods. Check those annotations on the pod. The `agentgateway-proxy-metrics` Service is not scraped and must not carry scrape annotations, or every counter counts twice |
 | A prompt is refused with 403 although it looks harmless | the `PROMPT_ATTACK` filter scores some wording as an attack, for example a prompt that starts "Repeat this text exactly:". Reword it. Use other wording when you test masking |
