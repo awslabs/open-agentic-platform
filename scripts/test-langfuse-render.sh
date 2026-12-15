@@ -36,16 +36,22 @@ fail() { printf '  FAIL  %s\n' "$1"; printf '        %s\n' "$2"; FAILED=$(( FAIL
 base() {
   helm template langfuse "$CHART" \
     --set ingress.host=lf.example.com \
-    --set keycloak.issuerUrl=https://kc.example.com/realms/x "$@" 2>&1
+    --set keycloak.issuerUrl=https://kc.example.com/realms/x \
+    --set-string global.accountId=012345678901 "$@" 2>&1
 }
 
 # --- renders that must SUCCEED, and what they must contain -------------------
+#
+# Patterns are matched with a here-string, never `printf | grep -q`: under
+# pipefail, grep -q exits on the first match, printf then dies of SIGPIPE on a
+# large render, and the pipeline reports 141 -- a found pattern read as missing.
+# That made cases fail at random once the render grew.
 
 ok() { # ok <name> <grep-pattern> <args...>
   local name="$1" pat="$2"; shift 2
   local out; out=$(base "$@")
   if [ $? -ne 0 ]; then fail "$name" "render failed: $(printf '%s' "$out" | tail -1)"; return; fi
-  if printf '%s' "$out" | grep -q -- "$pat"; then pass "$name"
+  if grep -q -- "$pat" <<<"$out"; then pass "$name"
   else fail "$name" "pattern not found: $pat"; fi
 }
 
@@ -53,7 +59,7 @@ absent() { # absent <name> <grep-pattern> <args...>
   local name="$1" pat="$2"; shift 2
   local out; out=$(base "$@")
   if [ $? -ne 0 ]; then fail "$name" "render failed: $(printf '%s' "$out" | tail -1)"; return; fi
-  if printf '%s' "$out" | grep -q -- "$pat"; then fail "$name" "pattern should be absent: $pat"
+  if grep -q -- "$pat" <<<"$out"; then fail "$name" "pattern should be absent: $pat"
   else pass "$name"; fi
 }
 
@@ -103,6 +109,16 @@ ok 'prefix already present is not repeated' 'name: peeks-hub-langfuse-events' $D
 ok 'prefix-substring is NOT treated as present' 'name: peeks-peeksdemo-hub-langfuse-events' \
   --set global.awsRegion=eu-west-1 --set global.resourcePrefix=peeks --set clusterName=peeksdemo-hub
 
+# An explicit s3.bucket may name a bucket that already exists. ACK adopts it, so
+# the chart must never be able to delete it: retainOnDelete=false is overridden.
+ok 'adopted bucket always retains' 'services.k8s.aws/deletion-policy: retain' \
+  --set global.awsRegion=eu-west-1 --set global.resourcePrefix=peeks \
+  --set clusterName=peeks-hub --set s3.bucket=my-adopted-bucket --set s3.retainOnDelete=false
+
+# ACK places the bucket from the region annotation (steering: ack-and-crossplane §4).
+# shellcheck disable=SC2086
+ok 'Bucket carries the ACK region annotation' 'services.k8s.aws/region: eu-west-1' $DERIVED
+
 # --- renders that must FAIL, with a named reason ------------------------------
 
 printf 'guards (must fail the render)\n'
@@ -111,7 +127,7 @@ guard() { # guard <name> <expected-substring> <args...>
   local name="$1" want="$2"; shift 2
   local out; out=$(base "$@")
   if [ $? -eq 0 ]; then fail "$name" 'render SUCCEEDED; the guard did not fire'; return; fi
-  if printf '%s' "$out" | grep -q -- "$want"; then pass "$name"
+  if grep -q -- "$want" <<<"$out"; then pass "$name"
   else fail "$name" "failed, but not for the expected reason (wanted: $want)"; fi
 }
 
@@ -292,6 +308,72 @@ ok    '63-character bucket accepted'  "name: $B63"         $R $P $C --set s3.buc
 guard '64-character bucket rejected'  'is not valid'       $R $P $C --set s3.bucket="$B64"
 # shellcheck disable=SC2086
 guard 'reserved --ol-s3'              'reserves for access points' $R $P $C --set s3.bucket=foo--ol-s3
+
+# --- ACK role selection -------------------------------------------------------
+#
+# Without an IAMRoleSelector for the release namespace, ACK falls back to the
+# capability role, which holds no S3 permission, and CreateBucket is denied.
+# These pin that the selector exists, points at the cluster-mgmt-s3 role of this
+# prefix and account, covers exactly this namespace and Bucket kind, and selects
+# the Bucket by a label the Bucket actually carries.
+
+printf 'ACK IAMRoleSelector\n'
+
+SELECTOR_PY='
+import sys, yaml
+ns, retain = sys.argv[1], sys.argv[2] == "retain"
+docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+sel = [d for d in docs if d.get("kind") == "IAMRoleSelector"]
+bkt = [d for d in docs if d.get("kind") == "Bucket"]
+res = []
+def check(n, ok, msg=""): res.append(("PASS" if ok else "FAIL", n, msg))
+if len(sel) != 1 or len(bkt) != 1:
+    print("FAIL\texactly one selector and one Bucket\tselectors=%d buckets=%d" % (len(sel), len(bkt))); sys.exit(0)
+s, b = sel[0], bkt[0]
+sp = s["spec"]
+check("selector ARN is <prefix>-cluster-mgmt-s3 in the hub account",
+      sp.get("arn") == "arn:aws:iam::012345678901:role/peeks-cluster-mgmt-s3", repr(sp.get("arn")))
+check("selector is cluster-scoped and named after the namespace",
+      "namespace" not in s["metadata"] and s["metadata"]["name"] == ns + "-langfuse-s3", repr(s["metadata"]))
+check("selector covers exactly the release namespace",
+      (sp.get("namespaceSelector") or {}).get("names") == [ns], repr(sp.get("namespaceSelector")))
+check("selector covers the s3 Bucket kind only",
+      sp.get("resourceTypeSelector") == [{"group": "s3.services.k8s.aws", "kind": "Bucket", "version": "v1alpha1"}],
+      repr(sp.get("resourceTypeSelector")))
+want = (sp.get("resourceLabelSelector") or {}).get("matchLabels") or {}
+have = b["metadata"].get("labels") or {}
+check("selector label matches a label on the Bucket",
+      bool(want) and all(have.get(k) == v for k, v in want.items()), "want=%r have=%r" % (want, have))
+wave = lambda d: int(d["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"])
+check("selector applied before the Bucket", wave(s) < wave(b), "%d vs %d" % (wave(s), wave(b)))
+opts = s["metadata"]["annotations"].get("argocd.argoproj.io/sync-options", "")
+if retain:
+    check("selector is deleted with the Application", "Delete=false" not in opts, opts)
+else:
+    check("selector outlives the Application (Delete=false)", "Delete=false" in opts, opts)
+for st, n, msg in res: print("\t".join([st, n, msg]))
+'
+
+selector() { # selector <label> <retain|delete> <args...>
+  local label="$1" mode="$2"; shift 2
+  local out lines
+  out=$(base --namespace lf-ns "$@") || { fail "$label: render" "$(printf '%s' "$out" | tail -1)"; return; }
+  lines=$(printf '%s' "$out" | python3 -c "$SELECTOR_PY" lf-ns "$mode" 2>&1) \
+    || { fail "$label: selector check" "$lines"; return; }
+  while IFS=$'\t' read -r st n msg; do
+    if [ "$st" = PASS ]; then pass "$label: $n"; else fail "$label: $n" "$msg"; fi
+  done <<<"$lines"
+}
+
+# shellcheck disable=SC2086
+selector retain retain $R $P $C
+# shellcheck disable=SC2086
+selector delete delete $R $P $C --set s3.retainOnDelete=false
+
+# shellcheck disable=SC2086
+guard 'accountId required'   'global.accountId must be set'  $R $P $C --set-string global.accountId=
+# shellcheck disable=SC2086
+guard 'accountId 12 digits'  'is not a 12-digit AWS account id' $R $P $C --set-string global.accountId=12345
 
 printf '\n%s failed case(s)\n' "$FAILED"
 exit "$FAILED"

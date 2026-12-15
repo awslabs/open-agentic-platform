@@ -12,6 +12,11 @@ global:
   # helper, so a missing annotation FAILS the render instead of silently producing
   # "-hub/langfuse-otel".
   resourcePrefix: ""
+  # AWS account of this hub, from the cluster secret's aws_account_id annotation.
+  # Used only for the ARN of the <resourcePrefix>-cluster-mgmt-s3 role that the
+  # ACK IAMRoleSelector in templates/s3-blob-store.yaml points at. Empty on purpose:
+  # the render fails without it rather than committing an account id to git.
+  accountId: ""
 
 clusterName: ""
 
@@ -247,7 +252,12 @@ s3:
   # Left empty on purpose: the "langfuse.s3Bucket" helper derives
   # <resourcePrefix>-<clusterName>-langfuse-events when unset, and FAILS the
   # render if it cannot (same convention as global.resourcePrefix above).
-  # Set it only to adopt a bucket that already exists.
+  # Set it only to adopt a bucket that already exists, and know what adoption
+  # does: the ACK S3 controller reconciles the bucket to this spec, so it REMOVES
+  # the bucket's existing policy, lifecycle, tagging, CORS and encryption
+  # configuration, none of which this chart sets. Setting it also forces the
+  # retain deletion policy below, so this chart never deletes a bucket it did not
+  # create.
   bucket: ""
   # Keep the bucket and its objects when the chart or the cluster is removed.
   #
@@ -257,12 +267,11 @@ s3:
   # the whole addon stays stuck in Deleting. Traces are also the one thing in
   # this stack a user may want after the event ends.
   #
-  # Set false only for an ephemeral cluster, and empty the bucket FIRST, while the
-  # Application is still healthy:
-  #     task langfuse:empty-blob-store CONFIRM=yes
-  # Order matters: the Bucket is GitOps-managed, so deleting the CR by hand is
-  # reverted on the next sync, and a delete attempted while objects remain wedges
-  # the addon in Deleting.
+  # Set false only for an ephemeral cluster. The teardown order is in
+  # Taskfile.yml, task langfuse:empty-blob-store: remove the Application first so
+  # the writers are gone, then empty the bucket the stuck Bucket CR still names.
+  # Emptying while Langfuse runs races the writers, and deleting the CR by hand
+  # is reverted by the next sync. Ignored when s3.bucket is set (see above).
   retainOnDelete: true
 
 # Seed: auto-creates org, project, API keys on first deploy

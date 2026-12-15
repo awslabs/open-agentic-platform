@@ -732,13 +732,24 @@ tasks:
         # drift and restores it within seconds.
         #
         # The order that converges is the other way round:
-        #   1. set s3.retainOnDelete: false and remove the Application (or its label)
-        #   2. Argo prunes the Deployments, so the writers are gone for good
+        #   1. set s3.retainOnDelete: false in git and let it sync (the Bucket's
+        #      deletion-policy annotation turns to delete)
+        #   2. remove the Application (drop the enable_langfuse label). This repo's
+        #      _defaults.yaml sets syncPolicyAppSet.preserveResourcesOnDeletion:
+        #      false and the appset-chart puts the resources finalizer on every
+        #      Application, so the deletion cascades and the Deployments go.
+        #      A hub that overrides preserveResourcesOnDeletion to true (appmod's
+        #      own default) keeps them running instead: no prune follows an
+        #      Application that no longer exists, so delete the two Deployments by
+        #      hand there -- they are unmanaged by then, nothing reverts it. This
+        #      task refuses to run while they are up, whichever way they survived.
         #   3. the Bucket CR stays in deletion, held by its finalizer, because
-        #      DeleteBucket fails on a non-empty bucket; ACK keeps retrying
+        #      DeleteBucket fails on a non-empty bucket; ACK keeps retrying, still
+        #      through the IAMRoleSelector, which carries Delete=false for this case
         #   4. run this task: it finds that stuck CR (which is why it resolves the
         #      bucket from the CR and not from langfuse-config, already pruned)
-        #   5. the next ACK retry deletes the now-empty bucket
+        #   5. the next ACK retry deletes the now-empty bucket; then delete the
+        #      selector, as the last line of this task prints
         #
         # So this task does not stop the writers itself. Run it at step 4.
         #
@@ -766,7 +777,7 @@ tasks:
             -o jsonpath='{.data.LANGFUSE_S3_EVENT_UPLOAD_BUCKET}')
         fi
         if [ -z "$BUCKET" ]; then
-          printf '✗ Found neither an ACK Bucket CR ending in -langfuse-events nor a\n' >&2
+          printf '✗ Found neither an ACK Bucket CR labelled langfuse-blob-store nor a\n' >&2
           printf '  langfuse-config ConfigMap on context %s. Nothing to empty.\n' "$CTX" >&2
           exit 1
         fi
@@ -874,6 +885,10 @@ tasks:
         fi
         printf '✓ %s is empty (verified). The bucket itself still exists; the next ACK\n' "$BUCKET"
         printf '  DeleteBucket retry removes it, now that it has nothing in it.\n'
+        printf '  Once the Bucket CR is gone, remove its IAMRoleSelector, which Argo CD\n'
+        printf '  leaves behind on purpose with the delete policy:\n'
+        printf '    kubectl --context %s get iamroleselectors.services.k8s.aws -o name | grep -- -langfuse-s3$\n' "$CTX"
+        printf '    kubectl --context %s delete iamroleselector <name>\n' "$CTX"
 
   destroy:
     desc: Remove agentic platform components (does not destroy the base platform)

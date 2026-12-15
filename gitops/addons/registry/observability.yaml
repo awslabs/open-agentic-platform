@@ -22,6 +22,8 @@ langfuse:
       # <resourcePrefix>-hub/langfuse-otel (prefix-scoped so two events in one account
       # don't collide; must match the otel-collector secretManagerKey above).
       resourcePrefix: '{{.metadata.annotations.resource_prefix}}'
+      # ARN of the cluster-mgmt-s3 role the ACK IAMRoleSelector points at.
+      accountId: '{{ index .metadata.annotations "aws_account_id" }}'
     clusterName: '{{.metadata.annotations.aws_cluster_name}}'
     ingress:
       enabled: true

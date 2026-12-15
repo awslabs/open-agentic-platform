@@ -47,26 +47,53 @@ while spokes are nonetheless provisioned by ACK. So the
 stay `false`** — enabling it would install a second, self-managed S3 controller on
 top of the capability, and appmod creates no Pod Identity association for it.
 
-**The prerequisite is an IAM one, not an addon one.** By design
-`<resourcePrefix>-ack-capability-role` carries no service permissions: it only holds
-`sts:AssumeRole` on `<resourcePrefix>-cluster-mgmt-*`, and those roles carry the real
-permissions. An `IAMRoleSelector` maps a namespace to the role ACK assumes for the
-resources in it (`multi_acct`, `gitops/configs/multi-acct/values.yaml`). Where no
-selector covers a namespace, ACK falls back to the capability role, which has no S3
-permission, and the Bucket is never created — the same failure mode the overlay
-already documents for `ec2:CreateVpc` on spoke namespaces.
+**The prerequisite is an IAM one, and the chart ships it.** The capability role is
+`<cluster-name>-ack-capability-role` (named after the cluster in appmod `rg-eks.yaml`,
+not after the resource prefix). It is scoped, not empty: on a control-plane hub it
+carries `AssumeWorkloadRoles` (`sts:AssumeRole` on `<resourcePrefix>-cluster-mgmt-*`),
+`ManageIRSARoles` and `SelfManageHub`, but no per-service data-plane permission such
+as S3. ACK assumes a `cluster-mgmt` role only in a namespace an `IAMRoleSelector`
+covers. The hub's `multi_acct` selectors cover the hub's own namespace, not
+`langfuse`, so the chart creates one more: `<namespace>-langfuse-s3`, mapping the
+`s3.services.k8s.aws` group in the Langfuse namespace, and only the chart's Bucket
+(by label), to `arn:aws:iam::<accountId>:role/<resourcePrefix>-cluster-mgmt-s3`. The
+cluster providers create that role with `AmazonS3FullAccess`. The account id comes
+from the cluster secret's `aws_account_id` annotation. Without the selector ACK falls
+back to the capability role and `CreateBucket` is denied, the same failure the
+overlay documents for `ec2:CreateVpc` on spoke namespaces.
 
-So the Langfuse namespace needs a selector pointing at a `cluster-mgmt` role that
-allows S3 on `arn:aws:s3:::<resourcePrefix>-*-langfuse-events`. Since wave ordering
-is apply-order only (this repo defines no Argo CD health customisation for ACK
-resources), a missing grant does not fail the sync: the pods start, the UI looks
-healthy, and every event upload fails. Check with
-`kubectl -n <langfuse-namespace> describe bucket` after a sync.
+Do not fix a denial by granting S3 to the capability role: it is shared by every
+cluster in the fleet, and it is itself a kro/ACK-managed role, so an imperative
+`put-role-policy` is reconciled away.
+
+**Health.** Argo CD has health checks for `*.services.k8s.aws/*` and
+`*.aws.upbound.io/*` (appmod `gitops/addons/configs/argo-cd/values.yaml`, and the
+upstream built-ins on the managed Argo CD capability): a Bucket that is not Ready
+holds its sync wave at Progressing, and `ACK.Terminal` / `ACK.Recoverable` show as
+Degraded. So a denied create normally surfaces rather than hiding behind healthy
+pods. When a managed resource is involved, confirm with
+`kubectl -n <langfuse-namespace> describe bucket` rather than the Application's
+colour.
+
+**Adopting an existing bucket** (`s3.bucket` set) makes ACK reconcile it to the
+chart's spec, which removes that bucket's policy, lifecycle, tagging, CORS and
+encryption configuration. The chart forces the `retain` deletion policy in that
+case, so it never deletes a bucket it did not create.
 
 #### Upgrading an existing install
 
-Replacing the former in-cluster MinIO leaves two objects behind that Argo CD does
-not prune, because neither is owned by the Application any more:
+Replacing the former in-cluster MinIO removes the `langfuse-minio` StatefulSet
+and Service from the chart. This repo's `gitops/addons/registry/_defaults.yaml`
+sets `automated.prune: true`, so Argo CD deletes them on the next sync. A hub that
+overrides prune to `false` (appmod's own default) keeps them running: prune them once
+with
+
+```bash
+argocd app sync <langfuse-application> --prune
+```
+
+which prunes for that operation only. Either way, two objects stay behind, because
+neither is owned by the Application any more:
 
 - the StatefulSet's volume (`persistentvolumeclaim/minio-data-langfuse-minio-0`),
   created from `volumeClaimTemplates`, whose default retention is Retain — it
