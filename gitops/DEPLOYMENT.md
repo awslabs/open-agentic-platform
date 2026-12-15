@@ -113,6 +113,29 @@ Event blobs already in MinIO are **not** migrated to S3. Traces ingested before
 the upgrade keep their metadata, but the blobs they point at are discarded with
 the volume, so delete the PVC only once you accept losing them.
 
+#### Removing Langfuse and tearing down the hub
+
+**Bucket encryption is reset on every create.** Right after `CreateBucket`, the
+ACK S3 controller calls `DeleteBucketEncryption`, because the chart sets no
+encryption and ACK resets every field the spec leaves unset. On a bucket the chart
+creates this changes nothing: S3 applies its default SSE-S3 (`AES256`) encryption,
+which is what the bucket reports afterwards. On an **adopted** bucket (`s3.bucket`
+set) that uses SSE-KMS, the same call removes the KMS default encryption: the
+bucket falls back to SSE-S3, and new objects are no longer encrypted with your key.
+Objects already written keep their encryption. Do not adopt a KMS-encrypted bucket
+unless that fallback is acceptable.
+
+**`retain` protects the bucket from the addon, not from an account sweep.** With
+the default `retainOnDelete: true`, removing the Langfuse Application (or the
+whole hub) deletes the Bucket CR without any AWS call, and the bucket and its
+objects stay in the account. That is all the deletion policy controls. A teardown
+that deletes AWS resources by name prefix, outside Kubernetes, ignores it. The
+PEEKS workshop CloudFormation teardown runs such a sweep: its on-delete CodeBuild
+step deletes `<resourcePrefix>-<clusterName>-langfuse-events` with its objects.
+On a PEEKS environment, traces therefore survive turning the addon off, but not
+the stack deletion. Export what you want to keep (for example
+`aws s3 sync s3://<bucket> <local-dir>`) before deleting the stack.
+
 ### OAM Agent Components (wave 5)
 
 The `oam-agent-components` chart registers KubeVela ComponentDefinitions for declaratively deploying agents and MCP servers:
