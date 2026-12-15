@@ -95,6 +95,15 @@ vars:
   # so a config without it renders exactly as before.
   FLEET_SCOPE_BY_PREFIX:
     sh: yq -r '.fleetScopeByPrefix // ""' {{.CONFIG_FILE}}
+  # Optional CIDR allowlist for the platform's public load balancer. Forwarded to
+  # the appmod platform config only when set, as a JSON array (valid YAML flow
+  # sequence). Absent or empty leaves the load balancer unchanged.
+  INGRESS_INBOUND_CIDRS:
+    sh: yq -o=json -I=0 '.ingressInboundCidrs // []' {{.CONFIG_FILE}}
+  # Optional managed prefix list ids for the same load balancer, ORed with the CIDRs.
+  # Forwarded only when set, same format as above. Absent or empty changes nothing.
+  INGRESS_INBOUND_PREFIX_LISTS:
+    sh: yq -o=json -I=0 '.ingressInboundPrefixLists // []' {{.CONFIG_FILE}}
   # Optional. Spokes to build, e.g. [oap-dev]; empty builds every fleet spoke. Passed
   # to the platform as fleetSpokes (kind-kro-ack only). JSON flow list, "[]" when unset.
   FLEET_SPOKES:
@@ -222,6 +231,12 @@ tasks:
           basepath: "{{.FLEET_REPO_BASEPATH}}"
         {{- if eq .FLEET_SCOPE_BY_PREFIX "true" }}
         fleetScopeByPrefix: true
+        {{- end }}
+        {{- if ne .INGRESS_INBOUND_CIDRS "[]" }}
+        ingressInboundCidrs: {{.INGRESS_INBOUND_CIDRS}}
+        {{- end }}
+        {{- if ne .INGRESS_INBOUND_PREFIX_LISTS "[]" }}
+        ingressInboundPrefixLists: {{.INGRESS_INBOUND_PREFIX_LISTS}}
         {{- end }}
         {{- if ne .FLEET_SPOKES "[]" }}
         fleetSpokes: {{.FLEET_SPOKES}}
