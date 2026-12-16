@@ -21,8 +21,8 @@ TAG_BLOCKED = "guardrail:blocked"
 TAG_ERROR = "guardrail:error"
 TAG_PROFILE_PREFIX = "guardrail:profile:"
 # A 403 on a guarded route is also what the route's access rule answers for an agent
-# without a grant. That body says "authorization failed" and is not a violation.
-_AUTHORIZATION_MARKER = "authorization failed"
+# without a grant ("authorization failed"), and what an upstream denial can look like.
+# Only a body carrying the platform's rejection message is a guardrail violation.
 
 
 def is_guarded() -> bool:
@@ -45,7 +45,8 @@ def violation_tags(exc: Optional[BaseException]) -> list[str]:
     if exc is None or not is_guarded():
         return []
     status = getattr(exc, "status_code", None)
-    if status == 403 and _AUTHORIZATION_MARKER not in str(exc).lower():
+    reject = (config.GUARDRAIL_REJECT_MESSAGE or "").strip().lower()
+    if status == 403 and reject and reject in str(exc).lower():
         tags = [TAG_BLOCKED]
         profile = guardrail_profile()
         if profile:
@@ -70,7 +71,11 @@ def install_violation_tag(agent) -> None:
         span = getattr(agent, "trace_span", None)
         if not extra or span is None:
             return
-        tags = list((getattr(agent, "trace_attributes", None) or {}).get("langfuse.trace.tags", []))
+        # Start from the span's current tags so a second refusal in one turn (a retry)
+        # adds to the first instead of replacing it.
+        current = getattr(span, "attributes", None) or {}
+        tags = list(current.get("langfuse.trace.tags")
+                    or (getattr(agent, "trace_attributes", None) or {}).get("langfuse.trace.tags", []))
         tags += [t for t in extra if t not in tags]
         span.set_attribute("langfuse.trace.tags", tags)
         span.set_attribute("tags", tags)

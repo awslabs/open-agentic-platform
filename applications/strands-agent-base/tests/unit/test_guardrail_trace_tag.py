@@ -33,7 +33,9 @@ class _Model(Model):
         self.error = error
 
     def update_config(self, **kw): ...
+
     def get_config(self): return {}
+
     async def structured_output(self, *a, **k):
         raise NotImplementedError
         yield
@@ -141,3 +143,43 @@ def test_profile_comes_from_the_route_url(monkeypatch):
     assert guardrail_trace.guardrail_profile() == "strict"
     monkeypatch.setattr(config, "LLM_GATEWAY_URL", "http://bifrost:8080/v1")
     assert guardrail_trace.guardrail_profile() is None
+
+
+@pytest.mark.asyncio
+async def test_unrelated_403_body_is_not_a_violation(monkeypatch, spans):
+    await _run(_agent(monkeypatch, _HttpError(403, "model access denied for this account")))
+    assert "guardrail:" not in _all_text(spans)
+
+
+@pytest.mark.asyncio
+async def test_custom_reject_message_is_matched(monkeypatch, spans):
+    monkeypatch.setattr(config, "GUARDRAIL_REJECT_MESSAGE", "Blocked by policy X.")
+    await _run(_agent(monkeypatch, _HttpError(403, "Blocked by policy X.")))
+    assert "guardrail:blocked" in _all_text(spans)
+
+
+def test_second_refusal_in_one_turn_keeps_the_first_tags(monkeypatch):
+    monkeypatch.setattr(config, "LLM_GATEWAY_AUTH_MODE", "workload-token")
+    monkeypatch.setattr(config, "LLM_GATEWAY_URL", "http://gw:8080/llm/standard/v1")
+
+    class _Span:
+        attributes = {}
+
+        def set_attribute(self, k, v):
+            self.attributes[k] = v
+
+    class _Event:
+        exception = None
+
+    a = Agent(model=_Model(), callback_handler=None, tools=[],
+              trace_attributes=agent_mod._trace_attributes("sess-1", "user-1"))
+    a.trace_span = _Span()
+    agent_mod.install_violation_tag(a)
+    entries = a.hooks._registered_callbacks[guardrail_trace.AfterModelCallEvent]
+    hook = next(e.callback for e in entries if e.callback.__name__ == "_on_model_call")
+    for status, body in ((503, "failed"), (403, REJECT)):
+        ev = _Event()
+        ev.exception = _HttpError(status, body)
+        hook(ev)
+    tags = a.trace_span.attributes["langfuse.trace.tags"]
+    assert "guardrail:error" in tags and "guardrail:blocked" in tags

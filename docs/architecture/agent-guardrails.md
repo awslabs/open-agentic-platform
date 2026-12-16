@@ -1102,8 +1102,10 @@ outcome and the profile, never content:
 |---|---|
 | 403 with the platform rejection message (a violation) | `guardrail:blocked`, `guardrail:profile:<profile>` |
 | 503 (the guard could not run, fail closed) | `guardrail:error` only. Never `guardrail:blocked` |
-| 403 `authorization failed` (no grant on the route) | none, it is not a guardrail verdict |
+| 403 `authorization failed` (no grant on the route), or any 403 without the rejection message | none, it is not a guardrail verdict |
 | any other status, or an agent without guardrails | none |
+
+The agent matches the rejection message from `GUARDRAIL_REJECT_MESSAGE` (default: the chart's default `guardrails.rejectMessage`). Set it on the agent when the chart value is changed, or violations are not tagged. When one turn has several refused calls, the tags are added together on the same trace.
 
 The profile is read from the route in `LLM_GATEWAY_URL` (`/llm/<profile>/v1`). The
 tags are added after the model call, inside the agent's trace span, so they sit on the
