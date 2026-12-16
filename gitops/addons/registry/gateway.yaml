@@ -196,6 +196,12 @@ agent-gateway:
     # oam-agent-components' guardrails.enabled (registry/agentcore.yaml).
     guardrails:
       enabled: '{{ if and (eq (index .metadata.labels "enable_agent_guardrails") "true") (eq (index .metadata.labels "enable_agent_gateway") "true") (eq (index .metadata.labels "enable_agent_core") "true") }}true{{ else }}false{{ end }}'
+      # The text of a blocked request. The SAME expression as oam-agent-components'
+      # global.guardrails.rejectMessage (registry/agentcore.yaml): guarded agents match
+      # it to tag a refused trace, so the gateway and the agents must not differ
+      # (test_guardrails_reject_message.py). Set the cluster-secret annotation
+      # agent_guardrails_reject_message to change it; the default is the chart's.
+      rejectMessage: '{{ default "The request was blocked by the platform guardrail." (index .metadata.annotations "agent_guardrails_reject_message") }}'
       # AMP rules: once per fleet, on the control-plane cluster (it owns the Crossplane
       # Workspace). Every series carries the cluster label, so one rule set covers spokes.
       amp:

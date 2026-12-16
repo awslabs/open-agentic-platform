@@ -123,6 +123,10 @@ oam-agent-components:
       # enable_agent_core are all "true".
       guardrails:
         enabled: '{{ if and (eq (index .metadata.labels "enable_agent_guardrails") "true") (eq (index .metadata.labels "enable_agent_gateway") "true") (eq (index .metadata.labels "enable_agent_core") "true") }}true{{ else }}false{{ end }}'
+        # The text the gateway returns for a blocked request, passed to guarded agents
+        # as GUARDRAIL_REJECT_MESSAGE. The SAME expression as agent-gateway's
+        # guardrails.rejectMessage (registry/gateway.yaml), so they cannot disagree.
+        rejectMessage: '{{ default "The request was blocked by the platform guardrail." (index .metadata.annotations "agent_guardrails_reject_message") }}'
       # Namespaces admitted to agents besides the gateway's (agent component
       # NetworkPolicy). The aiops-agent addon's chat-ui and incident-bridge call the
       # agent's Service directly from its own namespace, so that namespace is admitted

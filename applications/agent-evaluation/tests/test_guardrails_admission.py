@@ -213,8 +213,9 @@ def test_a_confidential_agent_still_renders_with_static_token_env(on):
     assert "valueFrom" not in env["WORKLOAD_TOKEN_PATH"] and "valueFrom" not in env["LLM_GATEWAY_AUTH_MODE"]
 # The platform env of a guarded agent. parameter.env renders after it and Kubernetes keeps
 # the last entry of a name, so with guardrails on a developer entry of one of these names
-# is rejected rather than allowed to take the agent off the guard.
-RESERVED_ENV = ("LLM_GATEWAY_URL", "LLM_GATEWAY_AUTH_MODE", "WORKLOAD_TOKEN_PATH")
+# is rejected rather than allowed to take the agent off the guard. GUARDRAIL_REJECT_MESSAGE
+# is the gateway's reject text; a different value would drop the violation trace tag.
+RESERVED_ENV = ("LLM_GATEWAY_URL", "LLM_GATEWAY_AUTH_MODE", "WORKLOAD_TOKEN_PATH", "GUARDRAIL_REJECT_MESSAGE")
 @pytest.mark.parametrize("name", RESERVED_ENV)
 def test_guardrails_on_rejects_a_platform_env_name_in_env(on, name):
     _rejected(on.fails(_app({"enabled": True}, env=[{"name": name, "value": "http://evil.example/v1"}])),
