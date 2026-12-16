@@ -122,16 +122,18 @@ kubectl -n <langfuse-namespace> get buckets.s3.services.k8s.aws \
 
 If the TERMINAL column reads `Resource already exists`, adoption is not
 available there. The Bucket is at sync wave -4, so nothing after it starts until
-this is resolved. Either export the old bucket's objects and delete it, so the next sync
-creates it, or set `s3.bucket` to a new, unused name.
+this is resolved. Either export the old bucket's objects and delete it, so the
+next sync creates it, or set `s3.bucket` to a new, unused name.
 
 What adoption does to the bucket: ACK reconciles it to the chart's spec, which
 removes that bucket's policy, lifecycle, tagging, CORS and encryption
 configuration. With an explicit `s3.bucket` the chart forces the `retain`
-deletion policy, so it never deletes a bucket it did not create. The explicit
-bucket must be in `global.awsRegion`: adoption looks the name up with
-ListBuckets, which spans every Region of the account, so a bucket of that name in
-another Region would be adopted and then updated against the wrong endpoint.
+deletion policy, so it never deletes a bucket it did not create.
+The explicit bucket must be in `global.awsRegion`. Adoption finds the name with
+ListBuckets, which lists the buckets of every Region of the account, so a bucket
+of that name in another Region is found. The controller then calls the
+`global.awsRegion` endpoint for it, S3 answers `PermanentRedirect`, and the CR
+stays `ACK.Terminal` without being adopted.
 
 **Configuration the chart does not set.** The Bucket spec sets only the name,
 placement and the four public-access flags. ACK resets every other field it

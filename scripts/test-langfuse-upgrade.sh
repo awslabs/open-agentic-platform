@@ -97,7 +97,7 @@ for d in new:
 # (the old Secret survives), so it passes there and fails on a fresh install.
 def owned_check(name, c, how, ref):
     if ref in old_s and ref not in owned:
-        check("%s/%s %s %s is a Secret the new render still writes" % (name, c["name"], how, ref),
+        check("%s/%s %s %s must be a Secret the new render still writes" % (name, c["name"], how, ref),
               False, "%s exists only in the base render" % ref)
 
 seen = 0
