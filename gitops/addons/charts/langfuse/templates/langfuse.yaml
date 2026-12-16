@@ -91,10 +91,21 @@ data:
   LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN: "{{ .Values.migrationV4.allowPreviewOptIn }}"
 ---
 # ─── Secret (credentials — overridable via values) ────────────────────────
+# Named langfuse-app-secrets, not langfuse-secrets as before #186, so an upgrade
+# cannot carry the MinIO keys over. The old Secret held
+# LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID, ..._SECRET_ACCESS_KEY and
+# MINIO_ROOT_PASSWORD in stringData. Dropping them by omission is not enough:
+# under ServerSideApply, keys written through stringData are not reliably
+# removed from the live data, and these pods read the Secret with envFrom. A
+# leftover static key would win over Pod Identity in the AWS SDK's credential
+# chain and every S3 call would fail. A new name gives the pods a Secret that
+# never held those keys. The old one is no longer referenced; with prune it is
+# deleted, otherwise gitops/DEPLOYMENT.md has the one-line cleanup.
+# scripts/test-langfuse-upgrade.sh pins this against main's chart.
 apiVersion: v1
 kind: Secret
 metadata:
-  name: langfuse-secrets
+  name: langfuse-app-secrets
   namespace: {{ .Release.Namespace }}
 type: Opaque
 stringData:
@@ -139,7 +150,7 @@ spec:
       labels:
         app: langfuse
       annotations:
-        # Roll the pods when langfuse-config or langfuse-secrets changes.
+        # Roll the pods when langfuse-config or langfuse-app-secrets changes.
         #
         # Both are consumed with envFrom, and Kubernetes does NOT restart a pod
         # when a ConfigMap it reads as env changes — the running container keeps
@@ -151,7 +162,7 @@ spec:
         # the ConfigMap while the 93-minute-old pod still refused the judge
         # connection.
         #
-        # Hashes the VALUES that langfuse-config and langfuse-secrets are built
+        # Hashes the VALUES that langfuse-config and langfuse-app-secrets are built
         # from, not the rendered template: this file defines both of them plus
         # these Deployments, so `include`-ing it here would recurse forever.
         # Scoped to those inputs rather than all of .Values so that a change
@@ -218,7 +229,7 @@ spec:
             - configMapRef:
                 name: langfuse-config
             - secretRef:
-                name: langfuse-secrets
+                name: langfuse-app-secrets
             {{- if .Values.encryptionKey.enabled }}
             # ENCRYPTION_KEY, without which the LLM-connection API fails closed
             # with a 500 (see templates/encryption-key.yaml). NOT optional: the
@@ -380,7 +391,7 @@ spec:
             - configMapRef:
                 name: langfuse-config
             - secretRef:
-                name: langfuse-secrets
+                name: langfuse-app-secrets
             {{- if .Values.encryptionKey.enabled }}
             # The worker needs it as much as the web pod: it is the container
             # that runs the evaluation judge, so it decrypts the LLM connection
@@ -433,7 +444,7 @@ spec:
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: langfuse-secrets
+                  name: langfuse-app-secrets
                   key: POSTGRES_PASSWORD
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata

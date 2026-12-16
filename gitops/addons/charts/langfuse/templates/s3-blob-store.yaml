@@ -1,5 +1,5 @@
 {{- $bucket := include "langfuse.s3Bucket" . -}}
-{{- $role := printf "%s-langfuse-s3-role" (include "langfuse.s3NameBase" .) -}}
+{{- $role := include "langfuse.s3RoleName" . -}}
 {{- /* An explicit s3.bucket can name a bucket that already exists, which ACK
 adopts; never let this chart delete one it did not create. */ -}}
 {{- $retain := or (ne (toString .Values.s3.retainOnDelete) "false") (ne (toString .Values.s3.bucket) "") -}}
@@ -32,6 +32,13 @@ adopts; never let this chart delete one it did not create. */ -}}
 # <resourcePrefix>-cluster-mgmt-s3, which both providers create with
 # AmazonS3FullAccess; the selector works the same on either.
 #
+# SCOPE. The label selector below narrows which Bucket CRs ACK routes to that
+# role; the role itself is the provider's account-level S3 management role, not
+# a per-bucket one. Least privilege for this namespace therefore also rests on
+# Kubernetes RBAC: create/update on buckets.s3.services.k8s.aws here, and on the
+# cluster-scoped IAMRoleSelector kind, should stay with Argo CD and platform
+# operators. gitops/DEPLOYMENT.md records this boundary.
+#
 # WHY NOT appmod's s3bucket.kro.run RGD, which does the selector and the region
 # annotation for you. It has no deletion-policy input (ACK's default is delete),
 # no publicAccessBlock, and always sets an empty tagSet. This chart needs retain
@@ -62,10 +69,7 @@ metadata:
     # CD keeps it until the Bucket's finalizer clears. Remove it by hand once
     # the Bucket CR is gone (`task langfuse:empty-blob-store` prints the command).
     {{- end }}
-{{- $account := required "langfuse: global.accountId must be set for the ACK IAMRoleSelector" .Values.global.accountId | toString }}
-{{- if not (regexMatch "^[0-9]{12}$" $account) }}
-{{- fail (printf "langfuse: global.accountId %q is not a 12-digit AWS account id" $account) }}
-{{- end }}
+{{- $account := include "langfuse.accountId" . }}
 spec:
   arn: arn:{{ $.Values.global.awsPartition | default "aws" }}:iam::{{ $account }}:role/{{ include "langfuse.resourcePrefix" . }}-cluster-mgmt-s3
   namespaceSelector:
@@ -89,7 +93,7 @@ metadata:
   labels:
     # How `task langfuse:empty-blob-store` finds this bucket. It cannot match on
     # the name: an adopted bucket (explicit s3.bucket) need not end in
-    # -langfuse-events, and that is exactly the case the task's CR lookup exists
+    # the derived pattern, and that is exactly the case the task's CR lookup exists
     # for, since the CR outlives a stuck delete while langfuse-config does not.
     app.kubernetes.io/component: langfuse-blob-store
   annotations:
@@ -98,6 +102,19 @@ metadata:
     # ACK places the bucket from this annotation; createBucketConfiguration below
     # has to agree with it.
     services.k8s.aws/region: {{ required "langfuse: global.awsRegion must be set for the S3 bucket" .Values.global.awsRegion }}
+    # Adopt instead of failing Terminal ("already exists but is not managed by
+    # ACK") when the bucket is already there: a reinstall after the default
+    # retain, or an explicit s3.bucket. Without it the CR never syncs, and at
+    # wave -4 nothing after it starts. S3 buckets are keyed by name, so the
+    # adoption field is the name. The derived name carries the account id and
+    # Region, so it can only match this install's own earlier bucket.
+    # Honoured only where the controller runs with the ResourceAdoption feature
+    # gate; elsewhere the annotation is ignored and the CR goes Terminal as
+    # before. On the managed capability that gate is not yours to set
+    # (docs/dark-factory/FLOW-D-ENABLEMENT.md); gitops/DEPLOYMENT.md has the
+    # check and the fallback.
+    services.k8s.aws/adoption-policy: adopt-or-create
+    services.k8s.aws/adoption-fields: '{"name": "{{ $bucket }}"}'
     {{- if $retain }}
     # retain, not delete: S3's DeleteBucket is not recursive and fails while any
     # object or non-current version remains, which leaves this Application stuck

@@ -19,29 +19,31 @@ Name of the S3 bucket for Langfuse event upload (#186).
 An explicit .Values.s3.bucket wins, so an existing bucket can be adopted.
 Otherwise the name is DERIVED, never defaulted to a fixed string:
 
-  <clusterName>-langfuse-events                 (clusterName already prefixed)
-  <resourcePrefix>-<clusterName>-langfuse-events (otherwise)
+  <base>-langfuse-<accountId>-<region>
 
-Why derived. S3 bucket names are globally unique across every AWS account, so a
-fixed "langfuse" is already taken and would fail on first create. More
-importantly, within ONE account two events must not share a bucket: they would
-write into each other's traces, and the second event's users would read the
-first one's data. That is the same cross-event collision the
-langfuse.resourcePrefix helper above exists to prevent for the OTEL secret
-path, so the bucket follows the same convention.
+where <base> is langfuse.s3NameBase below (<resourcePrefix>-<clusterName>, or
+<clusterName> alone when it already carries the prefix).
 
-The prefix is skipped when clusterName already starts with it, because the
-usual pairing is prefix "peeks" with cluster "peeks-hub" and the naive form
-yields "peeks-peeks-hub-langfuse-events".
+Why every part. S3 bucket names are one global namespace across all AWS
+accounts and Regions:
+  - prefix + cluster keep two events in ONE account apart, so neither writes
+    into the other's traces (the same cross-event collision the
+    langfuse.resourcePrefix helper prevents for the OTEL secret path);
+  - the account id keeps two accounts apart: on the defaults every install is
+    "peeks-hub", and without it the second account's CreateBucket fails;
+  - the Region keeps two installs of the same prefix and cluster in one account
+    but different Regions apart.
+The same name therefore always means this account's own bucket for this
+install, which is what makes adopting it on a reinstall safe (see the
+adoption-policy annotation in templates/s3-blob-store.yaml).
 
-Caveat this cannot solve: uniqueness is only guaranteed within the account.
-Another AWS customer may already hold the name, in which case the ACK S3
-controller's CreateBucket fails and the Bucket never syncs. That failure is
-loud, unlike silent sharing.
+With a 12-digit account id and a Region of up to 14 characters the suffix is
+37 characters, so the base has 26 left before S3's 63-character limit. The
+validation below fails the render past that.
 
 The naming rules are checked here rather than left to AWS, because a rejected
 name surfaces as a Bucket that never becomes Ready with the reason buried in a
-provider log: 3-63 characters, lowercase, no underscore.
+controller condition.
 */}}
 {{/*
 Shared naming base for this deployment's S3 resources: "<resourcePrefix>-<clusterName>",
@@ -66,12 +68,27 @@ and a valid 63-character bucket produced a role name over IAM's 64-character cap
 {{- end -}}
 {{- end -}}
 
+{{/*
+AWS account id of this hub, validated once for every place that uses it: the
+derived bucket name and the ARN of the role the ACK IAMRoleSelector points at.
+From the cluster secret's aws_account_id annotation; empty in values.yaml so the
+render fails instead of committing an account id to git.
+*/}}
+{{- define "langfuse.accountId" -}}
+{{- $account := required "langfuse: global.accountId must be set (from the cluster secret's aws_account_id annotation)" .Values.global.accountId | toString -}}
+{{- if not (regexMatch "^[0-9]{12}$" $account) -}}
+{{- fail (printf "langfuse: global.accountId %q is not a 12-digit AWS account id" $account) -}}
+{{- end -}}
+{{- $account -}}
+{{- end -}}
+
 {{- define "langfuse.s3Bucket" -}}
 {{- $name := "" -}}
 {{- if .Values.s3.bucket -}}
 {{- $name = .Values.s3.bucket -}}
 {{- else -}}
-{{- $name = printf "%s-langfuse-events" (include "langfuse.s3NameBase" .) -}}
+{{- $region := required "langfuse: global.awsRegion must be set to name the S3 bucket" .Values.global.awsRegion -}}
+{{- $name = printf "%s-langfuse-%s-%s" (include "langfuse.s3NameBase" .) (include "langfuse.accountId" .) $region -}}
 {{- end -}}
 {{- /*
 Full bucket-name validation, not just length and case. S3's rules are stricter
@@ -101,7 +118,22 @@ the check was unreachable -- verified by scripts/test-langfuse-render.sh, where
 {{- end -}}
 
 {{/*
-Checksum of everything that feeds langfuse-config and langfuse-secrets.
+Name of the Crossplane IAM role the web and worker pods assume. Built from the
+naming base, not the bucket, so an adopted bucket keeps the "<prefix>-" role
+convention. IAM caps role names at 64 characters; the derived bucket already
+bounds the base, but an explicit s3.bucket does not, so check it here rather
+than let a Role that never syncs block the wave.
+*/}}
+{{- define "langfuse.s3RoleName" -}}
+{{- $role := printf "%s-langfuse-s3-role" (include "langfuse.s3NameBase" .) -}}
+{{- if gt (len $role) 64 -}}
+{{- fail (printf "langfuse: IAM role name %q is %d characters; IAM allows 64. Shorten clusterName or global.resourcePrefix." $role (len $role)) -}}
+{{- end -}}
+{{- $role -}}
+{{- end -}}
+
+{{/*
+Checksum of everything that feeds langfuse-config and langfuse-app-secrets.
 
 Used as a pod annotation on the web and worker Deployments so that a config
 change actually rolls them. Kubernetes does NOT restart a pod when a ConfigMap

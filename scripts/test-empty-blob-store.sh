@@ -50,9 +50,14 @@ fail() { printf '  FAIL  %s\n' "$1"; printf '        %s\n' "$2"; FAILED=$(( FAIL
 
 # --- stubs --------------------------------------------------------------------
 # Driven by environment variables so each case states its world explicitly:
-#   K_CR       non-empty = the ACK Bucket CR is present
-#   K_NS       namespace holding langfuse-config ("" = already pruned)
-#   K_DEP      running | half-running | half | gone | error
+#   K_CR       number of labelled Bucket CRs (0, 1 or 2)
+#   K_CR_NS    namespace of the (first) Bucket CR            (default langfuse)
+#   K_POLICY   its services.k8s.aws/deletion-policy          (default delete)
+#   K_DELETING its deletionTimestamp ("" = not being deleted)
+#   K_REGION   its services.k8s.aws/region annotation        (default eu-west-1)
+#   K_DEP      running | half-running | half | gone | error, in K_DEP_NS only
+#   K_DEP_NS   the namespace where langfuse actually runs    (default langfuse)
+#   K_PODS     langfuse pods left in K_DEP_NS                (default 0)
 #   OBJECTS    number of object versions in the bucket at the start
 #   STATE      file holding the live object count (the stub "bucket")
 #   CALLS      file the aws stub appends one line per call to
@@ -62,15 +67,19 @@ mkdir -p "$BIN"
 cat >"$BIN/kubectl" <<'STUB'
 #!/usr/bin/env bash
 args=" $* "
+ns=""; prev=""
+for a in "$@"; do [ "$prev" = -n ] && ns="$a"; prev="$a"; done
+depns="${K_DEP_NS:-langfuse}"
 case "$args" in
   *" get buckets.s3.services.k8s.aws "*)
-    # K_CR=1: the CR is stuck in deletion (the cascade path). Otherwise it is
-    # absent and the task falls back to langfuse-config.
-    [ -n "${K_CR:-}" ] && printf 'peeks-hub-langfuse-events\n'; exit 0 ;;
-  *" get configmap langfuse-config "*)
-    printf 'peeks-hub-langfuse-events' ; exit 0 ;;
-  *" get configmap "*)
-    [ -n "${K_NS:-}" ] && printf '%s\n' "$K_NS"; exit 0 ;;
+    n="${K_CR:-0}"
+    row() { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "${K_DELETING-2026-01-01T00:00:00Z}" "${K_POLICY:-delete}" "${K_REGION-eu-west-1}"; }
+    [ "$n" -ge 1 ] && row "${K_CR_NS:-langfuse}" peeks-hub-langfuse-events
+    [ "$n" -ge 2 ] && row other-ns other-hub-langfuse-events
+    exit 0 ;;
+  *" get pods "*)
+    [ "$ns" = "$depns" ] && for i in $(seq 1 "${K_PODS:-0}"); do printf 'langfuse-%s\n' "$i"; done
+    exit 0 ;;
   *" get deployment "*)
     ignore=0; case "$args" in *" --ignore-not-found "*) ignore=1 ;; esac
     notfound() { # what real kubectl does for each missing name without the flag
@@ -79,7 +88,9 @@ case "$args" in
       done
       exit 1
     }
-    case "${K_DEP:-}" in
+    dep="${K_DEP:-}"
+    [ "$ns" = "$depns" ] || { [ "$dep" = error ] || dep=gone; }
+    case "$dep" in
       running)      printf '1\n1\n' ;;
       half-running) [ "$ignore" = 1 ] || { printf '1\n'; notfound langfuse-worker; }; printf '1\n' ;;
       half)         [ "$ignore" = 1 ] || { printf '0\n'; notfound langfuse-worker; }; printf '0\n' ;;
@@ -97,6 +108,7 @@ cat >"$BIN/aws" <<'STUB'
 #!/usr/bin/env bash
 op="$2"
 printf '%s\n' "$op" >>"$CALLS"
+prev=""; for a in "$@"; do [ "$prev" = --region ] && printf 'region=%s\n' "$a" >>"$CALLS"; prev="$a"; done
 n=$(cat "$STATE")
 query=""
 prev=""
@@ -157,7 +169,7 @@ deletes() { grep -c '^delete-objects$' "$CALLS" || true; }
 
 export STATE="$WORK/state" CALLS="$WORK/calls"
 
-case_empties() { # case_empties <runner> <label>  (K_NS/K_DEP already exported)
+case_empties() { # case_empties <runner> <label>  (K_CR/K_DEP already exported)
   local r="$1" label="$2"
   run "$r" yes
   if [ "$RC" -ne 0 ]; then fail "$r/$label: exits 0" "rc=$RC; last: $(printf '%s' "$OUT" | tail -1)"; return; fi
@@ -188,16 +200,42 @@ for r in $RUNNERS; do
   export OBJECTS=2500
 
   # Writer check: the three states of the Deployments, plus a real kubectl error.
-  K_NS=langfuse K_DEP=gone;         export K_NS K_DEP; case_empties "$r" 'deployments gone'
-  K_NS=langfuse K_DEP=half;         export K_NS K_DEP; case_empties "$r" 'one deployment left at 0'
-  K_NS=langfuse K_DEP=running;      export K_NS K_DEP; case_refuses "$r" 'deployments running' 'still running in langfuse (2 replica'
-  K_NS=langfuse K_DEP=half-running; export K_NS K_DEP; case_refuses "$r" 'one deployment left running' 'still running in langfuse (1 replica'
-  K_NS=langfuse K_DEP=error;        export K_NS K_DEP; case_refuses "$r" 'kubectl error stays visible' 'Unable to connect'
-  K_NS='' K_DEP=error K_CR=1; export K_NS K_DEP K_CR; case_empties "$r" 'cascade: only the Bucket CR left'
-  K_CR=; export K_CR
+  export K_CR=1 K_DEP_NS=langfuse K_CR_NS=langfuse K_PODS=0
+  K_DEP=gone;         export K_DEP; case_empties "$r" 'deployments gone'
+  K_DEP=half;         export K_DEP; case_empties "$r" 'one deployment left at 0'
+  K_DEP=running;      export K_DEP; case_refuses "$r" 'deployments running' 'still running in langfuse (2 replica'
+  K_DEP=half-running; export K_DEP; case_refuses "$r" 'one deployment left running' 'still running in langfuse (1 replica'
+  K_DEP=error;        export K_DEP; case_refuses "$r" 'kubectl error stays visible' 'Unable to connect'
+  # Pods outliving their Deployments still count as writers.
+  K_DEP=gone K_PODS=1; export K_DEP K_PODS; case_refuses "$r" 'pod left, deployments gone' '1 pod(s)'
+  export K_PODS=0
+
+  # The namespace is the Bucket CR's own. langfuse runs in team-b, whose CR is the
+  # only one; the writer check must look there, not at some other namespace.
+  K_CR_NS=team-b K_DEP_NS=team-b K_DEP=running; export K_CR_NS K_DEP_NS K_DEP
+  case_refuses "$r" 'writers checked in the CR namespace' 'still running in team-b'
+  export K_CR_NS=langfuse K_DEP_NS=langfuse K_DEP=gone
+
+  # Which CR: exactly one, delete policy, in deletion. Anything else refuses.
+  K_CR=0;                export K_CR;      case_refuses "$r" 'no Bucket CR'           'found 0'
+  K_CR=2;                export K_CR;      case_refuses "$r" 'two Bucket CRs'         'found 2'
+  K_CR=1 K_POLICY=retain; export K_CR K_POLICY; case_refuses "$r" 'retain policy'     'not a delete-policy Bucket'
+  export K_POLICY=delete
+  K_DELETING=;           export K_DELETING; case_refuses "$r" 'CR not being deleted'  'not a delete-policy Bucket'
+  unset K_DELETING
+  K_REGION=;             export K_REGION;  case_refuses "$r" 'no region annotation'   'missing its namespace'
+  unset K_REGION
+
+  # The Region comes from the CR, not from the Taskfile's AWS_REGION (eu-west-1).
+  K_REGION=us-east-2; export K_REGION
+  run "$r" yes
+  if [ "$RC" -eq 0 ] && grep -q '^region=us-east-2$' "$CALLS" && ! grep -q '^region=eu-west-1$' "$CALLS"; then
+    pass "$r/region from the Bucket CR"
+  else fail "$r/region from the Bucket CR" "rc=$RC; regions: $(grep '^region=' "$CALLS" | sort -u | tr '\n' ' ')"; fi
+  unset K_REGION
 
   # The prompt, without CONFIRM: it must not claim the task scales anything.
-  K_NS=langfuse K_DEP=gone; export K_NS K_DEP
+  K_DEP=gone; export K_DEP
   run "$r" no
   if [ "$RC" -ne 0 ] && grep -q 'refuses to run' <<<"$OUT" && ! grep -qi 'scales' <<<"$OUT" \
      && [ "$(deletes)" = 0 ]; then pass "$r/no CONFIRM: honest prompt, nothing deleted"

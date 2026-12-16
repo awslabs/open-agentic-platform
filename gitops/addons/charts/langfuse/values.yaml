@@ -74,7 +74,7 @@ nextauthSecret: "changeme-generate-random-secret"
 # SALT is used by Langfuse to hash API keys (createShaHash: sha256(sk || hex(sha256(SALT)))).
 # It MUST be deterministic across every ArgoCD render (no rand*/lookup — those would change
 # the salt on each sync and break the OTEL key auth), and the langfuse deployment (langfuse.yaml
-# -> langfuse-secrets/SALT) and the seed job (seed-job.yaml fast_hashed_secret_key) MUST read the
+# -> langfuse-app-secrets/SALT) and the seed job (seed-job.yaml fast_hashed_secret_key) MUST read the
 # SAME value so the seeded fast-hash matches what Langfuse computes at ingestion time.
 # In production you MUST override this with a unique, secret per-env value — do not ship the
 # shared default below. It is deterministic by design and acceptable only for the workshop/demo
@@ -250,15 +250,17 @@ redis:
 # namespace shares it, so a dedicated ServiceAccount per Deployment keeps the S3
 # role to these two pods (least privilege).
 s3:
-  # Bucket name. S3 bucket names are GLOBALLY unique across all AWS accounts, so
-  # this MUST carry the resource prefix and cluster name or two events in one
-  # account collide and the second silently writes into the first one's traces.
-  # Left empty on purpose: the "langfuse.s3Bucket" helper derives
-  # <resourcePrefix>-<clusterName>-langfuse-events when unset, and FAILS the
-  # render if it cannot (same convention as global.resourcePrefix above).
-  # Set it only to adopt a bucket that already exists, and know what adoption
-  # does: the ACK S3 controller reconciles the bucket to this spec, so it REMOVES
-  # the bucket's existing policy, lifecycle, tagging, CORS and encryption
+  # Bucket name. S3 bucket names are GLOBALLY unique across all AWS accounts and
+  # Regions. Left empty on purpose: the "langfuse.s3Bucket" helper derives
+  # <resourcePrefix>-<clusterName>-langfuse-<accountId>-<region> when unset (prefix
+  # and cluster keep events in one account apart, account id and Region keep
+  # accounts and Regions apart), and FAILS the render if it cannot.
+  # Set it only to adopt a bucket that already exists. The Bucket always carries
+  # services.k8s.aws/adoption-policy: adopt-or-create, so ACK takes over an
+  # existing bucket of that name instead of going Terminal, where the controller
+  # honours the ResourceAdoption gate (gitops/DEPLOYMENT.md, "Reinstalling or
+  # adopting"). Adoption reconciles the bucket to this spec, so it REMOVES the
+  # bucket's existing policy, lifecycle, tagging, CORS and encryption
   # configuration, none of which this chart sets. Setting it also forces the
   # retain deletion policy below, so this chart never deletes a bucket it did not
   # create.

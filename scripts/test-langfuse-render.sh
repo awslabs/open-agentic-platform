@@ -69,7 +69,7 @@ DERIVED="--set global.awsRegion=eu-west-1 --set global.resourcePrefix=peeks --se
 # shellcheck disable=SC2086
 ok  'ACK Bucket, not Crossplane'        'apiVersion: s3.services.k8s.aws/v1alpha1' $DERIVED
 # shellcheck disable=SC2086
-ok  'derived bucket name'               'name: peeks-hub-langfuse-events'          $DERIVED
+ok  'derived bucket name'               'name: peeks-hub-langfuse-012345678901-eu-west-1'          $DERIVED
 # shellcheck disable=SC2086
 ok  'ACK capitalisation blockPublicACLs' 'blockPublicACLs: true'                   $DERIVED
 # shellcheck disable=SC2086
@@ -105,8 +105,8 @@ ok 'role keeps the prefix with an adopted bucket' 'name: peeks-hub-langfuse-s3-r
 
 # Prefix de-duplication must compare "<prefix>-", not the bare prefix, or
 # prefix=peeks/cluster=peeksdemo-hub collides with prefix=peeksdemo/cluster=hub.
-ok 'prefix already present is not repeated' 'name: peeks-hub-langfuse-events' $DERIVED
-ok 'prefix-substring is NOT treated as present' 'name: peeks-peeksdemo-hub-langfuse-events' \
+ok 'prefix already present is not repeated' 'name: peeks-hub-langfuse-012345678901-eu-west-1' $DERIVED
+ok 'prefix-substring is NOT treated as present' 'name: peeks-peeksdemo-hub-langfuse-012345678901-eu-west-1' \
   --set global.awsRegion=eu-west-1 --set global.resourcePrefix=peeks --set clusterName=peeksdemo-hub
 
 # An explicit s3.bucket may name a bucket that already exists. ACK adopts it, so
@@ -374,7 +374,7 @@ selector delete delete $R $P $C --set s3.retainOnDelete=false
 # shellcheck disable=SC2086
 ok     'partition in selector ARN'      'arn: arn:aws-cn:iam::012345678901:role/peeks-cluster-mgmt-s3' $R $P $C --set global.awsPartition=aws-cn
 # shellcheck disable=SC2086
-ok     'partition in pod bucket policy' '"Resource": "arn:aws-cn:s3:::peeks-hub-langfuse-events/\*"'   $R $P $C --set global.awsPartition=aws-cn
+ok     'partition in pod bucket policy' '"Resource": "arn:aws-cn:s3:::peeks-hub-langfuse-012345678901-eu-west-1/\*"'   $R $P $C --set global.awsPartition=aws-cn
 # shellcheck disable=SC2086
 absent 'no hardcoded arn:aws:s3 left'   'arn:aws:s3:::'                                                $R $P $C --set global.awsPartition=aws-cn
 
@@ -382,6 +382,79 @@ absent 'no hardcoded arn:aws:s3 left'   'arn:aws:s3:::'                         
 guard 'accountId required'   'global.accountId must be set'  $R $P $C --set-string global.accountId=
 # shellcheck disable=SC2086
 guard 'accountId 12 digits'  'is not a 12-digit AWS account id' $R $P $C --set-string global.accountId=12345
+
+# --- review round 2: name uniqueness, adoption, role length, no S3 keys ------
+
+printf 'review round 2\n'
+
+# The derived name carries the account id and the Region, so two accounts (or
+# two Regions of one account) with the same prefix and cluster never collide.
+name_of() { # name_of <args...> -> Bucket spec.name, or the render error
+  base "$@" | python3 -c '
+import sys, yaml
+for d in yaml.safe_load_all(sys.stdin):
+    if d and d.get("kind") == "Bucket": print(d["spec"]["name"])' 2>&1
+}
+# shellcheck disable=SC2086
+N1=$(name_of $R $P $C)
+# shellcheck disable=SC2086
+N2=$(name_of $R $P $C --set-string global.accountId=999999999999)
+# shellcheck disable=SC2086
+N3=$(name_of $P $C --set global.awsRegion=us-east-2)
+if [ -n "$N1" ] && [ "$N1" != "$N2" ] && [ "$N1" != "$N3" ] && [ "$N2" != "$N3" ]; then
+  pass 'bucket name differs per account and per Region'
+else fail 'bucket name differs per account and per Region' "base=$N1 acct2=$N2 region2=$N3"; fi
+# Still starts with the resource prefix, which the account teardown sweep matches on.
+case "$N1" in peeks-*) pass 'derived name keeps the resource prefix' ;;
+  *) fail 'derived name keeps the resource prefix' "$N1" ;; esac
+# The longest Region names are 14 characters; a 26-character base still fits 63.
+# shellcheck disable=SC2086
+ok    'longest base + longest Region fits'  'name: peeks-abcdefghijklmnopqrst-langfuse-012345678901-ap-southeast-2' \
+  $P --set global.awsRegion=ap-southeast-2 --set clusterName=abcdefghijklmnopqrst
+# shellcheck disable=SC2086
+guard 'base one character too long'        'is not valid' \
+  $P --set global.awsRegion=ap-southeast-2 --set clusterName=abcdefghijklmnopqrstu
+
+# Adoption: rendered on every Bucket, keyed by the bucket name.
+ADOPT_PY='
+import sys, yaml, json
+want = sys.argv[1]
+for d in yaml.safe_load_all(sys.stdin):
+    if d and d.get("kind") == "Bucket":
+        a = d["metadata"].get("annotations") or {}
+        pol = a.get("services.k8s.aws/adoption-policy")
+        try: fields = json.loads(a.get("services.k8s.aws/adoption-fields", ""))
+        except ValueError as e: fields = "unparseable: %s" % e
+        ok = pol == "adopt-or-create" and fields == {"name": d["spec"]["name"]} and d["spec"]["name"] == want
+        print("OK" if ok else "policy=%r fields=%r name=%r" % (pol, fields, d["spec"]["name"]))'
+adopt() { # adopt <label> <expected-bucket> <args...>
+  local label="$1" want="$2"; shift 2
+  local got; got=$(base "$@" | python3 -c "$ADOPT_PY" "$want" 2>&1)
+  if [ "$got" = OK ]; then pass "$label"; else fail "$label" "$got"; fi
+}
+# shellcheck disable=SC2086
+adopt 'adopt-or-create on the derived bucket' "$N1" $R $P $C
+# shellcheck disable=SC2086
+adopt 'adopt-or-create on an explicit bucket' my-adopted-bucket $R $P $C --set s3.bucket=my-adopted-bucket
+# shellcheck disable=SC2086
+adopt 'adopt-or-create with the delete policy' "$N1" $R $P $C --set s3.retainOnDelete=false
+
+# IAM caps role names at 64. The derived bucket bounds the base; an explicit
+# s3.bucket does not, so the role guard is what fires there.
+L48=$(printf 'c%.0s' $(seq 48))
+# shellcheck disable=SC2086
+guard 'role name over 64 on the adopted path' 'IAM allows 64' $R $P --set clusterName="$L48" --set s3.bucket=my-adopted-bucket
+L41=$(printf 'c%.0s' $(seq 41))   # base peeks-<41> = 47, role = 64
+# shellcheck disable=SC2086
+ok    'role name of exactly 64 accepted' "name: peeks-$L41-langfuse-s3-role" $R $P --set clusterName="peeks-$L41" --set s3.bucket=my-adopted-bucket
+
+# No static S3 credential, MinIO endpoint or path-style switch anywhere in the
+# render: any of them would steer the SDK away from Pod Identity or from S3.
+for k in LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY \
+         MINIO_ROOT_PASSWORD LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE; do
+  # shellcheck disable=SC2086
+  absent "no $k in the render" "$k:" $R $P $C
+done
 
 printf '\n%s failed case(s)\n' "$FAILED"
 exit "$FAILED"

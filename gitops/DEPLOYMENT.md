@@ -70,6 +70,18 @@ Do not fix a denial by granting S3 to the capability role: it is shared by every
 cluster in the fleet, and it is itself a kro/ACK-managed role, so an imperative
 `put-role-policy` is reconciled away.
 
+**Permission boundary.** The selector's label narrows which Bucket CRs ACK routes
+to `<resourcePrefix>-cluster-mgmt-s3`; it does not narrow that role, which is the
+cluster provider's account-level S3 management role rather than one scoped to
+this bucket. Least privilege for the Langfuse namespace therefore also depends on
+Kubernetes RBAC: keep create, update and delete on `buckets.s3.services.k8s.aws`
+in that namespace, and on the cluster-scoped `IAMRoleSelector` kind, with Argo CD
+and platform operators, as for any other ACK resource on the hub. A
+bucket-scoped management role would remove that dependency; it belongs in the
+cluster providers, which own the `cluster-mgmt-*` roles, not in this chart. The
+pods themselves never use that role: they run with the bucket-scoped Pod
+Identity role described in the chart.
+
 **Health.** Argo CD has health checks for `*.services.k8s.aws/*` and
 `*.aws.upbound.io/*` (appmod `gitops/addons/configs/argo-cd/values.yaml`, and the
 upstream built-ins on the managed Argo CD capability): a Bucket that is not Ready
@@ -79,10 +91,54 @@ pods. When a managed resource is involved, confirm with
 `kubectl -n <langfuse-namespace> describe bucket` rather than the Application's
 colour.
 
-**Adopting an existing bucket** (`s3.bucket` set) makes ACK reconcile it to the
-chart's spec, which removes that bucket's policy, lifecycle, tagging, CORS and
-encryption configuration. The chart forces the `retain` deletion policy in that
-case, so it never deletes a bucket it did not create.
+**Bucket name.** Unless `s3.bucket` is set, the name is
+`<resourcePrefix>-<clusterName>-langfuse-<accountId>-<region>` (the prefix is not
+repeated when the cluster name already starts with it). S3 names are global, so
+the account id and the Region are what let every account and Region run the same
+prefix and cluster name. The render fails when the result exceeds 63 characters,
+which leaves 26 characters for `<resourcePrefix>-<clusterName>` with the longest
+Region names, and when the pods' IAM role name would exceed 64.
+
+#### Reinstalling or adopting a bucket
+
+The Bucket carries `services.k8s.aws/adoption-policy: adopt-or-create` and
+`adoption-fields: {"name": "<bucket>"}`. When a bucket of that name already
+exists, ACK takes it over instead of setting `ACK.Terminal` ("already exists but
+is not managed by ACK"). Two cases need it:
+
+- **a reinstall after the default retain**: removing the addon kept the bucket,
+  and re-enabling it derives the same name;
+- **an explicit `s3.bucket`** naming a bucket created elsewhere.
+
+The annotation is honoured only where the ACK controller runs with the
+`ResourceAdoption` feature gate. On the managed capability that gate is not
+yours to set (see `docs/dark-factory/FLOW-D-ENABLEMENT.md`), so check the result
+rather than assume it:
+
+```bash
+kubectl -n <langfuse-namespace> get buckets.s3.services.k8s.aws \
+  -o custom-columns='NAME:.spec.name,ADOPTED:.status.conditions[?(@.type=="ACK.Adopted")].status,SYNCED:.status.conditions[?(@.type=="ACK.ResourceSynced")].status,TERMINAL:.status.conditions[?(@.type=="ACK.Terminal")].message'
+```
+
+If the CR is Terminal with "not managed by ACK", adoption is not available
+there. The Bucket is at sync wave -4, so nothing after it starts until this is
+resolved. Either export the old bucket's objects and delete it, so the next sync
+creates it, or set `s3.bucket` to a new, unused name.
+
+What adoption does to the bucket: ACK reconciles it to the chart's spec, which
+removes that bucket's policy, lifecycle, tagging, CORS and encryption
+configuration. With an explicit `s3.bucket` the chart forces the `retain`
+deletion policy, so it never deletes a bucket it did not create.
+
+**Configuration the chart does not set.** The Bucket spec sets only the name,
+placement and the four public-access flags. ACK resets every other field it
+manages to the spec on each reconcile, on the chart's own bucket as well as an
+adopted one: encryption (S3 then applies its default SSE-S3), versioning, the
+bucket policy, lifecycle rules and tags. Set any of these out of band and they do
+not survive. In particular there is no lifecycle expiry, so blob storage grows
+until objects are deleted; the former MinIO volume capped it at 10Gi. If you
+need retention limits, an `aws:SecureTransport` policy or KMS encryption, they
+have to be added to the Bucket spec in the chart.
 
 #### Upgrading an existing install
 
@@ -113,6 +169,33 @@ Event blobs already in MinIO are **not** migrated to S3. Traces ingested before
 the upgrade keep their metadata, but the blobs they point at are discarded with
 the volume, so delete the PVC only once you accept losing them.
 
+**The application Secret is renamed.** The pods now read `langfuse-app-secrets`.
+The former `langfuse-secrets` held the MinIO access key, secret key and root
+password, written through `stringData`; under ServerSideApply, keys dropped that
+way are not reliably removed from the live Secret, and a static key left in a
+Secret the pods load with `envFrom` would take precedence over Pod Identity. A
+new name means the pods never read the old keys. The old Secret is no longer
+referenced; with prune it is deleted on sync, otherwise delete it once:
+
+```bash
+kubectl -n <langfuse-namespace> delete secret langfuse-secrets --ignore-not-found
+```
+
+**Events in flight at the switch.** The worker processes ingestion jobs queued in
+Redis, and each job names an object key in the bucket the worker is configured
+with. Jobs queued before the sync point at MinIO; after it the worker looks for
+them in S3 and those events are lost. To keep them:
+
+1. stop the trace senders for the duration (for example, disable the OTel
+   Collector's Langfuse export, or the agents' tracing), so nothing new is queued;
+2. give the worker a minute to drain the queue (its log stops reporting
+   processed ingestion jobs);
+3. sync the Langfuse Application, then re-enable the senders;
+4. send one trace and confirm it in the Langfuse UI, with its input and output,
+   before deleting the MinIO PVC above.
+
+On a workshop or test hub, where earlier traces do not matter, skip steps 1-2.
+
 #### Removing Langfuse and tearing down the hub
 
 **Bucket encryption is reset on every create.** Right after `CreateBucket`, the
@@ -131,7 +214,12 @@ whole hub) deletes the Bucket CR without any AWS call, and the bucket and its
 objects stay in the account. That is all the deletion policy controls. A teardown
 that deletes AWS resources by name prefix, outside Kubernetes, ignores it. The
 PEEKS workshop CloudFormation teardown runs such a sweep: its on-delete CodeBuild
-step deletes `<resourcePrefix>-<clusterName>-langfuse-events` with its objects.
+step deletes every bucket in the Region whose name starts with `<resourcePrefix>-`
+and that no CloudFormation stack owns, objects included. That covers
+`<resourcePrefix>-<clusterName>-langfuse-<accountId>-<region>`, and also an
+**adopted** bucket (`s3.bucket`) whose name carries the prefix, even though the
+chart forces `retain` on it: name an adopted bucket you want to keep without the
+prefix.
 On a PEEKS environment, traces therefore survive turning the addon off, but not
 the stack deletion. Export what you want to keep (for example
 `aws s3 sync s3://<bucket> <local-dir>`) before deleting the stack.
