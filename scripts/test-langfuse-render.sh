@@ -456,5 +456,51 @@ for k in LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID LANGFUSE_S3_EVENT_UPLOAD_SECRET_
   absent "no $k in the render" "$k:" $R $P $C
 done
 
+# Every Secret a workload reads (secretKeyRef / secretRef) is rendered by this
+# chart, as a Secret or an ExternalSecret target, or is in KNOWN_EXTERNAL. A
+# reference left on the former Secret name (langfuse-secrets) renders and
+# passes every other case, then fails at runtime with CreateContainerConfigError.
+KNOWN_EXTERNAL=""   # space-separated names a hub provides outside this chart
+secret_refs() { # secret_refs <label> <args...>
+  local label="$1"; shift
+  local out; out=$(base "$@")
+  if [ $? -ne 0 ]; then fail "$label" "render failed: $(printf '%s' "$out" | tail -1)"; return; fi
+  local res
+  res=$(KNOWN_EXTERNAL="$KNOWN_EXTERNAL" python3 -c '
+import os, sys, yaml
+docs = [d for d in yaml.safe_load_all(sys.stdin) if isinstance(d, dict)]
+made = set(os.environ["KNOWN_EXTERNAL"].split())
+for d in docs:
+    n = d.get("metadata", {}).get("name")
+    if d.get("kind") == "Secret":
+        made.add(n)
+    if d.get("kind") == "ExternalSecret":
+        made.add(((d.get("spec") or {}).get("target") or {}).get("name") or n)
+refs = []
+def walk(o, where):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k in ("secretKeyRef", "secretRef") and isinstance(v, dict) and "name" in v:
+                refs.append((where, k, v["name"]))
+            walk(v, where)
+    elif isinstance(o, list):
+        for x in o:
+            walk(x, where)
+for d in docs:
+    walk(d, "%s/%s" % (d.get("kind"), d.get("metadata", {}).get("name")))
+if not refs:
+    print("no secretKeyRef/secretRef found at all"); sys.exit(1)
+bad = ["%s %s=%s" % r for r in refs if r[2] not in made]
+if bad:
+    print("; ".join(bad)); sys.exit(1)
+print("%d reference(s), all rendered" % len(refs))
+' <<<"$out")
+  if [ $? -eq 0 ]; then pass "$label ($res)"; else fail "$label" "unrendered Secret: $res"; fi
+}
+# shellcheck disable=SC2086
+secret_refs 'every referenced Secret is rendered' $R $P $C
+# shellcheck disable=SC2086
+secret_refs 'every referenced Secret is rendered (explicit bucket)' $R $P $C --set s3.bucket=my-adopted-bucket
+
 printf '\n%s failed case(s)\n' "$FAILED"
 exit "$FAILED"

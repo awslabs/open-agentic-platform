@@ -103,8 +103,8 @@ Region names, and when the pods' IAM role name would exceed 64.
 
 The Bucket carries `services.k8s.aws/adoption-policy: adopt-or-create` and
 `adoption-fields: {"name": "<bucket>"}`. When a bucket of that name already
-exists, ACK takes it over instead of setting `ACK.Terminal` ("already exists but
-is not managed by ACK"). Two cases need it:
+exists, ACK takes it over instead of setting `ACK.Terminal` with the message
+`Resource already exists`. Two cases need it:
 
 - **a reinstall after the default retain**: removing the addon kept the bucket,
   and re-enabling it derives the same name;
@@ -120,15 +120,18 @@ kubectl -n <langfuse-namespace> get buckets.s3.services.k8s.aws \
   -o custom-columns='NAME:.spec.name,ADOPTED:.status.conditions[?(@.type=="ACK.Adopted")].status,SYNCED:.status.conditions[?(@.type=="ACK.ResourceSynced")].status,TERMINAL:.status.conditions[?(@.type=="ACK.Terminal")].message'
 ```
 
-If the CR is Terminal with "not managed by ACK", adoption is not available
-there. The Bucket is at sync wave -4, so nothing after it starts until this is
-resolved. Either export the old bucket's objects and delete it, so the next sync
+If the TERMINAL column reads `Resource already exists`, adoption is not
+available there. The Bucket is at sync wave -4, so nothing after it starts until
+this is resolved. Either export the old bucket's objects and delete it, so the next sync
 creates it, or set `s3.bucket` to a new, unused name.
 
 What adoption does to the bucket: ACK reconciles it to the chart's spec, which
 removes that bucket's policy, lifecycle, tagging, CORS and encryption
 configuration. With an explicit `s3.bucket` the chart forces the `retain`
-deletion policy, so it never deletes a bucket it did not create.
+deletion policy, so it never deletes a bucket it did not create. The explicit
+bucket must be in `global.awsRegion`: adoption looks the name up with
+ListBuckets, which spans every Region of the account, so a bucket of that name in
+another Region would be adopted and then updated against the wrong endpoint.
 
 **Configuration the chart does not set.** The Bucket spec sets only the name,
 placement and the four public-access flags. ACK resets every other field it

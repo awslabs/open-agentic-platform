@@ -248,5 +248,19 @@ for r in $RUNNERS; do
   else fail "$r/already empty: exits 0" "rc=$RC; $(printf '%s' "$OUT" | tail -1)"; fi
 done
 
+# "$REGION" is a shell variable this task reads from the Bucket CR. No other
+# task defines it, so it must not leak into one: there it would expand to an
+# empty string and the aws call would fall back to whatever region the profile
+# carries. A global {{.AWS_REGION}} -> "$REGION" replace once did exactly that.
+LEAKS=""
+# shellcheck disable=SC2016  # "$REGION" is matched literally, on purpose
+while IFS= read -r t; do
+  [ "$t" = "langfuse:empty-blob-store" ] && continue
+  if yq -o=json ".tasks[\"$t\"]" "$TASKFILE" | grep -qF '\"$REGION\"'; then LEAKS="$LEAKS $t"; fi
+done < <(yq -r '.tasks | keys | .[]' "$TASKFILE")
+# shellcheck disable=SC2016
+if [ -z "$LEAKS" ]; then pass 'Taskfile/"$REGION" used only in langfuse:empty-blob-store'
+else fail 'Taskfile/"$REGION" used only in langfuse:empty-blob-store' "found in:$LEAKS"; fi
+
 printf '\n%s failed check(s)\n' "$FAILED"
 exit "$FAILED"

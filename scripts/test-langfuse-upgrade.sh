@@ -14,8 +14,9 @@
 # So the worst-case live state after the upgrade is main's Secret plus the new
 # render's keys. This test builds exactly that state and checks that no pod or
 # Job in the new render reads any of the three keys from it, by envFrom or by
-# secretKeyRef. It does not depend on how Argo CD merges: it assumes nothing
-# was removed.
+# secretKeyRef, and that none of them still names a Secret only the base wrote
+# (langfuse-secrets): that resolves on an upgraded hub and fails on a fresh one.
+# It does not depend on how Argo CD merges: it assumes nothing was removed.
 #
 # Fully offline: `git archive` of the base revision and `helm template`.
 #
@@ -87,18 +88,33 @@ def pod_specs(docs):
         elif k == "CronJob":
             yield "%s/%s" % (k, d["metadata"]["name"]), d["spec"]["jobTemplate"]["spec"]["template"]["spec"]
 
+# Secrets the new render owns: written directly, or as an ExternalSecret target.
+owned = set(new_s)
+for d in new:
+    if d.get("kind") == "ExternalSecret":
+        owned.add(((d.get("spec") or {}).get("target") or {}).get("name") or d["metadata"]["name"])
+# A reference to a Secret only the base wrote still resolves on an upgraded hub
+# (the old Secret survives), so it passes there and fails on a fresh install.
+def owned_check(name, c, how, ref):
+    if ref in old_s and ref not in owned:
+        check("%s/%s %s %s is a Secret the new render still writes" % (name, c["name"], how, ref),
+              False, "%s exists only in the base render" % ref)
+
 seen = 0
 for name, spec in pod_specs(new):
     for c in (spec.get("initContainers") or []) + (spec.get("containers") or []):
         for ef in c.get("envFrom") or []:
             ref = (ef.get("secretRef") or {}).get("name")
             if ref:
+                owned_check(name, c, "envFrom", ref)
                 seen += 1
                 leaked = sorted(live.get(ref, set()) & STATIC)
                 check("%s/%s envFrom %s carries no static key after upgrade" % (name, c["name"], ref),
                       not leaked, "live %s may still hold %s" % (ref, leaked))
         for e in c.get("env") or []:
             ref = ((e.get("valueFrom") or {}).get("secretKeyRef") or {})
+            if ref.get("name"):
+                owned_check(name, c, "secretKeyRef", ref["name"])
             if ref.get("key") in STATIC:
                 check("%s/%s does not read %s" % (name, c["name"], ref["key"]), False, repr(ref))
 check("found Secret consumers to check", seen > 0, "no envFrom secretRef in the new render")

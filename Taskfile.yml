@@ -367,7 +367,7 @@ tasks:
   agentic:ensure-kubeconfig:
     desc: Ensure kubectl points to the hub cluster
     cmds:
-      - aws eks update-kubeconfig --name {{.HUB_CLUSTER_NAME}} --region "$REGION" --profile {{.AWS_PROFILE}} --alias {{.HUB_CLUSTER_NAME}}
+      - aws eks update-kubeconfig --name {{.HUB_CLUSTER_NAME}} --region {{.AWS_REGION}} --profile {{.AWS_PROFILE}} --alias {{.HUB_CLUSTER_NAME}}
       - kubectl --context {{.HUB_CLUSTER_NAME}} cluster-info >/dev/null
       - printf '✓ kubectl context "{{.HUB_CLUSTER_NAME}}" is reachable\n'
 
@@ -394,7 +394,7 @@ tasks:
         # is annotated here. Idempotent; re-applied on every install/upgrade.
         # Customers typically run agents on spokes, not the hub — this exists so
         # the platform is usable hub-only for evaluation without spokes.
-        ISSUER=$(aws eks describe-cluster --name {{.HUB_CLUSTER_NAME}} --region "$REGION" --profile {{.AWS_PROFILE}} \
+        ISSUER=$(aws eks describe-cluster --name {{.HUB_CLUSTER_NAME}} --region {{.AWS_REGION}} --profile {{.AWS_PROFILE}} \
           --query 'cluster.identity.oidc.issuer' --output text)
         kubectl --context {{.HUB_CLUSTER_NAME}} annotate secret {{.HUB_CLUSTER_NAME}} -n argocd --overwrite \
           eks_oidc_provider="${ISSUER}"
