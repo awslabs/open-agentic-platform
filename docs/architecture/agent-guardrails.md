@@ -1094,8 +1094,24 @@ Three rules bind it, all inherited from evaluation's hard-won §4a:
 
 On the trace itself, a violation sets a Langfuse tag alongside the existing
 `langfuse.trace.tags` (`source:<chat|rca>`, agent name), so one trace shows the
-block in flight and the judge score afterwards. Phase 1 does not set this tag:
-the agent image changes only the bearer on model calls.
+block in flight and the judge score afterwards. The agent image (`strands-agent-base`
+v1.8.0) sets it when a model call on a guarded route is refused. The tag names the
+outcome and the profile, never content:
+
+| Gateway answer on the guarded route | Tags added to that request's trace |
+|---|---|
+| 403 with the platform rejection message (a violation) | `guardrail:blocked`, `guardrail:profile:<profile>` |
+| 503 (the guard could not run, fail closed) | `guardrail:error` only. Never `guardrail:blocked` |
+| 403 `authorization failed` (no grant on the route), or any 403 without the rejection message | none, it is not a guardrail verdict |
+| any other status, or an agent without guardrails | none |
+
+The agent matches the rejection message from `GUARDRAIL_REJECT_MESSAGE` (default: the chart's default `guardrails.rejectMessage`). Set it on the agent when the chart value is changed, or violations are not tagged. When one turn has several refused calls, the tags are added together on the same trace.
+
+The profile is read from the route in `LLM_GATEWAY_URL` (`/llm/<profile>/v1`). The
+tags are added after the model call, inside the agent's trace span, so they sit on the
+same trace as `source:<chat|rca>`, the agent name and the scoped `agent:` tag, which
+stay. A cached agent tags only the turn that was refused. The rejection text, the
+prompt and the guard's findings are not copied into tags or span attributes.
 
 #### A decision records what decided it, not just what it decided
 
@@ -1936,7 +1952,7 @@ matching question in §8 unless §8 says so.
 
 | ID | Decision | Why |
 |---|---|---|
-| OPEN-1 (answer 1) | The `agent` component mounts the projected `agentgateway` token whenever `guardrails.enabled`, and sends it as the bearer on model calls only when `LLM_GATEWAY_AUTH_MODE=workload-token` is set (rendered by the same condition). The `gateway-identity` trait is not required. Image `v1.8.0` of `strands-agent-base` sends it and re-reads the file on rotation | CUE cannot see traits. An agent that has the trait but guardrails off keeps today's request headers, so the image keys on the env var and not on `WORKLOAD_TOKEN_PATH`. Bifrost does not enforce auth on inference today, so the token reaching it is ignored there. The volume matches the `gateway-identity` trait, and a test pins the two together. Differs from design, accepted: driven by `credentialPassthrough.enabled: true` in the agent-gateway chart (see the comment above `credentialPassthrough` in `values.yaml`); Bifrost runs `is_vk_mandatory: false`. Revisit when Bifrost sets `is_vk_mandatory: true` (Phase 2 bypass chain): the `/llm` routes must then stop forwarding the agent token and send the per-workload virtual key. `agentImage` stays at v1.7.0 until v1.8.0 is pushed, and no guarded call succeeds before then |
+| OPEN-1 (answer 1) | The `agent` component mounts the projected `agentgateway` token whenever `guardrails.enabled`, and sends it as the bearer on model calls only when `LLM_GATEWAY_AUTH_MODE=workload-token` is set (rendered by the same condition). The `gateway-identity` trait is not required. Image `v1.8.0` of `strands-agent-base` sends it and re-reads the file on rotation | CUE cannot see traits. An agent that has the trait but guardrails off keeps today's request headers, so the image keys on the env var and not on `WORKLOAD_TOKEN_PATH`. Bifrost does not enforce auth on inference today, so the token reaching it is ignored there. The volume matches the `gateway-identity` trait, and a test pins the two together. Differs from design, accepted: driven by `credentialPassthrough.enabled: true` in the agent-gateway chart (see the comment above `credentialPassthrough` in `values.yaml`); Bifrost runs `is_vk_mandatory: false`. Revisit when Bifrost sets `is_vk_mandatory: true` (Phase 2 bypass chain): the `/llm` routes must then stop forwarding the agent token and send the per-workload virtual key. `agentImage` defaults to the public v1.8.0 image, which must be published before the pull request merges |
 | OPEN-2 (answer 2) | Per-agent outcomes come from `agentgateway_requests_total` on the `llm-*` routes. A frontend `AgentgatewayPolicy` on the Gateway adds an `agent` attribute from `jwt.sub` (ServiceAccount subjects only, otherwise `other`). Recording rules (§D8) build the `oap_agent_guardrail_*` family. The cluster-wide Mask, Audit and FailOpen mix stays on `guardrail_checks` | `GuardrailLabels` is `{phase, action}`, and `HTTPLabels` carries `status`, `reason`, `route` and the custom fields. No collector swap is needed, and the ADOT to contrib swap would change the traces and Langfuse pipeline for the whole cluster. Per-agent `redacted` and `reported` wait on an upstream label, filed beside the `FailClosed` metric action ask. The attribute reaches the counter by reading `telemetry/log.rs:1515-1532`, and a live check confirms it |
 | OPEN-3 | One branch with ordered groups A (platform), B (agent component and image), C (observability and docs), D (live tests) | The groups are separate commit runs, so they can be split into pull requests later |
 | OPEN-4 (answer 3) | `provider-aws-bedrock` pinned at v2.9.0, its ServiceAccount, `DeploymentRuntimeConfig`, Pod Identity role, and the `Guardrail` and `GuardrailVersion` objects live in `crossplane-agentcore`. The profile contents (detectors) are in that chart's values. The profile routing (name, order, action, scope, failureMode) is in `agent-gateway` values. A test pins that both name the same profiles in the same order | Overrides §6's "objects in `agent-gateway`". The provider and the objects it reconciles stay together. Only the `default` ProviderConfig is shared with the AgentCore provider. v2.9.0 is the minimum the design needs, and v2.10.0 on the v2.7.0 family is not covered by Upbound's skew guidance (§D3) |
@@ -2045,7 +2061,7 @@ the maintainer's. Changes are in the sections listed. Pull request text uses
 (§6), and #146 is Phase 3.
 | # | Topic | Result |
 |---|---|---|
-| 1 | Agent token on model calls | Agreed. Volume pinned to the `gateway-identity` trait by a test. v1.8.0 must be pushed and set before a guarded call can succeed. The agent token reaching Bifrost is accepted (OPEN-1, D-1) |
+| 1 | Agent token on model calls | Agreed. Volume pinned to the `gateway-identity` trait by a test. The chart default is the public v1.8.0 image, which must be published before the pull request merges. The agent token reaching Bifrost is accepted (OPEN-1, D-1) |
 | 2 | Per-agent attribution | Changed. Request counter with an `agent` attribute (§D8, OPEN-2) |
 | 3 | Provider location and version | Agreed on `crossplane-agentcore`. Only the ProviderConfig is shared. Pin v2.9.0 (§D3, OPEN-4) |
 | 4 | IAM scope | Gateway role unchanged. Provider role limited by tag (§D3, GAP-2) |
