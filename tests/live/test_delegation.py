@@ -227,24 +227,22 @@ def test_R2_delegated_call_without_a_named_user_gets_no_identity(mem_log):
     assert actor(mem_log, f"r2{RUN}") is None
 
 
-def test_R3_repeated_delegated_user_is_refused_or_gets_no_user(runs, mem_log):
+def test_R3_repeated_delegated_user_gets_no_user(runs, mem_log):
     # From agentgateway v1.7.0, CEL request.headers["x-delegated-user"] is a list when the
-    # header is sent twice. Recorded outcomes: v1.7.0 answers 200 and the sub-agent sees no
-    # user and turns memory off, same as R2 (v1.4.1 took the first user, which this must not
-    # allow). A gateway refusal (400 or 403) is also accepted. Anything else fails: a 204 or
-    # 5xx is an unexpected reply or a gateway outage, not a policy outcome. R1 is the
-    # positive control: the same call with one header names the user.
+    # header is sent twice. The recorded v1.7.0 outcome (Phase 0 live run, same as R2) is
+    # HTTP 200 with the sub-agent seeing no user and turning memory off. v1.4.1 took the
+    # first user, which this must not allow. No refusal status is recorded for this case, so
+    # none is accepted: a 204, a 5xx or a 403 from another layer fails. R1 is the positive
+    # control: the same call with one header names the user.
     status, body = runs["r3"]
-    assert status in (200, 400, 403), f"r3 got HTTP {status}, expected 200 (no user) or 400/403: {body[:160]}"
+    assert status == 200, f"r3 got HTTP {status}, expected 200 (no user): {body[:160]}"
     sessions = re.findall(rf"session=r3{RUN} delegated_by=\S* user=(\S*)", mem_log)
-    if status == 200:
-        assert sessions, "the sub-agent logged no r3 session, so the call did not reach it"
-        assert set(sessions) == {"None"}, f"the sub-agent saw a user: {sessions}"
-        assert f"memory is off for session 'r3{RUN}'" in mem_log
-        assert actor(mem_log, f"r3{RUN}") is None
-    else:
-        assert not sessions, f"refused with {status} but the sub-agent still served r3: {sessions}"
-        assert actor(mem_log, f"r3{RUN}") is None
+    assert sessions, "the sub-agent logged no r3 session, so the call did not reach it"
+    assert set(sessions) == {"None"}, f"the sub-agent saw a user: {sessions}"
+    assert f"memory is off for session 'r3{RUN}'" in mem_log
+    assert actor(mem_log, f"r3{RUN}") is None
+
+
 def test_A1_autonomous_run_without_a_user_gets_no_memory_at_the_sub_agent(mem_log, sup_log):
     assert delegated(sup_log, MEM, f"a1{RUN}"), "the supervisor did not delegate the a1 request"
     assert f"memory is off for session 'a1{RUN}-{MEM}'" in mem_log
