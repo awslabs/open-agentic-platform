@@ -117,6 +117,11 @@ panel. It has no agent, because the gateway's guard counter carries none. Series
 violation is a product signal for you. A guard failure (`error_blocked`) is a platform
 problem, not a sign your agent misbehaved.
 
+In Langfuse, the trace of a refused request carries `guardrail:blocked` and
+`guardrail:profile:<profile>` next to the existing `source:` and agent tags. Filter on
+`guardrail:blocked` to list violations. A guard failure carries `guardrail:error`
+instead, so it is not counted as a violation. The tags hold no prompt or refusal text.
+
 ## 3. For platform operators
 ### 3.1 Enable the flag per environment
 In `gitops/overlays/environments/<env>/enabled-addons.yaml`:

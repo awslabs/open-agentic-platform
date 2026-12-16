@@ -39,6 +39,7 @@ except ImportError:
 
 from .config import config, trace_source
 from .delegation import delegation_tools, prompt_addendum
+from .guardrail_trace import install_violation_tag
 from .delegation import generation as delegation_generation
 from .tool_executor import BoundedToolExecutor
 from .identity import (
@@ -738,6 +739,7 @@ def _construct_agent(session_id: str, actor_id: str) -> Agent:
         trace_attributes=_trace_attributes(session_id, actor_id),
     )
     _install_truncation_guard(agent)
+    install_violation_tag(agent)
     agent._oap_mcp_pool = pool
     agent._oap_delegation = tuple(available)
     return agent

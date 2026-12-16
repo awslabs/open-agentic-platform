@@ -1094,8 +1094,22 @@ Three rules bind it, all inherited from evaluation's hard-won §4a:
 
 On the trace itself, a violation sets a Langfuse tag alongside the existing
 `langfuse.trace.tags` (`source:<chat|rca>`, agent name), so one trace shows the
-block in flight and the judge score afterwards. Phase 1 does not set this tag:
-the agent image changes only the bearer on model calls.
+block in flight and the judge score afterwards. The agent image (`strands-agent-base`
+v1.8.0) sets it when a model call on a guarded route is refused. The tag names the
+outcome and the profile, never content:
+
+| Gateway answer on the guarded route | Tags added to that request's trace |
+|---|---|
+| 403 with the platform rejection message (a violation) | `guardrail:blocked`, `guardrail:profile:<profile>` |
+| 503 (the guard could not run, fail closed) | `guardrail:error` only. Never `guardrail:blocked` |
+| 403 `authorization failed` (no grant on the route) | none, it is not a guardrail verdict |
+| any other status, or an agent without guardrails | none |
+
+The profile is read from the route in `LLM_GATEWAY_URL` (`/llm/<profile>/v1`). The
+tags are added after the model call, inside the agent's trace span, so they sit on the
+same trace as `source:<chat|rca>`, the agent name and the scoped `agent:` tag, which
+stay. A cached agent tags only the turn that was refused. The rejection text, the
+prompt and the guard's findings are not copied into tags or span attributes.
 
 #### A decision records what decided it, not just what it decided
 
