@@ -129,6 +129,10 @@ oam-agent-components:
         # TEMPORARY, test branch only: the namespace the live test uses for the
         # required-namespace rows (R03, R04). Not for the feature branch.
         requiredNamespaces: "gr-required=strict"
+        # The text the gateway returns for a blocked request, passed to guarded agents
+        # as GUARDRAIL_REJECT_MESSAGE. The SAME expression as agent-gateway's
+        # guardrails.rejectMessage (registry/gateway.yaml), so they cannot disagree.
+        rejectMessage: '{{ default "The request was blocked by the platform guardrail." (index .metadata.annotations "agent_guardrails_reject_message") }}'
       # Namespaces admitted to agents besides the gateway's (agent component
       # NetworkPolicy). The aiops-agent addon's chat-ui and incident-bridge call the
       # agent's Service directly from its own namespace, so that namespace is admitted

@@ -120,7 +120,8 @@ For example, always use the time tool when asked about the current time or date.
     # the guardrail routes sit behind the gateway's JWT policy. Unset keeps the Bifrost
     # request headers exactly as they were.
     LLM_GATEWAY_AUTH_MODE: str = os.getenv("LLM_GATEWAY_AUTH_MODE", "")
-    # The agent-gateway chart's guardrails.rejectMessage. Set it when the chart value is changed.
+    # The agent-gateway chart's guardrails.rejectMessage. The agent component sets it from the
+    # same platform value when guardrails are on; the default is the chart default.
     GUARDRAIL_REJECT_MESSAGE: str = os.getenv(
         "GUARDRAIL_REJECT_MESSAGE", "The request was blocked by the platform guardrail.")
     

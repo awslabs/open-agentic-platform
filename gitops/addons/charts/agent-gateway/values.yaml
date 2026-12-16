@@ -303,7 +303,10 @@ guardrails:
     instanceSelector:
       dashboards: external-grafana
     folder: "Agent Platform"
-  # Text of the rejection returned to the caller. The status code is 403.
+  # Text of the rejection returned to the caller. The status code is 403. Set once per
+  # cluster by the registry (cluster-secret annotation agent_guardrails_reject_message),
+  # which passes the same value to oam-agent-components global.guardrails.rejectMessage:
+  # guarded agents match this text to tag a refused trace.
   rejectMessage: "The request was blocked by the platform guardrail."
   # The LLM gateway the /llm routes forward to: Bifrost, by its in-cluster Service. The
   # AgentgatewayBackend names host and port directly because a backendRef may only point at

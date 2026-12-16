@@ -82,6 +82,13 @@ global:
     # turn guardrails on (enabled: false is rejected) and cannot pick a profile below that
     # namespace's minimum. Empty by default. An application developer cannot set it.
     requiredNamespaces: ""
+    # Text the gateway returns when it blocks a request. Not set by hand: the registry
+    # passes the cluster-secret annotation agent_guardrails_reject_message here and to
+    # agent-gateway guardrails.rejectMessage, so the gateway and the agents cannot
+    # disagree. Guarded agents get it as GUARDRAIL_REJECT_MESSAGE and use it to tag a
+    # refused trace. Free text: the component base64-encodes it before it reaches CUE.
+    # Same default as agent-gateway guardrails.rejectMessage (a test pins both).
+    rejectMessage: "The request was blocked by the platform guardrail."
   agentEvaluation:
     namespace: agent-evaluation
     # Port of the verdict endpoint (Service agent-evaluation-harness-api) that the

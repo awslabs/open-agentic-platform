@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"list"
 	"regexp"
+	"encoding/base64"
 )
 
 agent: {
@@ -313,6 +314,11 @@ template: {
 	_gPlatform: "{{ .Values.global.guardrails.enabled }}"
 	_gOrder: [for p in strings.Split("{{ .Values.global.guardrails.order }}", ",") if strings.TrimSpace(p) != "" {strings.TrimSpace(p)}]
 	_gDefault: "{{ .Values.global.guardrails.defaultProfile }}"
+	// The text the gateway returns on a refusal (agent-gateway guardrails.rejectMessage,
+	// the same registry value). The agent matches it to tag the trace. It is free text,
+	// so Helm base64-encodes it before it is substituted here and CUE decodes it: a
+	// quote, backslash or newline in the message cannot end the CUE string or add fields.
+	_gRejectMessage: "\(base64.Decode(null, "{{ .Values.global.guardrails.rejectMessage | b64enc }}"))"
 	_gRequired: [for pair in strings.Split("{{ .Values.global.guardrails.requiredNamespaces }}", ",") if strings.TrimSpace(pair) != "" {
 		let kv = strings.Split(strings.TrimSpace(pair), "=")
 		{ns: strings.TrimSpace(kv[0]), profile: strings.TrimSpace(kv[1])}
@@ -335,10 +341,10 @@ template: {
 		// them and Kubernetes keeps the last entry of a name, so a developer entry of
 		// the same name would take the agent off the guard. Rejected, not dropped, so
 		// the developer learns why their value is not used.
-		_gReservedEnv: ["LLM_GATEWAY_URL", "LLM_GATEWAY_AUTH_MODE", "WORKLOAD_TOKEN_PATH"]
+		_gReservedEnv: ["LLM_GATEWAY_URL", "LLM_GATEWAY_AUTH_MODE", "WORKLOAD_TOKEN_PATH", "GUARDRAIL_REJECT_MESSAGE"]
 		_gEnvOverrides: [for e in parameter.env if list.Contains(_gReservedEnv, e.name) {e.name}]
 		if len(_gEnvOverrides) > 0 {
-			_guardrailsReservedEnv: "set" & "env \(strings.Join(_gEnvOverrides, ", ")) is set by the platform when guardrails are on (it routes model calls through the guardrail route and its token) and cannot be set in env. Remove \(strings.Join(_gEnvOverrides, ", ")) from env."
+			_guardrailsReservedEnv: "set" & "env \(strings.Join(_gEnvOverrides, ", ")) is set by the platform when guardrails are on (it routes model calls through the guardrail route and its token, and GUARDRAIL_REJECT_MESSAGE is how the agent recognises a refusal to tag the trace) and cannot be set in env. Remove \(strings.Join(_gEnvOverrides, ", ")) from env."
 		}
 		if !list.Contains(_gOrder, _gProfile) {
 			_guardrailsUnknownProfile: "set" & "guardrails.profile \(_gProfile) is not a profile on this platform. Known profiles, weakest first: \(strings.Join(_gOrder, ", "))."
@@ -546,6 +552,12 @@ template: {
 							},
 							if _gEnabled {
 								{name: "LLM_GATEWAY_AUTH_MODE", value: "workload-token"}
+							},
+							// The gateway's reject text, so the agent can tell a guardrail refusal from
+							// any other 403 and keep the violation tag. One platform value feeds the
+							// gateway and this env, so they cannot differ.
+							if _gEnabled {
+								{name: "GUARDRAIL_REJECT_MESSAGE", value: _gRejectMessage}
 							},
 							// The agent gateway the image calls for MCP servers and sub-agents. From the
 							// same platform value as the NetworkPolicy below, so moving the gateway moves both.

@@ -56,8 +56,10 @@ spec:
 There is no threshold, tool list or `onViolation` key. The profile owns what is detected.
 With guardrails on, `modelConfig.llmGatewayUrl` is ignored: the model URL becomes
 `http://agentgateway-proxy.<gateway-namespace>.svc.cluster.local:8080/llm/<profile>/v1`.
-The platform also sets `LLM_GATEWAY_AUTH_MODE` and `WORKLOAD_TOKEN_PATH`. An `env` entry
-named `LLM_GATEWAY_URL`, `LLM_GATEWAY_AUTH_MODE` or `WORKLOAD_TOKEN_PATH` is rejected at
+The platform also sets `LLM_GATEWAY_AUTH_MODE`, `WORKLOAD_TOKEN_PATH` and
+`GUARDRAIL_REJECT_MESSAGE` (the gateway's rejection text, see section 3.4). An `env` entry
+named `LLM_GATEWAY_URL`, `LLM_GATEWAY_AUTH_MODE`, `WORKLOAD_TOKEN_PATH` or
+`GUARDRAIL_REJECT_MESSAGE` is rejected at
 render time with a message naming the variable, because it would replace the platform's
 value. With guardrails off, `env` is unchanged.
 
@@ -129,8 +131,9 @@ To find blocked calls in Langfuse:
 3. Use `guardrail:error` on its own to list calls the guard could not evaluate. These are platform problems.
 
 The agent adds the tags only when its image is v1.8.0 or later and it calls a guarded route. If the
-tag never appears, check the image first (section 3.3), then that the agent's
-`GUARDRAIL_REJECT_MESSAGE` matches the chart's `guardrails.rejectMessage`.
+tag never appears, check the image first (section 3.3). The platform sets the agent's
+`GUARDRAIL_REJECT_MESSAGE` from the same value as the gateway's rejection message, so it
+matches unless the gateway's `guardrails.rejectMessage` was set by hand outside the registry.
 
 ## 3. For platform operators
 ### 3.1 Enable the flag per environment
@@ -214,6 +217,15 @@ cluster name come from cluster-secret annotations):
 | The guardrail binder: a PostSync Job and a repair CronJob that write each profile's guard item (from chart values) with the guardrail's generated ID and version into its policy. Its image is pinned by digest | `agent-gateway` |
 | An `AgentgatewayPolicy` that adds the `agent` label to the proxy's request metrics | `agent-gateway` |
 | A ClusterIP metrics Service for the proxy (the proxy pods are scraped once on port 15020 through their own annotations) | `agent-gateway` |
+
+**Custom rejection message.** Set it once per cluster, as the annotation
+`agent_guardrails_reject_message` on the cluster's Argo CD cluster secret. The registry passes
+that one value to agent-gateway `guardrails.rejectMessage` (the 403 body) and to
+oam-agent-components `global.guardrails.rejectMessage`, which guarded agents receive as
+`GUARDRAIL_REJECT_MESSAGE` and match to tag the trace. Without the annotation both use the chart
+default, "The request was blocked by the platform guardrail." Do not set either chart value by
+hand: the two would drift and refused calls would lose their `guardrail:blocked` tag. The text
+can hold quotes, backslashes and newlines; the agent component passes it to CUE base64-encoded.
 
 The policies render with the identifier `pending`, which fails closed. Until the binder has
 run, every request on a profile is refused. Check the binder Job if you see that.
@@ -375,7 +387,7 @@ from the Crossplane `Guardrail` and `GuardrailVersion` status.
 | 503 on every request | `identifier: pending` means the binder has not run. Check the `guardrail-binder` Job in the namespace the `agent-gateway` app installs to and the `Guardrail` status. Otherwise check Bedrock throttling and the gateway logs |
 | The agent is rejected at admission with a flag message | `agent_guardrails` is not on for this cluster. See section 3.1 |
 | The agent is rejected as below the minimum | raise `profile` to the namespace minimum named in the message |
-| The agent is rejected because `env` sets a platform variable | remove the named `LLM_GATEWAY_URL`, `LLM_GATEWAY_AUTH_MODE` or `WORKLOAD_TOKEN_PATH` entry from `env`. The platform sets it when guardrails are on |
+| The agent is rejected because `env` sets a platform variable | remove the named `LLM_GATEWAY_URL`, `LLM_GATEWAY_AUTH_MODE`, `WORKLOAD_TOKEN_PATH` or `GUARDRAIL_REJECT_MESSAGE` entry from `env`. The platform sets it when guardrails are on |
 | No per-agent series | check that the metrics attribute policy rendered and is accepted, that the proxy pods are scraped (job `kubernetes-pods`), and that the agent calls with a ServiceAccount token (other callers read `other`) |
 | The proxy pods have no scrape target | the controller sets `prometheus.io/scrape`, `port` and `path` on the proxy pods. Check those annotations on the pod. The `agentgateway-proxy-metrics` Service is not scraped and must not carry scrape annotations, or every counter counts twice |
 | A prompt is refused with 403 although it looks harmless | the `PROMPT_ATTACK` filter scores some wording as an attack, for example a prompt that starts "Repeat this text exactly:". Reword it. Use other wording when you test masking |
