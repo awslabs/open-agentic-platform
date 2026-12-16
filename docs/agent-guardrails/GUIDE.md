@@ -62,7 +62,7 @@ render time with a message naming the variable, because it would replace the pla
 value. With guardrails off, `env` is unchanged.
 
 Prerequisites: the cluster runs agent guardrails (section 3.1) and your agent image is
-v1.8.0 or later. An older image sends no token on model calls and the gateway answers 401. The v1.8.0 image must be built and pushed first, and the cluster must be pointed at it (section 3.3), or no guarded call succeeds.
+v1.8.0 or later. An older image sends no token on model calls and the gateway answers 401. The chart default is v1.8.0 (section 3.3); an agent or cluster that pins an older image gets 401.
 
 ### 2.2 Profiles
 | Profile | Meaning in the starter catalog | Who may use it |
@@ -149,7 +149,7 @@ Before you turn the flag on, check these on the cluster:
 | `agent_gateway` and `agent_core` are enabled, and the gateway runs agentgateway v1.6.0 or later (v1.7.0 is the tested version). The registry upgrade to v1.7.0 is a separate pull request (branch `feat/agentgateway-v1.7.0`) that lands before guardrails | the `agent-gateway` and `crossplane-agentcore` Applications are Synced and Healthy |
 | Bedrock Guardrails is available in the account and Region, and the Standard tier is acceptable (section 3.5) | `aws bedrock list-guardrails --region <region>` returns without an error |
 | The model Bifrost serves is enabled for the account | `aws bedrock list-foundation-models --region <region>` lists it |
-| The agent image is v1.8.0 or later and the cluster pulls it (section 3.3) | a guarded agent does not get 401 |
+| The agent image is v1.8.0 or later (section 3.3) | a guarded agent does not get 401 |
 | Pod Identity is available (the gateway and the provider each get a role) | the `eks-pod-identity-agent` add-on is installed |
 | Amazon Managed Prometheus and Grafana, if you want the metrics, alerts and dashboard (section 3.6) | the control-plane cluster has the AMP workspace and the Crossplane `amp.aws.upbound.io` API |
 
@@ -179,21 +179,17 @@ the Job fails and its log names the policy.
 `helm --set-string`), which makes guardrails mandatory in a namespace with a minimum profile.
 In such a namespace an agent with no `guardrails` block runs with guardrails on at the minimum.
 
-### 3.3 Image build and push, and the per-cluster image setting
+### 3.3 Agent image
 Agents need `strands-agent-base` v1.8.0 or later. The chart default for `global.agentImage`
-in `oam-agent-components` stays at the v1.7.0 tag until a public v1.8.0 image is published,
-so until then you set the image per cluster:
+in `oam-agent-components` is the public v1.8.0 image, so no per-cluster image setting is
+needed. A maintainer must publish that public tag before this change merges (the steps are in
+[applications/strands-agent-base/README.md](../../applications/strands-agent-base/README.md)).
 
-1. Build and push v1.8.0 to a registry the cluster can pull from, with the steps in
-   [applications/strands-agent-base/README.md](../../applications/strands-agent-base/README.md).
-   Create the repository first if it does not exist.
-2. For that cluster only, set `global.agentImage` to the v1.8.0 image in the values of the
-   `oam-agent-components` addon (a cluster-specific values override, not the chart default).
-   Check that the repository, the tag and the value agree.
-3. Re-render the agents. A running agent keeps its old image until it is redeployed.
-
-Do this before enabling the flag on a shared cluster. Change the chart default only after the
-public image is pushed. A guarded agent on v1.7.0 gets 401 on every model call.
+A running agent keeps its old image until it is redeployed, so re-render the agents after
+the upgrade. An agent pinned to an older image (an Application that sets its own `image`, or a
+cluster that overrides `global.agentImage`) gets 401 on every model call once guardrails are on.
+For a private registry, set `global.agentImage` for that cluster only, in the values of the
+`oam-agent-components` addon.
 
 ### 3.4 Required platform pieces
 With the flag on the charts render these, with nothing hardcoded (account, Region and
