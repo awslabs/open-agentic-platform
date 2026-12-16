@@ -4,6 +4,9 @@ Real strands Agent, a stub model that fails like the guarded route does, and an
 in-memory span exporter. The assertions read the exported spans, so they prove the
 tag reaches the same trace id the source and identity tags are on.
 """
+import contextlib
+from typing import ClassVar
+
 import pytest
 from opentelemetry import trace as trace_api
 from opentelemetry.sdk.trace import TracerProvider
@@ -71,10 +74,9 @@ def _agent(monkeypatch, error=None, guarded=True, profile="standard"):
 
 
 async def _run(a):
-    try:
+    # the refusal propagates; the test reads the trace
+    with contextlib.suppress(_HttpError):
         await a.invoke_async(PROMPT)
-    except Exception:  # noqa: BLE001 - the refusal propagates, the test reads the trace
-        pass
 
 
 def _tags_by_trace(exporter):
@@ -163,7 +165,7 @@ def test_second_refusal_in_one_turn_keeps_the_first_tags(monkeypatch):
     monkeypatch.setattr(config, "LLM_GATEWAY_URL", "http://gw:8080/llm/standard/v1")
 
     class _Span:
-        attributes = {}
+        attributes: ClassVar[dict] = {}
 
         def set_attribute(self, k, v):
             self.attributes[k] = v

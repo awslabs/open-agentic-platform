@@ -122,6 +122,16 @@ In Langfuse, the trace of a refused request carries `guardrail:blocked` and
 `guardrail:blocked` to list violations. A guard failure carries `guardrail:error`
 instead, so it is not counted as a violation. The tags hold no prompt or refusal text.
 
+To find blocked calls in Langfuse:
+
+1. Open the project that receives the cluster's agent traces and go to Traces.
+2. Add a Tags filter with `guardrail:blocked`. Add `guardrail:profile:<profile>` to narrow to one profile.
+3. Use `guardrail:error` on its own to list calls the guard could not evaluate. These are platform problems.
+
+The agent adds the tags only when its image is v1.8.0 or later and it calls a guarded route. If the
+tag never appears, check the image first (section 3.3), then that the agent's
+`GUARDRAIL_REJECT_MESSAGE` matches the chart's `guardrails.rejectMessage`.
+
 ## 3. For platform operators
 ### 3.1 Enable the flag per environment
 In `gitops/overlays/environments/<env>/enabled-addons.yaml`:
@@ -180,7 +190,7 @@ the Job fails and its log names the policy.
 In such a namespace an agent with no `guardrails` block runs with guardrails on at the minimum.
 
 ### 3.3 Agent image
-Agents need `strands-agent-base` v1.8.0 or later. The chart default for `global.agentImage`
+Agents need `strands-agent-base` v1.8.0 or later. The image is pinned in `gitops/addons/charts/oam-agent-components/values.yaml` (`global.agentImage`). The chart default for `global.agentImage`
 in `oam-agent-components` is the public v1.8.0 image, so no per-cluster image setting is
 needed. A maintainer must publish that public tag before this change merges (the steps are in
 [applications/strands-agent-base/README.md](../../applications/strands-agent-base/README.md)).

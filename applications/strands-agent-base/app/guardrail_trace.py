@@ -9,7 +9,6 @@ Tags carry the outcome and the profile name only. The refusal text, the prompt a
 the guard's findings are never copied: Bedrock's trace returns unmasked values.
 """
 import logging
-from typing import Optional
 
 from strands.hooks import AfterModelCallEvent
 
@@ -30,7 +29,7 @@ def is_guarded() -> bool:
     return config.LLM_GATEWAY_AUTH_MODE == "workload-token"
 
 
-def guardrail_profile() -> Optional[str]:
+def guardrail_profile() -> str | None:
     """The profile in LLM_GATEWAY_URL ``.../llm/<profile>/v1``, else None."""
     parts = [p for p in config.LLM_GATEWAY_URL.split("/") if p]
     if "llm" in parts:
@@ -40,7 +39,7 @@ def guardrail_profile() -> Optional[str]:
     return None
 
 
-def violation_tags(exc: Optional[BaseException]) -> list[str]:
+def violation_tags(exc: BaseException | None) -> list[str]:
     """The tags to add for a failed model call. Empty when it is not a guardrail refusal."""
     if exc is None or not is_guarded():
         return []
