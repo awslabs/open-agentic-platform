@@ -1,0 +1,33 @@
+{
+ "mediaType": "application/vnd.oci.image.index.v1+json",
+ "manifests": [
+  [
+   "sha256:c06df7cbedbcdfbd429bc039c08c269db9127f3ff432be8dbb52b7a0f5350c41",
+   {
+    "architecture": "amd64",
+    "os": "linux"
+   }
+  ],
+  [
+   "sha256:fa94d857e9c5f136f60f8ca6413faa3da3ceaf4efa6316f42dc679194301675d",
+   {
+    "architecture": "arm64",
+    "os": "linux"
+   }
+  ],
+  [
+   "sha256:eb1d0ef250b703b7b6f7f5ef2b56c0e088ba501129250167de237332efa73d45",
+   {
+    "architecture": "unknown",
+    "os": "unknown"
+   }
+  ],
+  [
+   "sha256:52ee0027070f5fb245e32e9977b9af58bdf2b29b6bbc41f12be5ba5d7fc92081",
+   {
+    "architecture": "unknown",
+    "os": "unknown"
+   }
+  ]
+ ]
+}

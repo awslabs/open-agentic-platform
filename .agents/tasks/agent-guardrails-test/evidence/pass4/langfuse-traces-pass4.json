@@ -1,0 +1,43 @@
+{
+ "query": {
+  "fromTimestamp": "2026-12-16T14:13:00Z",
+  "tags": "gr-trace"
+ },
+ "count": 2,
+ "traces": [
+  {
+   "id": "a50edfd2ee68917f59a24f0afa38a248",
+   "timestamp": "2026-12-16T14:13:59.558Z",
+   "name": "invoke_agent gr-trace",
+   "tags": [
+    "agent:oap-dev/gr-trace/gr-trace",
+    "gr-trace",
+    "source:chat"
+   ],
+   "sessionId": "73e2aa01-82eb-4eaf-b403-ca373be3eae1",
+   "metadataKeys": [
+    "attributes",
+    "resourceAttributes",
+    "scope"
+   ]
+  },
+  {
+   "id": "dffd6a5bc39bc0ac2236b2ea78a959d7",
+   "timestamp": "2026-12-16T14:13:49.021Z",
+   "name": "invoke_agent gr-trace",
+   "tags": [
+    "agent:oap-dev/gr-trace/gr-trace",
+    "gr-trace",
+    "guardrail:blocked",
+    "guardrail:profile:standard",
+    "source:chat"
+   ],
+   "sessionId": "9a6bbd6a-7229-4d7a-bb94-5ddc4621a614",
+   "metadataKeys": [
+    "attributes",
+    "resourceAttributes",
+    "scope"
+   ]
+  }
+ ]
+}

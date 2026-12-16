@@ -1,0 +1,24 @@
+## R3 with the gateway port-forward replaced by a local server answering 503 (cluster unchanged), commit 8ed10ba7, start 2026-12-16T16:42:00Z
+F                                                                        [100%]
+=================================== FAILURES ===================================
+_________________ test_R3_repeated_delegated_user_gets_no_user _________________
+test_delegation.py:238: in test_R3_repeated_delegated_user_gets_no_user
+    assert status == 200, f"r3 got HTTP {status}, expected 200 (no user): {body[:160]}"
+E   AssertionError: r3 got HTTP 503, expected 200 (no user): <non-json>
+E   assert 503 == 200
+---------------------------- Captured stdout setup -----------------------------
+d1: 503 <non-json>
+d2: 503 <non-json>
+m2: 503 <non-json>
+i2: 503 <non-json>
+i3: 503 <non-json>
+i4: 503 <non-json>
+r1: 503 <non-json>
+r2: 503 <non-json>
+r3: 503 <non-json>
+a1: 200 my-agent said: "Hello! 👋 How can I help you today?"
+
+=========================== short test summary info ============================
+FAILED test_delegation.py::test_R3_repeated_delegated_user_gets_no_user - Ass...
+1 failed, 23 deselected in 18.03s
+## exit=1 end 2026-12-16T16:42:18Z

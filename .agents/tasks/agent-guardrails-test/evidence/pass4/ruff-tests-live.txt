@@ -1,0 +1,19 @@
+ruff ruff 0.17.7, no repo ruff config, default rules; commit 8ed10ba7
+$ ruff check tests/live
+PLW1510 `subprocess.run` without explicit `check` argument
+  --> tests/live/conftest.py:62:16
+UP017 [*] Use `datetime.UTC` alias
+  --> tests/live/conftest.py:77:25
+UP017 [*] Use `datetime.UTC` alias
+   --> tests/live/conftest.py:202:42
+I001 [*] Import block is un-sorted or un-formatted
+  --> tests/live/test_delegation.py:15:1
+I001 [*] Import block is un-sorted or un-formatted
+  --> tests/live/test_identity.py:7:1
+F401 [*] `json` imported but unused
+ --> tests/live/test_identity.py:7:8
+F401 [*] `time` imported but unused
+  --> tests/live/test_identity.py:8:8
+F401 [*] `conftest.subject` imported but unused
+  --> tests/live/test_identity.py:12:36
+Found 8 errors.

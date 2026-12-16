@@ -1,0 +1,25 @@
+2026-12-16T14:14:50.841039965Z 2026-12-16 14:14:50,839 - strands.telemetry.config - INFO - OTLP exporter configured
+2026-12-16T14:14:50.872015639Z 2026-12-16 14:14:50,871 - app.agent - INFO - Agent created: gr-ctrl session=__agent_card__
+2026-12-16T14:14:50.872230105Z 2026-12-16 14:14:50,872 - strands.multiagent.a2a.server - INFO - Strands' integration with A2A is experimental. Be aware of frequent breaking changes.
+2026-12-16T14:14:50.972084841Z 2026-12-16 14:14:50,971 - __main__ - INFO - Starting gr-ctrl on 0.0.0.0:8083
+2026-12-16T14:14:50.972126352Z 2026-12-16 14:14:50,971 - __main__ - INFO - ============================================================
+2026-12-16T14:14:50.972240345Z 2026-12-16 14:14:50,971 - __main__ - INFO - A2A Protocol Endpoints (JSON-RPC at root):
+2026-12-16T14:14:50.972248115Z 2026-12-16 14:14:50,972 - __main__ - INFO -   - Agent Card: GET /.well-known/agent.json
+2026-12-16T14:14:50.972252515Z 2026-12-16 14:14:50,972 - __main__ - INFO -   - Send Message: POST / (JSON-RPC 2.0)
+2026-12-16T14:14:50.972256845Z 2026-12-16 14:14:50,972 - __main__ - INFO - Custom Endpoints:
+2026-12-16T14:14:50.972263765Z 2026-12-16 14:14:50,972 - __main__ - INFO -   - Simple Chat: POST /chat (per-session agent)
+2026-12-16T14:14:50.972380389Z 2026-12-16 14:14:50,972 - __main__ - INFO - ============================================================
+2026-12-16T14:14:50.972385889Z 2026-12-16 14:14:50,972 - __main__ - INFO - Model: claude-sonnet
+2026-12-16T14:14:50.972507932Z 2026-12-16 14:14:50,972 - __main__ - INFO - LLM Gateway: http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/llm/standard/v1
+2026-12-16T14:14:50.972567144Z 2026-12-16 14:14:50,972 - __main__ - INFO - Memory: none
+2026-12-16T14:14:50.972812570Z 2026-12-16 14:14:50,972 - __main__ - INFO - MCP identity: agent ServiceAccount token
+2026-12-16T14:14:50.972820300Z 2026-12-16 14:14:50,972 - __main__ - INFO - ============================================================
+2026-12-16T14:14:51.081726810Z INFO:     Started server process [1]
+2026-12-16T14:14:51.081773342Z INFO:     Waiting for application startup.
+2026-12-16T14:14:51.082859170Z INFO:     Application startup complete.
+2026-12-16T14:14:51.089156323Z INFO:     Uvicorn running on http://0.0.0.0:8083 (Press CTRL+C to quit)
+2026-12-16T14:16:00.434105169Z 2026-12-16 14:16:00,433 - app.agent - INFO - Agent created: gr-ctrl session=432c3831-828c-44a6-a8e5-b2ae3f0b85e2
+2026-12-16T14:16:00.438159795Z 2026-12-16 14:16:00,438 - strands.telemetry.metrics - INFO - Creating Strands MetricsClient
+2026-12-16T14:16:02.167397475Z 2026-12-16 14:16:02,167 - httpx - INFO - HTTP Request: POST http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/llm/standard/v1/chat/completions "HTTP/1.1 403 Forbidden"
+2026-12-16T14:16:02.191303377Z 2026-12-16 14:16:02,191 - __main__ - ERROR - Error in /chat: The request was blocked by the platform guardrail.
+2026-12-16T14:16:02.193011612Z INFO:     127.0.0.1:42020 - "POST /chat HTTP/1.1" 200 OK

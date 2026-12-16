@@ -1,0 +1,15 @@
+ruff ruff 0.17.7, no repo ruff config, default rules; commit 9ca13f4c
+$ ruff check app/guardrail_trace.py tests/unit/test_guardrail_trace_tag.py tests/unit/test_model_workload_token.py (paths under applications/strands-agent-base)
+UP045 [*] Use `X | None` for type annotations
+  --> applications/strands-agent-base/app/guardrail_trace.py:33:28
+UP045 [*] Use `X | None` for type annotations
+  --> applications/strands-agent-base/app/guardrail_trace.py:43:25
+I001 [*] Import block is un-sorted or un-formatted
+  --> applications/strands-agent-base/tests/unit/test_guardrail_trace_tag.py:7:1
+S110 `try`-`except`-`pass` detected, consider logging the exception
+  --> applications/strands-agent-base/tests/unit/test_guardrail_trace_tag.py:76:5
+RUF012 Mutable default value for class attribute
+   --> applications/strands-agent-base/tests/unit/test_guardrail_trace_tag.py:166:22
+I001 [*] Import block is un-sorted or un-formatted
+  --> applications/strands-agent-base/tests/unit/test_model_workload_token.py:6:1
+Found 6 errors.

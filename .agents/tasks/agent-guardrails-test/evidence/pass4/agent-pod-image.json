@@ -1,0 +1,13 @@
+{
+ "podName": "gr-trace-745c6cbdc4-hj4cv",
+ "spec_images": [
+  "****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent:v1.8.0"
+ ],
+ "status_containerStatuses": [
+  {
+   "name": "gr-trace",
+   "image": "****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent:v1.8.0",
+   "imageID": "****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent@sha256:3ea23bc88f733164c254011bbbc43ab44badbd8800697a6107f8cbaaace2317f"
+  }
+ ]
+}

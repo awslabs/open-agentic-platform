@@ -1,0 +1,33 @@
+## R1 (one-header control) and R3, hub, commit 8ed10ba7, start 2026-12-16T16:39:12Z
+..                                                                       [100%]
+==================================== PASSES ====================================
+___________________ test_R1_listed_supervisor_names_the_user ___________________
+---------------------------- Captured stdout setup -----------------------------
+d1: 200 1234 × 5678 = **7,006,652**
+
+I delegated this to the arithmetic agent, which split it as 5678 × 1000 + 5678 × 234 = 5,678,000 + 1,328,652. I didn't calculate an
+d2: 200 I did both:
+
+1. **Memory:** I asked my-agent to remember that your favourite fruit is mango, and it confirmed. It said it may only keep this for the current con
+m2: 200 my-agent said it doesn't know your favourite fruit. It has no stored preference for you and no memory of past conversations that mention one.
+
+If you tell me yo
+i2: 200 my-agent said hello back: "Hello! 👋 How can I help you today?"
+
+i3: 200 Hi! 👋 How can I help you today?
+
+i4: 200 Hi there! 👋 How can I help you today?
+
+r1: 200 Hi! 👋 How can I help you today?
+
+r2: 200 Hi! 👋 How can I help you today?
+
+r3: 200 Hi! How can I help you today?
+
+a1: 200 my-agent replied: "Hello! 👋 How can I help you today?"
+
+=========================== short test summary info ============================
+PASSED test_delegation.py::test_R1_listed_supervisor_names_the_user
+PASSED test_delegation.py::test_R3_repeated_delegated_user_gets_no_user
+2 passed, 22 deselected in 83.19s (0:01:23)
+## exit=0 end 2026-12-16T16:40:36Z

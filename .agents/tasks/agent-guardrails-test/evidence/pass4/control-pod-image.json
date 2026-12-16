@@ -1,0 +1,12 @@
+{
+ "podName": "gr-ctrl-57b76c5788-zjmsd",
+ "spec_images": [
+  "****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent@sha256:05d61980b6b21e58f970abcd47ea4ed73515ace7d3cc1c8c18cd8809ecb26011"
+ ],
+ "status_containerStatuses": [
+  {
+   "name": "gr-ctrl",
+   "imageID": "****2816.dkr.ecr.us-west-2.amazonaws.com/strands-agent@sha256:05d61980b6b21e58f970abcd47ea4ed73515ace7d3cc1c8c18cd8809ecb26011"
+  }
+ ]
+}

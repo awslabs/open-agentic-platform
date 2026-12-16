@@ -1,0 +1,25 @@
+{
+ "query": {
+  "fromTimestamp": "2026-12-16T14:15:50Z",
+  "tags": "gr-ctrl"
+ },
+ "count": 1,
+ "traces": [
+  {
+   "id": "2264ef3c852fe6ff750c05f973ff74eb",
+   "timestamp": "2026-12-16T14:16:00.435Z",
+   "name": "invoke_agent gr-ctrl",
+   "tags": [
+    "agent:oap-dev/gr-ctrl/gr-ctrl",
+    "gr-ctrl",
+    "source:chat"
+   ],
+   "sessionId": "432c3831-828c-44a6-a8e5-b2ae3f0b85e2",
+   "metadataKeys": [
+    "attributes",
+    "resourceAttributes",
+    "scope"
+   ]
+  }
+ ]
+}

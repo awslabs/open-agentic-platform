@@ -1,0 +1,10 @@
+2026-12-16T14:13:49.020683722Z 2026-12-16 14:13:49,020 - app.agent - INFO - Agent created: gr-trace session=9a6bbd6a-7229-4d7a-bb94-5ddc4621a614
+2026-12-16T14:13:49.022528300Z 2026-12-16 14:13:49,022 - strands.telemetry.metrics - INFO - Creating Strands MetricsClient
+2026-12-16T14:13:50.738550456Z 2026-12-16 14:13:50,738 - httpx - INFO - HTTP Request: POST http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/llm/standard/v1/chat/completions "HTTP/1.1 403 Forbidden"
+2026-12-16T14:13:50.750790955Z 2026-12-16 14:13:50,750 - app.guardrail_trace - WARNING - Model call refused by the guardrail route: status=403 tags=['guardrail:blocked', 'guardrail:profile:standard']
+2026-12-16T14:13:50.760713642Z 2026-12-16 14:13:50,760 - __main__ - ERROR - Error in /chat: The request was blocked by the platform guardrail.
+2026-12-16T14:13:50.761629206Z INFO:     127.0.0.1:58952 - "POST /chat HTTP/1.1" 200 OK
+2026-12-16T14:13:51.110285439Z INFO:     10.1.12.212:42198 - "GET /ready HTTP/1.1" 200 OK
+2026-12-16T14:13:59.086049160Z 2026-12-16 14:13:59,085 - app.agent - INFO - Agent created: gr-trace session=73e2aa01-82eb-4eaf-b403-ca373be3eae1
+2026-12-16T14:14:00.339720037Z 2026-12-16 14:14:00,339 - httpx - INFO - HTTP Request: POST http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/llm/standard/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-16T14:14:00.354386789Z FourINFO:     127.0.0.1:52850 - "POST /chat HTTP/1.1" 200 OK
