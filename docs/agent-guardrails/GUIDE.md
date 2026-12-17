@@ -64,7 +64,7 @@ render time with a message naming the variable, because it would replace the pla
 value. With guardrails off, `env` is unchanged.
 
 Prerequisites: the cluster runs agent guardrails (section 3.1) and your agent image is
-v1.8.0 or later. An older image sends no token on model calls and the gateway answers 401. The chart default stays v1.7.0 until the public v1.8.0 image is published, so until then point the cluster or the agent at a v1.8.0 image (section 3.3), or guarded model calls get 401.
+v1.8.0 or later, which is the chart default. An older image sends no token on model calls and the gateway answers 401.
 
 ### 2.2 Profiles
 | Profile | Meaning in the starter catalog | Who may use it |
@@ -194,9 +194,9 @@ In such a namespace an agent with no `guardrails` block runs with guardrails on 
 
 ### 3.3 Image build and push, and the per-cluster image setting
 Agents need `strands-agent-base` v1.8.0 or later. The chart default for `global.agentImage`
-in `oam-agent-components` stays at the v1.7.0 tag until the public v1.8.0 image is published
-from main. A follow-up pull request then bumps the default to v1.8.0. Until then, set the
-image per cluster (or give the agent its own `image`):
+in `oam-agent-components` is v1.8.0, so a cluster that uses the public image needs nothing
+here. A cluster that pulls from a private registry sets the image itself (or gives the agent
+its own `image`):
 
 1. Build and push v1.8.0 to a registry the cluster can pull from, with the steps in
    [applications/strands-agent-base/README.md](../../applications/strands-agent-base/README.md).
@@ -206,8 +206,8 @@ image per cluster (or give the agent its own `image`):
    Check that the repository, the tag and the value agree.
 3. Re-render the agents. A running agent keeps its old image until it is redeployed.
 
-Do this before enabling the flag on a shared cluster. Once the default is v1.8.0 the per-cluster
-setting is only needed for a private registry. A guarded agent on v1.7.0 gets 401 on every model call.
+Do this before enabling the flag on a cluster that uses a private registry. A guarded agent on
+v1.7.0 or older gets 401 on every model call.
 
 ### 3.4 Required platform pieces
 With the flag on the charts render these, with nothing hardcoded (account, Region and
