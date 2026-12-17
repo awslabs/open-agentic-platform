@@ -280,8 +280,9 @@ s3:
   # the chart checks none of this. retainOnDelete has no effect, since the chart
   # never deletes a bucket it does not manage. Before switching a live install
   # from true to false, confirm its Bucket CR carries
-  # services.k8s.aws/deletion-policy: retain (gitops/DEPLOYMENT.md, "Using an
-  # existing bucket without ACK").
+  # services.k8s.aws/deletion-policy: retain, and after the switch confirm the
+  # Bucket CR is gone (a hub with prune: false needs an explicit prune); see
+  # gitops/DEPLOYMENT.md, "Using an existing bucket without ACK".
   manageBucket: true
   # Keep the bucket and its objects when the chart or the cluster is removed.
   #

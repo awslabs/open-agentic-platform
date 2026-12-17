@@ -156,17 +156,46 @@ The chart checks none of the following, so the operator does:
 - nothing in the chart deletes it: `retainOnDelete` has no effect in this mode,
   and `task langfuse:empty-blob-store` refuses (it finds no Bucket CR).
 
-Switching a live install from the managed mode to `false` removes its Bucket CR
-on the next sync. With the default `retain` deletion policy that makes no AWS
-call. With `retainOnDelete: false`, ACK would call `DeleteBucket` (which fails
-on a non-empty bucket, but succeeds on an empty one), so check first:
+**Switching a live install from the managed mode to `false`.** The switch stops
+rendering the Bucket CR and its `IAMRoleSelector`, but only a prune removes
+them from the cluster, and the bucket is unmanaged only once the Bucket CR is
+gone: while it exists, ACK keeps reconciling the bucket to its spec. Deleting the
+CR is safe only under the `retain` deletion policy, which removes it with no AWS
+call. Under `delete` (`retainOnDelete: false`, no `s3.bucket`), ACK calls
+`DeleteBucket`, which fails on a non-empty bucket but succeeds on an empty one.
+In `false` mode the chart renders no Bucket CR to carry the annotation, so
+`retain` has to be live on the CR before the switch:
 
-```bash
-kubectl -n <langfuse-namespace> get buckets.s3.services.k8s.aws \
-  -o custom-columns='NAME:.spec.name,POLICY:.metadata.annotations.services\.k8s\.aws/deletion-policy'
-```
+1. Read the live policy:
 
-and switch only when POLICY reads `retain`.
+   ```bash
+   kubectl -n <langfuse-namespace> get buckets.s3.services.k8s.aws \
+     -o custom-columns='NAME:.spec.name,POLICY:.metadata.annotations.services\.k8s\.aws/deletion-policy'
+   ```
+
+   If POLICY is not `retain`, set `s3.retainOnDelete: true` in git (keeping
+   `manageBucket: true`), sync, and read it again. Go on only when it reads
+   `retain`.
+2. Set `s3.manageBucket: false` in git and sync. A hub whose Application
+   prunes (this repo's `_defaults.yaml`) deletes the Bucket CR and the
+   `IAMRoleSelector` in that sync. A hub that overrides prune to `false` (see
+   "Upgrading an existing install") keeps both; it shows the Application
+   OutOfSync, and the Bucket CR is still reconciled. Prune them once:
+
+   ```bash
+   argocd app sync <langfuse-application> --prune
+   ```
+
+3. Check that both are gone before treating the bucket as unmanaged:
+
+   ```bash
+   kubectl -n <langfuse-namespace> get buckets.s3.services.k8s.aws
+   kubectl get iamroleselectors.services.k8s.aws <langfuse-namespace>-langfuse-s3 --ignore-not-found
+   ```
+
+   Both must print nothing (`No resources found` for the first). A Bucket CR
+   still listed with a `deletionTimestamp` waits on its ACK finalizer; it is
+   still managed until the controller releases it.
 
 **Configuration the chart does not set.** The Bucket spec sets only the name,
 placement and the four public-access flags. ACK resets every other field it
@@ -243,11 +272,17 @@ them in S3 and those events are lost. To keep them:
    kubectl -n <langfuse-namespace> exec deploy/langfuse-redis -- sh -c '
      Q=$(redis-cli --scan --pattern "bull:*ingestion-queue*" | cut -d: -f2 | sort -u)
      [ -n "$Q" ] || { echo "no ingestion queue keys found: check REDIS_KEY_PREFIX"; exit 1; }
+     n() {
+       v=$(redis-cli "$@") || v=
+       case "$v" in ""|*[!0-9]*)
+         echo "read failed: redis-cli $* -> ${v:-<no output>}; NOT drained" >&2; exit 1;; esac
+       echo "$v"
+     }
      T=0
      for q in $Q; do
-       w=$(redis-cli llen "bull:$q:wait");   p=$(redis-cli llen "bull:$q:paused")
-       r=$(redis-cli zcard "bull:$q:prioritized")
-       a=$(redis-cli llen "bull:$q:active"); d=$(redis-cli zcard "bull:$q:delayed")
+       w=$(n llen "bull:$q:wait") || exit 1;   p=$(n llen "bull:$q:paused") || exit 1
+       r=$(n zcard "bull:$q:prioritized") || exit 1
+       a=$(n llen "bull:$q:active") || exit 1; d=$(n zcard "bull:$q:delayed") || exit 1
        echo "$q waiting=$((w+p)) prioritized=$r active=$a delayed=$d"
        T=$((T+w+p+r+a+d))
      done
@@ -258,7 +293,9 @@ them in S3 and those events are lost. To keep them:
    moves from `delayed` back to `wait` when its backoff expires, so one zero
    between two moves is not a drain. "No ingestion queue keys found" is not an
    empty queue: the worker creates its queue keys when it starts, so it means
-   the scan is looking in the wrong place. Jobs in `failed` have exhausted
+   the scan is looking in the wrong place. Nor is `read failed ... NOT drained`:
+   the check stops, with no `pending` line, as soon as one counter read returns
+   anything but a number, so rerun it until every read succeeds. Jobs in `failed` have exhausted
    their retries and are not processed again; their events are already lost;
 3. sync the Langfuse Application, then re-enable the senders;
 4. send one trace and confirm it in the Langfuse UI, with its input and output,
