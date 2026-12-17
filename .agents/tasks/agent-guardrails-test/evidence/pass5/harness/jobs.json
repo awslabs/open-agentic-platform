@@ -1,0 +1,32 @@
+[
+  {
+    "name": "oap-harness-159a38831334",
+    "labels": {
+      "app.kubernetes.io/managed-by": "agent-evaluation-reconciler",
+      "harness.oap.io/agent": "hc-gate",
+      "harness.oap.io/agent-namespace": "gr-harness",
+      "harness.oap.io/dataset": "example-smoke-v1",
+      "harness.oap.io/revision": "5c4c744f46",
+      "harness.oap.io/revision-number": "2",
+      "harness.oap.io/run": "true"
+    },
+    "succeeded": 1,
+    "start": "2026-12-17T19:54:39Z",
+    "done": "2026-12-17T19:54:56Z"
+  },
+  {
+    "name": "oap-harness-1f385f7d6d8e",
+    "labels": {
+      "app.kubernetes.io/managed-by": "agent-evaluation-reconciler",
+      "harness.oap.io/agent": "hc-report",
+      "harness.oap.io/agent-namespace": "gr-harness",
+      "harness.oap.io/dataset": "example-smoke-v1",
+      "harness.oap.io/revision": "548cf46bdd",
+      "harness.oap.io/revision-number": "2",
+      "harness.oap.io/run": "true"
+    },
+    "succeeded": 1,
+    "start": "2026-12-17T19:54:41Z",
+    "done": "2026-12-17T19:55:01Z"
+  }
+]

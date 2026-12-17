@@ -1,0 +1,39 @@
+[
+  {
+    "reason": "PolicyViolation",
+    "message": "policy disallow-capabilities-strict/adding-capabilities-strict pass: rule passed",
+    "time": null,
+    "obj": "hc-gate-595945c6d4-g9lkx"
+  },
+  {
+    "reason": "PolicyViolation",
+    "message": "policy disallow-capabilities-strict/adding-capabilities-strict pass: rule passed",
+    "time": null,
+    "obj": "hc-gate-5c4c744f46-ktch6"
+  },
+  {
+    "reason": "HarnessRunCompleted",
+    "message": "[oap-dev] revision 5c4c744f46: 4/4 passed on example-smoke-v1 (0 errors), gate mode",
+    "time": "2026-12-17T19:56:05Z",
+    "obj": "hc-gate-harness"
+  },
+  {
+    "reason": "PolicyViolation",
+    "message": "policy disallow-capabilities-strict/adding-capabilities-strict pass: rule passed",
+    "time": null,
+    "obj": "hc-report-548cf46bdd-ls7c4"
+  },
+  {
+    "reason": "PolicyViolation",
+    "message": "policy disallow-capabilities-strict/adding-capabilities-strict pass: rule passed",
+    "time": null,
+    "obj": "hc-report-77f7497b86-xzlq5"
+  },
+  {
+    "reason": "HarnessRunCompleted",
+    "message": "[oap-dev] revision 548cf46bdd: 4/4 passed on example-smoke-v1 (0 errors), report mode: promotion not affected",
+    "time": "2026-12-17T19:56:05Z",
+    "obj": "hc-report-harness"
+  }
+]
+[]

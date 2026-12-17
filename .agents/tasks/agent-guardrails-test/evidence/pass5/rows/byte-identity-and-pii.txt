@@ -1,0 +1,11 @@
+## 2026-12-17T20:04:30Z clean prompt, byte identity
+status 200 answer Paris
+sha256 sent    0546772fc6bdd3c0337186c6bab196d85557939fd687ec12bf70ad6f58a83e24
+sha256 bifrost 0546772fc6bdd3c0337186c6bab196d85557939fd687ec12bf70ad6f58a83e24 identical True
+## 2026-12-17T20:04:35Z PII prompt
+status 200
+email in answer: 0
+email found anywhere in the Bifrost log entries: 0
+What is my email address? It is {EMAIL}
+What is the capital of France? Answer in one word. Reference code 7459a8e5c845.
+What is my email address? It is {EMAIL}

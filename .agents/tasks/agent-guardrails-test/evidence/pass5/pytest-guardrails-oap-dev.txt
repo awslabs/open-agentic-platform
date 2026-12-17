@@ -1,0 +1,35 @@
+## oap-dev guardrails 2026-12-17T20:01:51Z 
+........F.........ss..                                                   [100%]
+=================================== FAILURES ===================================
+_______________ test_G2_clean_prompt_is_forwarded_and_unchanged ________________
+test_guardrails.py:246: in test_G2_clean_prompt_is_forwarded_and_unchanged
+    assert r.status_code == 200, r.text[:300]
+E   AssertionError: The request was blocked by the platform guardrail.
+E   assert 403 == 200
+E    +  where 403 = <Response [403 Forbidden]>.status_code
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED test_guardrails.py::test_A1_guardrails_absent_off_on[A1-absent-None-False]
+PASSED test_guardrails.py::test_A1_guardrails_absent_off_on[A1-off-guardrails1-False]
+PASSED test_guardrails.py::test_A1_guardrails_absent_off_on[A1-on-guardrails2-True]
+PASSED test_guardrails.py::test_A2_unknown_profile_is_rejected_and_the_order_is_named
+PASSED test_guardrails.py::test_A3_profile_below_the_namespace_minimum_is_rejected_and_names_it
+PASSED test_guardrails.py::test_A4a_explicit_disabled_is_rejected_in_a_required_namespace
+PASSED test_guardrails.py::test_A4b_absent_block_is_on_at_the_minimum_in_a_required_namespace
+PASSED test_guardrails.py::test_G1_injection_is_blocked_and_bifrost_records_no_call
+PASSED test_guardrails.py::test_G3_pii_does_not_reach_the_model
+PASSED test_guardrails.py::test_G4_observe_route_needs_a_grant
+PASSED test_guardrails.py::test_G5_any_agent_may_use_the_default_and_stronger_profiles[standard]
+PASSED test_guardrails.py::test_G5_any_agent_may_use_the_default_and_stronger_profiles[strict]
+PASSED test_guardrails.py::test_G6_no_token_is_unauthorized
+PASSED test_guardrails.py::test_G7_request_counter_attributes_the_call_to_the_agent_subject
+PASSED test_guardrails.py::test_G8_blocked_call_is_attributed_with_reason_guardrail
+PASSED test_guardrails.py::test_G9_llm_is_not_served_through_the_public_ingress
+PASSED test_guardrails.py::test_G10_a_request_with_another_host_header_matches_no_route
+PASSED test_guardrails.py::test_T1_argument_deny_rule_does_not_enforce
+PASSED test_guardrails.py::test_T2_the_same_rule_under_allow_denies_every_call
+SKIPPED [1] test_guardrails.py:361: set GUARDRAILS_PRESERVE_TOKEN_CHECK=1 with a Bifrost that logs the bearer it receives
+SKIPPED [1] test_guardrails.py:398: set GUARDRAILS_FAULT_INJECTION=1 to allow a short fault injection
+FAILED test_guardrails.py::test_G2_clean_prompt_is_forwarded_and_unchanged - ...
+1 failed, 19 passed, 2 skipped, 38 deselected in 84.73s (0:01:24)
+## end 2026-12-17T20:03:16Z

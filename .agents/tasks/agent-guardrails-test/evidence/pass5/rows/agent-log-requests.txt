@@ -1,0 +1,5 @@
+2026-12-17 19:55:00,616 - httpx - INFO - HTTP Request: POST http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/llm/standard/v1/chat/completions "HTTP/1.1 403 Forbidden"
+2026-12-17 19:55:00,693 - app.guardrail_trace - WARNING - Model call refused by the guardrail route: status=403 tags=['guardrail:blocked', 'guardrail:profile:standard']
+2026-12-17 19:55:00,739 - __main__ - ERROR - Error in /chat: The request was blocked by the platform guardrail.
+2026-12-17 19:55:05,002 - app.agent - INFO - Agent created: gr-std session=5c885009-77f5-4f87-8784-eef8fe3a5e00
+2026-12-17 19:55:06,242 - httpx - INFO - HTTP Request: POST http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/llm/standard/v1/chat/completions "HTTP/1.1 200 OK"

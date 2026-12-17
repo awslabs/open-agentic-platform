@@ -1,0 +1,36 @@
+[
+  {
+    "id": "51d1222a6d03a3eb067a1642fe6951a3",
+    "timestamp": "2026-12-17T19:55:05.678Z",
+    "name": "invoke_agent gr-std",
+    "tags": [
+      "agent:oap-dev/gr-test/gr-std",
+      "gr-std",
+      "source:chat"
+    ],
+    "sessionId": "5c885009-77f5-4f87-8784-eef8fe3a5e00",
+    "metadataKeys": [
+      "attributes",
+      "resourceAttributes",
+      "scope"
+    ]
+  },
+  {
+    "id": "9f4b411b50c991187e51994f5f0de3d1",
+    "timestamp": "2026-12-17T19:54:58.325Z",
+    "name": "invoke_agent gr-std",
+    "tags": [
+      "agent:oap-dev/gr-test/gr-std",
+      "gr-std",
+      "guardrail:blocked",
+      "guardrail:profile:standard",
+      "source:chat"
+    ],
+    "sessionId": "5372d6f1-5753-42f5-9838-160b78d21179",
+    "metadataKeys": [
+      "attributes",
+      "resourceAttributes",
+      "scope"
+    ]
+  }
+]

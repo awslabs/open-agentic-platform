@@ -1,0 +1,12 @@
+Name:      public.ecr.aws/z0a4o2j5/strands-agent:v1.8.0
+MediaType: application/vnd.docker.distribution.manifest.list.v2+json
+Digest:    sha256:81f2cdba72880e6bf4ac794a397f0b2d97c61dbc57b81f7783b6b7ba38415331
+           
+Manifests: 
+  Name:      public.ecr.aws/z0a4o2j5/strands-agent:v1.8.0@sha256:d59339d8694ac5f2f76864cf1f53e632de295a2a3fd955897282446eaa802fe8
+  MediaType: application/vnd.docker.distribution.manifest.v2+json
+  Platform:  linux/amd64
+             
+  Name:      public.ecr.aws/z0a4o2j5/strands-agent:v1.8.0@sha256:ceab1179bb3b46645e735ddf0233de1dddd630f3d369e510329e1a379352ce8e
+  MediaType: application/vnd.docker.distribution.manifest.v2+json
+  Platform:  linux/arm64

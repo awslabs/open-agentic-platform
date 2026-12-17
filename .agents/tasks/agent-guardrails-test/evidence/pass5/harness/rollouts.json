@@ -1,0 +1,16 @@
+[
+  {
+    "name": "hc-gate",
+    "revision": "2",
+    "phase": "Healthy",
+    "stable": "5c4c744f46",
+    "current": "5c4c744f46"
+  },
+  {
+    "name": "hc-report",
+    "revision": "2",
+    "phase": "Healthy",
+    "stable": "548cf46bdd",
+    "current": "548cf46bdd"
+  }
+]

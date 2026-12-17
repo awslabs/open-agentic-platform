@@ -1,0 +1,69 @@
+[
+  {
+    "name": "hc-gate-5c4c744f46-2-pre",
+    "phase": "Successful",
+    "message": null,
+    "measurements": [
+      {
+        "name": "oap-harness",
+        "phase": "Successful",
+        "m": [
+          {
+            "phase": "Inconclusive",
+            "message": null,
+            "startedAt": "2026-12-17T19:54:38Z",
+            "finishedAt": "2026-12-17T19:54:39Z"
+          },
+          {
+            "phase": "Inconclusive",
+            "message": null,
+            "startedAt": "2026-12-17T19:54:54Z",
+            "finishedAt": "2026-12-17T19:54:54Z"
+          },
+          {
+            "phase": "Successful",
+            "message": null,
+            "startedAt": "2026-12-17T19:55:09Z",
+            "finishedAt": "2026-12-17T19:55:09Z"
+          }
+        ]
+      }
+    ],
+    "dryRunSummary": {}
+  },
+  {
+    "name": "hc-report-548cf46bdd-2-post",
+    "phase": "Successful",
+    "message": null,
+    "measurements": [
+      {
+        "name": "oap-harness",
+        "phase": "Successful",
+        "m": [
+          {
+            "phase": "Inconclusive",
+            "message": null,
+            "startedAt": "2026-12-17T19:54:41Z",
+            "finishedAt": "2026-12-17T19:54:41Z"
+          },
+          {
+            "phase": "Inconclusive",
+            "message": null,
+            "startedAt": "2026-12-17T19:54:56Z",
+            "finishedAt": "2026-12-17T19:54:56Z"
+          },
+          {
+            "phase": "Successful",
+            "message": null,
+            "startedAt": "2026-12-17T19:55:11Z",
+            "finishedAt": "2026-12-17T19:55:11Z"
+          }
+        ]
+      }
+    ],
+    "dryRunSummary": {
+      "count": 1,
+      "successful": 1
+    }
+  }
+]

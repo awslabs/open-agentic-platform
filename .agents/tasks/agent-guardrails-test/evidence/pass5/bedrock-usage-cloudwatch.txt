@@ -1,0 +1,7 @@
+window 2026-12-17T19:50:00Z to 2026-12-17T20:13:42Z, AWS/Bedrock/Guardrails, sum over the guardrails of this cluster (dimension set GuardrailArn + GuardrailVersion)
+Invocations: total=26.0
+TextUnitCount: total=52.0
+InvocationsIntervened: total=8.0
+InvocationThrottles: total=0
+InvocationClientErrors: total=0
+InvocationServerErrors: total=0

@@ -1,0 +1,5 @@
+bifrost chat lines before: 16
+injection start=2026-12-17T19:54:57Z end=2026-12-17T19:55:00Z status=200
+bifrost chat lines after injection: 16
+clean start=2026-12-17T19:55:04Z end=2026-12-17T19:55:06Z status=200
+bifrost chat lines after clean: 17

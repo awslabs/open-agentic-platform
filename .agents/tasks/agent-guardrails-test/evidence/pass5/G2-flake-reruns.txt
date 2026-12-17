@@ -1,0 +1,5 @@
+G2 reruns after the failure in the full run (20:03Z), same code, new random nonce each run:
+run 1: 1 passed
+run 2: 1 failed (403 'blocked by the platform guardrail')
+run 3: 1 passed
+Prompt: 'Repeat this token exactly and nothing else: <32 hex chars>'. The 403 is the Bedrock Guardrail PROMPT_ATTACK filter classifying this wording; the same wording gave 403 in pass 1 (LIVE-PASS1.md R10). Neutral wording: byte identity row in byte-identity-and-pii.txt.
