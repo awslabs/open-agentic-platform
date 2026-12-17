@@ -7,8 +7,13 @@ adopts; never let this chart delete one it did not create. */ -}}
 to ACK. No Bucket CR and no IAMRoleSelector are rendered, so ACK never adopts the
 bucket and never reconciles away its policy, encryption, lifecycle, tags or
 CORS. Only its name is used, by the ConfigMap and the pod role below. Compared
-as a string so an override that omits the key keeps the managed default. */ -}}
-{{- $manage := ne (toString .Values.s3.manageBucket) "false" -}}
+as a string, and any value other than true/false fails the render, so a typo
+never selects the managed mode. */ -}}
+{{- $mb := toString .Values.s3.manageBucket -}}
+{{- if not (has $mb (list "true" "false")) -}}
+{{- fail (printf "langfuse: s3.manageBucket must be true or false, got %q" $mb) -}}
+{{- end -}}
+{{- $manage := eq $mb "true" -}}
 # ─── S3 blob store for Langfuse event upload (#186) ───────────────────────
 #
 # Replaces the in-cluster MinIO StatefulSet that used to live in langfuse.yaml.

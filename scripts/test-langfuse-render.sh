@@ -579,5 +579,10 @@ guard 'unmanaged: invalid name still rejected' 'is not valid' $R $P $C --set s3.
 # shellcheck disable=SC2086
 secret_refs 'every referenced Secret is rendered (unmanaged)' $R $P $C --set s3.manageBucket=false --set s3.bucket=my-existing-bucket
 
+# A typo must not silently select the managed mode, which reconciles an
+# existing bucket's configuration away.
+# shellcheck disable=SC2086
+guard 'manageBucket typo rejected' 'must be true or false' $R $P $C --set-string s3.manageBucket=False --set s3.bucket=my-existing-bucket
+
 printf '\n%s failed case(s)\n' "$FAILED"
 exit "$FAILED"
