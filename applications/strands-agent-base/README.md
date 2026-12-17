@@ -155,12 +155,13 @@ docker push ${AWS_ACCOUNT_ID}.dkr.ecr.us-west-2.amazonaws.com/strands-agent:late
 ### Publishing a release image (agent guardrails e2e)
 
 The default agent image, `global.agentImage` in
-`gitops/addons/charts/oam-agent-components/values.yaml`, stays at `v1.7.0` until v1.8.0
-is published. A tag is
+`gitops/addons/charts/oam-agent-components/values.yaml`, stays at `v1.7.0` until the public
+v1.8.0 image is published from main. A follow-up pull request then bumps the default. A tag is
 built from `version` in `pyproject.toml` (`IMAGE_TAG` defaults to `v<version>`) and is
 never overwritten, so the tag must be pushed once before any cluster uses it. Agents with
 `guardrails.enabled` need v1.8.0 or later; they send their ServiceAccount token on model
-calls and an older image does not.
+calls and an older image does not. Until the default is bumped, set `global.agentImage` per
+cluster (or the agent's own image) to a v1.8.0 build, otherwise guarded model calls get 401.
 
 ```bash
 # Build and push to the registry your cluster pulls from (ECR). AWS_ACCOUNT_ID and
