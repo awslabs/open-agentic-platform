@@ -45,9 +45,16 @@ never selects the managed mode. */ -}}
 # sets the four public-access flags and the deletion-policy annotation from the
 # spec below, and deletes the selector after the Bucket.
 #
-# The RGD must be installed on the hub (appmod's kro resource-groups). Without
-# it the s3bucketapps.kro.run CRD does not exist: SkipDryRunOnMissingResource
-# keeps the rest of the sync going, and the instance stays OutOfSync.
+# The RGD must be installed on the hub (appmod's kro resource-groups, from
+# appmod-blueprints #1383 on). This is a hard prerequisite on the hub's appmod
+# revision, not only a merge order. Without the RGD the s3bucketapps.kro.run CRD
+# does not exist. SkipDryRunOnMissingResource only stops the dry run from
+# failing the whole sync; the apply of this instance at wave -4 still fails, and
+# Argo CD stops the sync at that wave. Nothing in a later wave is applied: the
+# langfuse and langfuse-worker Deployments are not created on a fresh install,
+# and an existing install gets no update to them. Sync retries until the CRD
+# appears, so a fresh hub converges once kro has processed the RGD; a hub whose
+# appmod revision lacks the RGD never does.
 #
 # SCOPE. The selector narrows which Bucket CRs ACK routes to that role; the role
 # itself is the provider's account-level S3 management role, not a per-bucket
@@ -89,7 +96,7 @@ spec:
   name: {{ $bucket }}
   region: {{ required "langfuse: global.awsRegion must be set for the S3 bucket" .Values.global.awsRegion }}
   accountId: {{ include "langfuse.accountId" . | quote }}
-  resourcePrefix: {{ include "langfuse.resourcePrefix" . }}
+  resourcePrefix: {{ include "langfuse.resourcePrefix" . | quote }}
   {{- if $retain }}
   # retain, not delete: S3's DeleteBucket is not recursive and fails while any
   # object or non-current version remains, which leaves this Application stuck

@@ -38,8 +38,14 @@ controller**. The chart (`templates/s3-blob-store.yaml`) renders one
 `s3bucketapp.kro.run` RGD
 (`gitops/addons/charts/kro/resource-groups/manifests/rg-s3-bucket-app.yaml`),
 and kro renders the ACK `Bucket` and its `IAMRoleSelector` from it. That RGD
-must be installed on the hub; without it the instance stays OutOfSync and no
-bucket is created. The IAM role and the Pod Identity associations use
+must be installed on the hub: appmod-blueprints #1383 (which adds it) is a hard
+prerequisite on the hub's appmod revision, not only a merge order. Without it the
+`s3bucketapps.kro.run` CRD does not exist, the apply of the instance at wave -4
+fails, and Argo CD stops the langfuse sync at that wave. No later wave is applied:
+on a fresh install the Langfuse Deployments are never created and Langfuse does
+not start; an existing install receives no chart update. `SkipDryRunOnMissingResource`
+only keeps the dry run from failing; it does not let the later waves through. The
+sync retries, so a fresh hub converges once kro has processed the RGD. The IAM role and the Pod Identity associations use
 Crossplane, as everywhere else in this chart; only the bucket uses ACK, because
 the platform does not install `provider-aws-s3`.
 

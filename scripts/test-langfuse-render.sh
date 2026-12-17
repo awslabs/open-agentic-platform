@@ -383,6 +383,14 @@ instance delete delete $R $P $C --set s3.retainOnDelete=false
 # shellcheck disable=SC2086
 instance explicit retain $R $P $C --set s3.bucket=my-adopted-bucket --set s3.retainOnDelete=false
 
+# accountId must reach the RGD (schema: string) as a quoted string. The base
+# fixture 012345678901 has a leading zero, which YAML reads as a string even
+# unquoted, so it cannot catch a missing quote: render an id without one.
+# shellcheck disable=SC2086
+ok 'accountId rendered quoted (no leading zero)' 'accountId: "123456789012"' $R $P $C --set-string global.accountId=123456789012
+# shellcheck disable=SC2086
+ok 'resourcePrefix rendered quoted'              'resourcePrefix: "peeks"'   $R $P $C
+
 # Partition. The RGD writes arn:aws: into its selector, so the managed mode is
 # refused on any other partition rather than rendering a selector ACK cannot
 # use. The pod role still follows global.awsPartition, so an unmanaged bucket
