@@ -155,11 +155,14 @@ docker push ${AWS_ACCOUNT_ID}.dkr.ecr.us-west-2.amazonaws.com/strands-agent:late
 ### Publishing a release image (agent guardrails e2e)
 
 The default agent image, `global.agentImage` in
-`gitops/addons/charts/oam-agent-components/values.yaml`, is the public `v1.8.0` tag. A tag is
+`gitops/addons/charts/oam-agent-components/values.yaml`, stays at `v1.7.0` until the public
+v1.8.0 image is published from main. A follow-up pull request then bumps the default. A tag is
 built from `version` in `pyproject.toml` (`IMAGE_TAG` defaults to `v<version>`) and is
-never overwritten, so a maintainer must push the public tag once, before the pull request
-that pins it merges. Agents with `guardrails.enabled` need v1.8.0 or later; they send their
-ServiceAccount token on model calls and an older image does not.
+never overwritten, so the tag must be pushed once before any cluster uses it. Agents with
+`guardrails.enabled` need v1.8.0 or later; they send their ServiceAccount token on model
+calls and an older image does not. Until the default is bumped, set `global.agentImage` per
+cluster (or the agent's own image) to a v1.8.0 build, otherwise guarded model calls get 401.
+
 ```bash
 # Build and push to the registry your cluster pulls from (ECR). AWS_ACCOUNT_ID and
 # AWS_REGION default to your current credentials and AWS_DEFAULT_REGION.
@@ -171,10 +174,11 @@ docker buildx build --platform linux/amd64,linux/arm64 --push \
   -t "<account>.dkr.ecr.<region>.amazonaws.com/strands-agent:v1.8.0" .
 ```
 
-To use a private registry instead, set `global.agentImage` for that cluster to the pushed
-reference in the cluster's oam-agent-components values. Keep the chart default in step with
-`version` here (the "image version line" in `build.sh`). Build and push are not part of any
-automated check in this repo.
+Then set `global.agentImage` for that cluster to the pushed reference
+(`<account>.dkr.ecr.<region>.amazonaws.com/strands-agent:v1.8.0`) in the cluster's
+oam-agent-components values. Bump the chart default to the new tag in a follow-up
+once it is pushed, so it matches `version` here (the "image version line" in `build.sh`). Build and push are not part of any automated check in this repo.
+
 ## Container Image
 
 **Base:** `python:3.11-slim-bookworm`  

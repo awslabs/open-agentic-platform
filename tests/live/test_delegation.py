@@ -227,19 +227,20 @@ def test_R2_delegated_call_without_a_named_user_gets_no_identity(mem_log):
     assert actor(mem_log, f"r2{RUN}") is None
 
 
-def test_R3_repeated_delegated_user_is_refused_or_one_user(runs, mem_log, t):
+def test_R3_repeated_delegated_user_gets_no_user(runs, mem_log):
     # From agentgateway v1.7.0, CEL request.headers["x-delegated-user"] is a list when the
-    # header is sent twice. The sub-agent must see a refusal, no user ("None": the agent logs
-    # that it names no user and turns memory off) or one user, never a list.
-    status, _ = runs["r3"]
-    one = (t["s1"], t["s2"])
-    if status != 200:
-        assert actor(mem_log, f"r3{RUN}") is None
-        return
-    assert actor(mem_log, f"r3{RUN}") in (None, *one)
-    users = re.findall(rf"session=r3{RUN} delegated_by=\S* user=(\S*)", mem_log)
-    assert users, "the sub-agent logged no session for the r3 request"
-    assert all(u in (*one, SUP_SUB, "None") for u in users), users
+    # header is sent twice. The recorded v1.7.0 outcome (Phase 0 live run, same as R2) is
+    # HTTP 200 with the sub-agent seeing no user and turning memory off. v1.4.1 took the
+    # first user, which this must not allow. No refusal status is recorded for this case, so
+    # none is accepted: a 204, a 5xx or a 403 from another layer fails. R1 is the positive
+    # control: the same call with one header names the user.
+    status, body = runs["r3"]
+    assert status == 200, f"r3 got HTTP {status}, expected 200 (no user): {body[:160]}"
+    sessions = re.findall(rf"session=r3{RUN} delegated_by=\S* user=(\S*)", mem_log)
+    assert sessions, "the sub-agent logged no r3 session, so the call did not reach it"
+    assert set(sessions) == {"None"}, f"the sub-agent saw a user: {sessions}"
+    assert f"memory is off for session 'r3{RUN}'" in mem_log
+    assert actor(mem_log, f"r3{RUN}") is None
 
 
 def test_A1_autonomous_run_without_a_user_gets_no_memory_at_the_sub_agent(mem_log, sup_log):

@@ -30,9 +30,10 @@
 #   With guardrails on, the agent sends its projected agentgateway ServiceAccount
 #   token on model calls; an older image sends none and the gateway answers 401.
 #   The component mounts that token itself; the gateway-identity trait is not needed.
-# - agentgateway v1.7.0 (pinned in gitops/addons/registry/gateway.yaml). Every
-#   guard sets failureMode: FailClosed, so a Bedrock error refuses the request.
-#   See D4.
+# - agentgateway v1.6.0 or later (v1.7.0 recommended). OAP pins v1.7.0
+#   (gitops/addons/registry/gateway.yaml). Before v1.6.0 the bedrockGuardrails
+#   guard fails open; from v1.6.0 every guard sets failureMode: FailClosed, so a
+#   Bedrock error refuses the request. See D4.
 # - guardrail profiles enabled in the agent-gateway chart on this cluster
 # - Amazon Bedrock Guardrails reachable in the cluster's account, and
 #   bedrock:ApplyGuardrail on the agentgateway ServiceAccount
