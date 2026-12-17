@@ -255,7 +255,9 @@ s3:
   # <resourcePrefix>-<clusterName>-langfuse-<accountId>-<region> when unset (prefix
   # and cluster keep events in one account apart, account id and Region keep
   # accounts and Regions apart), and FAILS the render if it cannot.
-  # Set it only to adopt a bucket that already exists. The Bucket always carries
+  # Set it to use a bucket that already exists; to keep that bucket's own
+  # configuration, also set manageBucket: false below. In the default managed
+  # mode the Bucket always carries
   # services.k8s.aws/adoption-policy: adopt-or-create, so ACK takes over an
   # existing bucket of that name instead of going Terminal, where the controller
   # honours the ResourceAdoption gate (gitops/DEPLOYMENT.md, "Reinstalling or
@@ -265,6 +267,22 @@ s3:
   # retain deletion policy below, so this chart never deletes a bucket it did not
   # create.
   bucket: ""
+  # Whether this chart hands the bucket to ACK (a Bucket CR plus its
+  # IAMRoleSelector). Default true: the chart creates the bucket, or adopts one
+  # of that name, and reconciles it to the chart's spec.
+  #
+  # false: the bucket already exists and stays yours. No Bucket CR and no
+  # IAMRoleSelector are rendered, so ACK never adopts it and never removes its
+  # policy, encryption, lifecycle, tags or CORS. The name is s3.bucket, or the
+  # derived name when s3.bucket is empty (a bucket retained by an earlier
+  # install). The pods still get the bucket-scoped object role. The bucket must
+  # exist, be in global.awsRegion, and not deny that role in its bucket policy;
+  # the chart checks none of this. retainOnDelete has no effect, since the chart
+  # never deletes a bucket it does not manage. Before switching a live install
+  # from true to false, confirm its Bucket CR carries
+  # services.k8s.aws/deletion-policy: retain (gitops/DEPLOYMENT.md, "Using an
+  # existing bucket without ACK").
+  manageBucket: true
   # Keep the bucket and its objects when the chart or the cluster is removed.
   #
   # Default true, and deliberately so: S3 deletion is not recursive. With the

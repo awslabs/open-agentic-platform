@@ -135,6 +135,39 @@ of that name in another Region is found. The controller then calls the
 `global.awsRegion` endpoint for it, S3 answers `PermanentRedirect`, and the CR
 stays `ACK.Terminal` without being adopted.
 
+#### Using an existing bucket without ACK
+
+To keep an existing bucket's configuration, do not let ACK adopt it. Set
+`s3.manageBucket: false`. The chart then renders no Bucket CR and no
+`IAMRoleSelector`, so ACK never reconciles the bucket and leaves its policy,
+encryption (SSE-KMS included), lifecycle, tags and CORS as they are. The chart
+uses only the bucket name: in `langfuse-config`, and in the pods' bucket-scoped
+Pod Identity role, which is rendered as in the managed mode. The name is
+`s3.bucket` if set, otherwise the derived name, which is how a bucket retained by
+an earlier install is reused unchanged.
+
+The chart checks none of the following, so the operator does:
+
+- the bucket exists in `global.awsRegion` (otherwise uploads fail at runtime,
+  typically as `NoSuchBucket` or `PermanentRedirect` in the worker log);
+- its bucket policy does not deny the role `<base>-langfuse-s3-role`, and a
+  KMS key policy, if any, lets that role use the key (`kms:GenerateDataKey`,
+  `kms:Decrypt`), since the chart's role grants S3 object actions only;
+- nothing in the chart deletes it: `retainOnDelete` has no effect in this mode,
+  and `task langfuse:empty-blob-store` refuses (it finds no Bucket CR).
+
+Switching a live install from the managed mode to `false` removes its Bucket CR
+on the next sync. With the default `retain` deletion policy that makes no AWS
+call. With `retainOnDelete: false`, ACK would call `DeleteBucket` (which fails
+on a non-empty bucket, but succeeds on an empty one), so check first:
+
+```bash
+kubectl -n <langfuse-namespace> get buckets.s3.services.k8s.aws \
+  -o custom-columns='NAME:.spec.name,POLICY:.metadata.annotations.services\.k8s\.aws/deletion-policy'
+```
+
+and switch only when POLICY reads `retain`.
+
 **Configuration the chart does not set.** The Bucket spec sets only the name,
 placement and the four public-access flags. ACK resets every other field it
 manages to the spec on each reconcile, on the chart's own bucket as well as an
@@ -193,8 +226,40 @@ them in S3 and those events are lost. To keep them:
 
 1. stop the trace senders for the duration (for example, disable the OTel
    Collector's Langfuse export, or the agents' tracing), so nothing new is queued;
-2. give the worker a minute to drain the queue (its log stops reporting
-   processed ingestion jobs);
+2. keep the worker running and wait until every ingestion queue is empty, read
+   from the queue counters, not from the worker log. A quiet log proves nothing:
+   a failed job is retried with exponential backoff, and while it waits it sits
+   in the `delayed` set with nothing logged. Langfuse counts a queue as
+   `waiting` (BullMQ `wait` plus `paused`), `active` and `delayed`
+   (`worker/src/features/queue-metrics-runner/index.ts` in Langfuse 4.72.0,
+   `collectDepth`); `prioritized` is included below for the same reason. The
+   queues that carry object keys are `ingestion-queue`,
+   `secondary-ingestion-queue`, `otel-ingestion-queue` and
+   `secondary-otel-ingestion-queue`, each possibly sharded as `<queue>-<n>`.
+   This chart's Redis has no password and sets no `REDIS_KEY_PREFIX`, so BullMQ
+   keys are `bull:<queue>:<state>`:
+
+   ```bash
+   kubectl -n <langfuse-namespace> exec deploy/langfuse-redis -- sh -c '
+     Q=$(redis-cli --scan --pattern "bull:*ingestion-queue*" | cut -d: -f2 | sort -u)
+     [ -n "$Q" ] || { echo "no ingestion queue keys found: check REDIS_KEY_PREFIX"; exit 1; }
+     T=0
+     for q in $Q; do
+       w=$(redis-cli llen "bull:$q:wait");   p=$(redis-cli llen "bull:$q:paused")
+       r=$(redis-cli zcard "bull:$q:prioritized")
+       a=$(redis-cli llen "bull:$q:active"); d=$(redis-cli zcard "bull:$q:delayed")
+       echo "$q waiting=$((w+p)) prioritized=$r active=$a delayed=$d"
+       T=$((T+w+p+r+a+d))
+     done
+     echo "pending=$T"'
+   ```
+
+   Switch only when `pending=0`, and read it twice a few seconds apart: a job
+   moves from `delayed` back to `wait` when its backoff expires, so one zero
+   between two moves is not a drain. "No ingestion queue keys found" is not an
+   empty queue: the worker creates its queue keys when it starts, so it means
+   the scan is looking in the wrong place. Jobs in `failed` have exhausted
+   their retries and are not processed again; their events are already lost;
 3. sync the Langfuse Application, then re-enable the senders;
 4. send one trace and confirm it in the Langfuse UI, with its input and output,
    before deleting the MinIO PVC above.
@@ -211,7 +276,8 @@ which is what the bucket reports afterwards. On an **adopted** bucket (`s3.bucke
 set) that uses SSE-KMS, the same call removes the KMS default encryption: the
 bucket falls back to SSE-S3, and new objects are no longer encrypted with your key.
 Objects already written keep their encryption. Do not adopt a KMS-encrypted bucket
-unless that fallback is acceptable.
+unless that fallback is acceptable; use it with `s3.manageBucket: false` instead
+(see "Using an existing bucket without ACK").
 
 **`retain` protects the bucket from the addon, not from an account sweep.** With
 the default `retainOnDelete: true`, removing the Langfuse Application (or the

@@ -3,6 +3,12 @@
 {{- /* An explicit s3.bucket can name a bucket that already exists, which ACK
 adopts; never let this chart delete one it did not create. */ -}}
 {{- $retain := or (ne (toString .Values.s3.retainOnDelete) "false") (ne (toString .Values.s3.bucket) "") -}}
+{{- /* s3.manageBucket: false uses a bucket that already exists WITHOUT handing it
+to ACK. No Bucket CR and no IAMRoleSelector are rendered, so ACK never adopts the
+bucket and never reconciles away its policy, encryption, lifecycle, tags or
+CORS. Only its name is used, by the ConfigMap and the pod role below. Compared
+as a string so an override that omits the key keeps the managed default. */ -}}
+{{- $manage := ne (toString .Values.s3.manageBucket) "false" -}}
 # ─── S3 blob store for Langfuse event upload (#186) ───────────────────────
 #
 # Replaces the in-cluster MinIO StatefulSet that used to live in langfuse.yaml.
@@ -54,6 +60,14 @@ adopts; never let this chart delete one it did not create. */ -}}
 # association that never becomes Ready holds its wave at Progressing, and an
 # ACK.Terminal create shows as Degraded, rather than passing silently. Confirm
 # with `kubectl -n <ns> describe bucket` instead of the Application's colour.
+#
+# UNMANAGED BUCKET (s3.manageBucket: false). The selector and the Bucket below
+# are skipped. The selector exists only so ACK can act on this chart's Bucket
+# CR; rendering it with no Bucket would map this namespace to the account-level
+# cluster-mgmt-s3 role for nothing. The pod role and its Pod Identity
+# associations further down are rendered either way: they name the bucket and
+# grant object access to it, and never touch its configuration.
+{{- if $manage }}
 ---
 apiVersion: services.k8s.aws/v1alpha1
 kind: IAMRoleSelector
@@ -151,6 +165,7 @@ spec:
     blockPublicPolicy: true
     ignorePublicACLs: true
     restrictPublicBuckets: true
+{{- end }}
 ---
 # One role for both pods: they are the same application reading and writing the
 # same prefix, so splitting it would add a role and no isolation.

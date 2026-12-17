@@ -502,5 +502,82 @@ secret_refs 'every referenced Secret is rendered' $R $P $C
 # shellcheck disable=SC2086
 secret_refs 'every referenced Secret is rendered (explicit bucket)' $R $P $C --set s3.bucket=my-adopted-bucket
 
+# --- review round 5: an existing bucket ACK does not reconcile ---------------
+#
+# In the managed mode ACK adopts a bucket of the same name and reconciles it to
+# the chart's spec, which removes its policy, encryption, lifecycle, tags and
+# CORS. s3.manageBucket: false must use the bucket by name only: no Bucket CR,
+# no IAMRoleSelector, no adoption annotation anywhere, while the ConfigMap and
+# the pod role still name the bucket. The managed default must not change.
+
+printf 'review round 5: unmanaged bucket\n'
+
+MODE_PY='
+import sys, yaml, json
+mode, want = sys.argv[1], sys.argv[2]
+docs = [d for d in yaml.safe_load_all(sys.stdin) if isinstance(d, dict)]
+def kind(k): return [d for d in docs if d.get("kind") == k]
+res = []
+def check(n, ok, msg=""): res.append(("PASS" if ok else "FAIL", n, msg))
+ack = [d for d in docs if str(d.get("apiVersion", "")).startswith(("s3.services.k8s.aws/", "services.k8s.aws/"))]
+buckets, sels = kind("Bucket"), kind("IAMRoleSelector")
+adopt = [d for d in docs if "services.k8s.aws/adoption-policy" in ((d.get("metadata") or {}).get("annotations") or {})]
+cm = [d for d in kind("ConfigMap") if d["metadata"]["name"] == "langfuse-config"]
+cmb = cm[0]["data"].get("LANGFUSE_S3_EVENT_UPLOAD_BUCKET") if len(cm) == 1 else None
+check("ConfigMap names the bucket", cmb == want, "configmap=%r want=%r" % (cmb, want))
+roles = [d for d in kind("Role") if d["metadata"]["name"].endswith("-langfuse-s3-role")]
+res_arns = set()
+if len(roles) == 1:
+    for p in roles[0]["spec"]["forProvider"]["inlinePolicy"]:
+        for st in json.loads(p["policy"])["Statement"]:
+            r = st["Resource"]; res_arns.update(r if isinstance(r, list) else [r])
+check("pod role scoped to this bucket",
+      res_arns == {"arn:aws:s3:::" + want, "arn:aws:s3:::" + want + "/*"}, repr(sorted(res_arns)))
+pias = sorted(d["spec"]["forProvider"]["serviceAccount"] for d in kind("PodIdentityAssociation") if d["metadata"]["name"].endswith("-s3"))
+check("both pods keep their Pod Identity association", pias == ["langfuse", "langfuse-worker"], repr(pias))
+if mode == "managed":
+    check("one ACK Bucket and one IAMRoleSelector", len(buckets) == 1 and len(sels) == 1,
+          "buckets=%d selectors=%d" % (len(buckets), len(sels)))
+    check("Bucket is the named bucket", len(buckets) == 1 and buckets[0]["spec"]["name"] == want,
+          repr([b["spec"]["name"] for b in buckets]))
+else:
+    check("no ACK object at all (no Bucket, no IAMRoleSelector)", not ack,
+          repr(["%s/%s" % (d["kind"], d["metadata"]["name"]) for d in ack]))
+    check("no adoption annotation anywhere", not adopt,
+          repr(["%s/%s" % (d["kind"], d["metadata"]["name"]) for d in adopt]))
+for st, n, msg in res: print("\t".join([st, n, msg]))
+'
+mode() { # mode <label> <managed|unmanaged> <expected-bucket> <args...>
+  local label="$1" m="$2" want="$3"; shift 3
+  local out lines
+  out=$(base "$@") || { fail "$label: render" "$(printf '%s' "$out" | tail -1)"; return; }
+  lines=$(printf '%s' "$out" | python3 -c "$MODE_PY" "$m" "$want" 2>&1) \
+    || { fail "$label: check" "$lines"; return; }
+  while IFS=$'\t' read -r st n msg; do
+    if [ "$st" = PASS ]; then pass "$label: $n"; else fail "$label: $n" "$msg"; fi
+  done <<<"$lines"
+}
+# shellcheck disable=SC2086
+mode 'default (key unset)'          managed   "$N1"              $R $P $C
+# shellcheck disable=SC2086
+mode 'manageBucket=true, explicit'  managed   my-adopted-bucket  $R $P $C --set s3.manageBucket=true --set s3.bucket=my-adopted-bucket
+# shellcheck disable=SC2086
+mode 'existing bucket, unmanaged'   unmanaged my-existing-bucket $R $P $C --set s3.manageBucket=false --set s3.bucket=my-existing-bucket
+# A bucket retained by an earlier install: derived name, used as it is.
+# shellcheck disable=SC2086
+mode 'retained bucket, unmanaged'   unmanaged "$N1"              $R $P $C --set s3.manageBucket=false
+# A string "false" (values file quoting, --set-string) is the same switch.
+# shellcheck disable=SC2086
+mode 'manageBucket="false" string'  unmanaged my-existing-bucket $R $P $C --set-string s3.manageBucket=false --set s3.bucket=my-existing-bucket
+# The delete policy cannot reach an unmanaged bucket: nothing ACK could delete.
+# shellcheck disable=SC2086
+mode 'unmanaged ignores retainOnDelete=false' unmanaged "$N1"   $R $P $C --set s3.manageBucket=false --set s3.retainOnDelete=false
+# The name guards still run in the unmanaged mode: the ConfigMap and the IAM
+# policy would otherwise carry a name S3 can never serve.
+# shellcheck disable=SC2086
+guard 'unmanaged: invalid name still rejected' 'is not valid' $R $P $C --set s3.manageBucket=false --set s3.bucket=Bad_Bucket
+# shellcheck disable=SC2086
+secret_refs 'every referenced Secret is rendered (unmanaged)' $R $P $C --set s3.manageBucket=false --set s3.bucket=my-existing-bucket
+
 printf '\n%s failed case(s)\n' "$FAILED"
 exit "$FAILED"
