@@ -1,0 +1,14 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.11, pytest-9.1.1, pluggy-1.7.0 -- /private/tmp/oap-pr218/tests/live/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /private/tmp/oap-pr218/tests/live
+configfile: pyproject.toml
+plugins: anyio-4.15.1
+collecting ... collected 65 items / 64 deselected / 1 selected
+
+test_guardrails.py::test_G2_clean_prompt_is_forwarded_and_unchanged PASSED [100%]
+
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED test_guardrails.py::test_G2_clean_prompt_is_forwarded_and_unchanged
+====================== 1 passed, 64 deselected in 10.09s =======================
