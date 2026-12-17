@@ -152,32 +152,36 @@ docker tag strands-agent:latest \
 docker push ${AWS_ACCOUNT_ID}.dkr.ecr.us-west-2.amazonaws.com/strands-agent:latest
 ```
 
-### Publishing a release image (agent guardrails e2e)
+### Publishing a release image
 
-The default agent image, `global.agentImage` in
-`gitops/addons/charts/oam-agent-components/values.yaml`, stays at `v1.7.0` until the public
-v1.8.0 image is published from main. A follow-up pull request then bumps the default. A tag is
-built from `version` in `pyproject.toml` (`IMAGE_TAG` defaults to `v<version>`) and is
-never overwritten, so the tag must be pushed once before any cluster uses it. Agents with
-`guardrails.enabled` need v1.8.0 or later; they send their ServiceAccount token on model
-calls and an older image does not. Until the default is bumped, set `global.agentImage` per
-cluster (or the agent's own image) to a v1.8.0 build, otherwise guarded model calls get 401.
+The default agent image is `global.agentImage` in
+`gitops/addons/charts/oam-agent-components/values.yaml`. Its tag is `v<version>` from
+`pyproject.toml`, and a published tag is never overwritten. Agents with
+`guardrails.enabled` need v1.8.0 or later: they send their ServiceAccount token on model
+calls, and an older image does not, so guarded model calls get 401.
+
+`build-podman.sh` has two release commands. Both build or copy every platform
+(`linux/amd64` and `linux/arm64` by default) and stop with an error if the target tag
+already exists.
 
 ```bash
-# Build and push to the registry your cluster pulls from (ECR). AWS_ACCOUNT_ID and
-# AWS_REGION default to your current credentials and AWS_DEFAULT_REGION.
-./build.sh push                    # or ./build-podman.sh push
+REPO=public.ecr.aws/<alias>/strands-agent
 
-# The scripts build one platform per run (PLATFORM, default linux/amd64). If the
-# cluster mixes amd64 and arm64 nodes, publish one multi-platform tag instead:
-docker buildx build --platform linux/amd64,linux/arm64 --push \
-  -t "<account>.dkr.ecr.<region>.amazonaws.com/strands-agent:v1.8.0" .
+# 1. Build from a clean checkout of main and push a release candidate.
+IMAGE_REPO=$REPO RC=rc.1 ./build-podman.sh release      # pushes v<version>-rc.1
+
+# 2. Test the candidate: on a branch, set global.agentImage to $REPO:v<version>-rc.1,
+#    let Argo CD roll the agents, and run the live suite (tests/live):
+#    test_identity.py, test_delegation.py, and test_guardrails.py where guardrails are on.
+
+# 3. Promote the tested candidate. Same digest, no rebuild.
+IMAGE_REPO=$REPO RC=rc.1 ./build-podman.sh promote      # v<version> and latest
+
+# 4. Set global.agentImage to $REPO:v<version> in a pull request.
 ```
 
-Then set `global.agentImage` for that cluster to the pushed reference
-(`<account>.dkr.ecr.<region>.amazonaws.com/strands-agent:v1.8.0`) in the cluster's
-oam-agent-components values. Bump the chart default to the new tag in a follow-up
-once it is pushed, so it matches `version` here (the "image version line" in `build.sh`). Build and push are not part of any automated check in this repo.
+`IMAGE_REPO=$REPO ./build-podman.sh release` without `RC` pushes `v<version>` directly.
+`./build-podman.sh push` still builds one platform for a private ECR, for development.
 
 ## Container Image
 
