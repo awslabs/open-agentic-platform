@@ -32,7 +32,7 @@ global:
   # agents with guardrails on (the guardrail routes need it). Set agentImage to
   # a v1.8.0 build for any cluster that enables agent_guardrails, or guarded model
   # calls get 401.
-  agentImage: public.ecr.aws/z0a4o2j5/strands-agent:v1.7.0
+  agentImage: public.ecr.aws/z0a4o2j5/strands-agent:v1.8.0-rc.1
   # Account id for scoping IAM resource ARNs. "*" keeps generated ARNs valid when
   # the platform has not supplied it; the addon wiring passes the real value from
   # the cluster secret's aws_account_id annotation.
