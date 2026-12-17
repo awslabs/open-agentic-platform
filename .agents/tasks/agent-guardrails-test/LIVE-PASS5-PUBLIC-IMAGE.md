@@ -16,7 +16,7 @@ PASS. Every agent pod on both clusters runs `public.ecr.aws/z0a4o2j5/strands-age
 | linux/arm64 manifest | `sha256:ceab1179bb3b46645e735ddf0233de1dddd630f3d369e510329e1a379352ce8e` |
 | Pod `status.containerStatuses[].imageID` (all pods) | `public.ecr.aws/z0a4o2j5/strands-agent@sha256:81f2cdba...5331` |
 | Earlier private per-cluster copy (LIVE-PASS4) | index `sha256:3ea23bc8...2317f`, a different digest, so a match to 81f2cdba proves the public image |
-Evidence: `agent-pod-images.json` (first agents, incl. both revisions of the gate agent), `all-strands-agent-pods.jsonl` (every strands-agent pod on both clusters at 20:09Z: 5 on the hub, 14 on oap-dev; spec image and imageID). No agent set an `image` field.
+Evidence: `agent-pod-images.json` (first agents, incl. both revisions of the gate agent), `all-strands-agent-pods.jsonl` (every strands-agent pod on both clusters at 20:09Z: 5 on the hub, 9 on oap-dev; spec image and imageID). No agent set an `image` field.
 ## Test agents (oap-dev, no `image` field)
 - `gr-test/gr-std`: guardrails `standard`.
 - `gr-test/gr-granted`: guardrails `standard`. An OAM agent cannot ask for `observe` here: admission rejects it ("guardrails.profile observe is below the minimum standard for namespace gr-test"). The observe grant is an identity rule on the gateway route, so it was checked with the ServiceAccount identities of these agents (row G4).
