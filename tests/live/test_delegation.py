@@ -108,6 +108,9 @@ def runs(gw, t, direct, logs):
     out["r1"] = gw.chat(t["sup"], MEM, f"r1{RUN}", "Say hi.",
                         headers={"X-Delegated-User": t["s1"], "X-Delegation-Depth": "1"})
     out["r2"] = gw.chat(t["sup"], MEM, f"r2{RUN}", "Say hi.", headers={"X-Delegation-Depth": "1"})
+    out["r3"] = gw.chat(t["sup"], MEM, f"r3{RUN}", "Say hi.",
+                        headers=[("X-Delegated-User", t["s1"]), ("X-Delegated-User", t["s2"]),
+                                 ("X-Delegation-Depth", "1")])
     # Autonomous run: no user at all reaches the supervisor (its Service, not the gateway).
     until_delegated("a1", direct, None, f"Ask the assistant agent ({MEM}) to say hello.", [MEM])
     for line in (f"{k}: {v[0]} {v[1][:160]}" for k, v in out.items()):
@@ -222,6 +225,22 @@ def test_R2_delegated_call_without_a_named_user_gets_no_identity(mem_log):
     # both user and agent, so it must not key memory on it.
     assert f"memory is off for session 'r2{RUN}'" in mem_log
     assert actor(mem_log, f"r2{RUN}") is None
+
+
+def test_R3_repeated_delegated_user_gets_no_user(runs, mem_log):
+    # From agentgateway v1.7.0, CEL request.headers["x-delegated-user"] is a list when the
+    # header is sent twice. The recorded v1.7.0 outcome (Phase 0 live run, same as R2) is
+    # HTTP 200 with the sub-agent seeing no user and turning memory off. v1.4.1 took the
+    # first user, which this must not allow. No refusal status is recorded for this case, so
+    # none is accepted: a 204, a 5xx or a 403 from another layer fails. R1 is the positive
+    # control: the same call with one header names the user.
+    status, body = runs["r3"]
+    assert status == 200, f"r3 got HTTP {status}, expected 200 (no user): {body[:160]}"
+    sessions = re.findall(rf"session=r3{RUN} delegated_by=\S* user=(\S*)", mem_log)
+    assert sessions, "the sub-agent logged no r3 session, so the call did not reach it"
+    assert set(sessions) == {"None"}, f"the sub-agent saw a user: {sessions}"
+    assert f"memory is off for session 'r3{RUN}'" in mem_log
+    assert actor(mem_log, f"r3{RUN}") is None
 
 
 def test_A1_autonomous_run_without_a_user_gets_no_memory_at_the_sub_agent(mem_log, sup_log):
