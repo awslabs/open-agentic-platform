@@ -25,14 +25,11 @@ global:
   # version of applications/strands-agent-base/pyproject.toml, which the build
   # scripts there use as their default IMAGE_TAG.
   #
-  # The default stays at v1.7.0 until the public v1.8.0 image is published from main
-  # and a follow-up pull request bumps it. v1.8.0 sends
-  # the projected agentgateway ServiceAccount token on model calls when
-  # LLM_GATEWAY_AUTH_MODE=workload-token, which the agent component sets for
-  # agents with guardrails on (the guardrail routes need it). Set agentImage to
-  # a v1.8.0 build for any cluster that enables agent_guardrails, or guarded model
-  # calls get 401.
-  agentImage: public.ecr.aws/z0a4o2j5/strands-agent:v1.7.0
+  # v1.8.0 sends the projected agentgateway ServiceAccount token on model calls
+  # when LLM_GATEWAY_AUTH_MODE=workload-token, which the agent component sets for
+  # agents with guardrails on (the guardrail routes need it). An older image gets
+  # 401 on guarded model calls.
+  agentImage: public.ecr.aws/z0a4o2j5/strands-agent:v1.8.0
   # Account id for scoping IAM resource ARNs. "*" keeps generated ARNs valid when
   # the platform has not supplied it; the addon wiring passes the real value from
   # the cluster secret's aws_account_id annotation.
