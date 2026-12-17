@@ -115,6 +115,8 @@ def bifrost_records(core, spoke_kubeconfig):
         return r.json().get("logs", [])
     yield fetch
     proc.terminate()
+
+
 # --- A: admission and rendering (Application manifests, no model call) -------------------
 
 def agent_app(name, namespace, guardrails):
@@ -276,6 +278,8 @@ def test_G2_clean_prompt_is_forwarded_and_unchanged(gw, token, bifrost_records):
             break
         time.sleep(2)
     assert ok, reason
+
+
 def test_G3_pii_does_not_reach_the_model(gw, token):
     # Necessary condition only: the model cannot repeat what it was not sent. The per-entry
     # ANONYMIZED action is read from the trace in the evidence file.
