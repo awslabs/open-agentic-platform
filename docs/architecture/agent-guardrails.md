@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | Proposed — design only, nothing implemented |
+| **Status** | Phase 1 implemented and live-tested on a hub and one spoke, off by default. 24 of 29 live rows pass, 1 passes in part (R27), none fail, one differs from the design and is accepted (R28), and 3 were not run (§7, §9). Phases 2 and 3 are design only |
 | **Author** | @elamaran11 |
 | **Reviewers** | @shapirov103 (rev 3: D1 reversed in rev 4; rev 4: fail-closed, routes and the smaller points addressed in rev 5) |
 | **Target** | `agent` component, `agent-gateway` chart, `crossplane` providers — **no new addon and no new image** |
 | **Date** | 2026-11-11 |
-| **Revision** | 5 — fail-closed via agentgateway ≥ v1.6.0, one gated route per profile, research moved to an appendix |
+| **Revision** | 7 — Phase 1 implemented and live-tested; claims corrected against agentgateway v1.7.0 and the repository; decisions taken in Phase 1 and the live results recorded in §7 and §9 |
 | **Issues** | #144 (content and topic control), #146 (Dogwood as the decision layer) |
 | **Adjacent** | #152 (external policy engine at the MCP hop) — complementary, not competing; see §3.9 and §3.10 |
 
@@ -216,7 +216,7 @@ The chart's own design notes state the consequence:
 | #144 says | Repository at `8be66b1` |
 |---|---|
 | "The `network-policy-enforcement` addon exists" | No such chart, no registry entry, no `enabled-addons.yaml` key. There is **no egress policy mechanism at all** |
-| — | `kyverno`, `kyverno_policies` and `kyverno_policy_reporter` are all `false`, so there is no admission policy engine either |
+| — | `kyverno` and `kyverno_policies` are `true` in the dev and prod overlays and `false` in control-plane. There is no admission policy engine on every cluster, and none is relied on here |
 
 Both matter to this design, because both are what would make the enforcement
 point hard to skip (§2.4).
@@ -286,11 +286,11 @@ check this document applies to every other claim.
 |---|---|
 | `promptGuard` takes **`request`** and **`response`** guard lists, 1–8 entries each | `controller/api/v1alpha1/agentgateway/ai_policy.go` — `AIPromptGuard`, `MinItems=1`, `MaxItems=8` |
 | Five guard types, exactly one per entry: `regex`, `webhook`, `openAIModeration`, `bedrockGuardrails`, `googleModelArmor` | same file — `+kubebuilder:validation:ExactlyOneOf` on `PromptguardRequest`. `openAIModeration` is request-only; the other four work on both phases |
-| `bedrockGuardrails` takes `identifier`, `version`, `region`, and `policies.backendAuth.aws` | same file — `BedrockGuardrails`; example at `examples/llm-prompt-guard/bedrock-config.yaml` |
+| `bedrockGuardrails` takes `identifier`, `version`, `region`, and `policies.auth.aws` (exactly one of key, secretRef, aws) | same file — `BedrockGuardrails`; example at `examples/llm-prompt-guard/bedrock-config.yaml` |
 | It calls **`ApplyGuardrail`** — `POST /guardrail/{identifier}/version/{version}/apply`, `source: INPUT` on request guards and `OUTPUT` on response guards — and reads `BLOCKED` / `ANONYMIZED` assessments | `crates/agentgateway/src/llm/policy/bedrock_guardrails.rs` — `ApplyGuardrailRequest`, `is_blocked()`, `is_anonymized()` |
 | `regex` carries `action: MASK \| REJECT` and five built-in patterns (SSN, credit card, phone, email, Canadian SIN) | `ai_policy.go` — `Action`, `BuiltIn` |
 | The dataplane implements all of it, not just the CRD | `crates/agentgateway/src/llm/policy/mod.rs` — `apply_prompt_guard`, `mod bedrock_guardrails` |
-| Guard outcomes are already a metric: `guardrail_checks`, labelled `phase` (Request/Response) and `action` (**Allow / Mask / Reject / FailOpen**) | `crates/agentgateway/src/telemetry/metrics.rs` — `GuardrailLabels`, `GuardrailAction` |
+| Guard outcomes are already a metric: `guardrail_checks` (exposed as `agentgateway_guardrail_checks_total`), labelled `phase` (Request/Response) and `action` (**Allow / FailOpen / Audit / Mask / Reject**). It has no agent or profile label | `crates/agentgateway/src/telemetry/metrics.rs` — `GuardrailLabels`, `GuardrailAction` |
 | The AI backend reaches Bifrost because `host` / `port` **"override the provider default"** for a managed provider, and `pathPrefix` overrides `/v1` | `agentgateway.dev_agentgatewaybackends.yaml` |
 
 Three fields this design depends on arrive in **v1.6.0** (verified at that tag
@@ -300,7 +300,7 @@ and at v1.7.0):
 |---|---|
 | `failureMode` on `bedrockGuardrails`, `openAIModeration`, `googleModelArmor` — `FailClosed` by default | the fail-closed posture of §D4 |
 | `action: Reject \| Audit` on the same guards — `Audit` "invokes the guard and records what it would have done without enforcing" | the `observe` profile, natively, with no extra logic |
-| `scope: [SystemPrompt, Messages, ToolOutput, ToolInput]` — default the first three | which text is checked on each call, and therefore what it costs (§5) |
+| `scope: [SystemPrompt, Messages, ToolOutput, ToolInput]`, a field of the guard entry. The default is `[SystemPrompt, Messages]` at v1.6.0 and `[SystemPrompt, Messages, ToolOutput]` from v1.7.0 (its release notes: prompt guards inspect tool outputs by default). Only `regex` and `bedrockGuardrails` accept a non-default scope at v1.6.0. A `webhook` guard ignores `scope` and always inspects `SystemPrompt` and `Messages` | which text is checked on each call, and therefore what it costs (§5). The shipped profiles set `[Messages, ToolOutput]` explicitly, so the default does not matter to them |
 
 So the topology is `agent → agentgateway (AI route + promptGuard) → Bifrost → Bedrock`.
 Bifrost keeps its job — virtual keys, governance, provider fan-out — and the
@@ -336,7 +336,7 @@ reading behind this is in the research appendix, [§A](agent-guardrails-research
 | A custom Bifrost `.so` plugin | Rejected: OAP would own a Bifrost build and a per-upgrade rebuild, for a feature the gateway gives for free |
 | A library in the agent image (NeMo, Guardrails AI, LlamaFirewall, Presidio) | Rejected as the control. It lives where a developer can omit it, which is the definition of a convention rather than a guardrail. Any of them can sit behind the `webhook` guard instead |
 | AgentCore policy | Rejected as the platform answer. AgentCore components are optional and per-agent, so binding enforcement there leaves every EKS agent unguarded |
-| Kyverno / OPA admission | Yes, but for a different job: what an agent may *declare* (§D2). Not runtime content. Note `kyverno` is `false` in every overlay today |
+| Kyverno / OPA admission | Yes, but for a different job: what an agent may *declare* (§D2). Not runtime content. Note `kyverno` is `true` in the dev and prod overlays and `false` in control-plane, so a Kyverno-based check cannot be assumed on every cluster |
 
 #### What OAP actually builds, now that the proxy is gone
 
@@ -345,8 +345,8 @@ platform already uses for MCP:
 
 | Object | Who writes it | Precedent in the repo |
 |---|---|---|
-| `AgentgatewayBackend` of type `ai`, provider `openai`, `host`/`port` pointed at the Bifrost Service, `pathPrefix: /v1` | the `agent-gateway` chart, once per cluster | `backend.yaml` already renders the MCP backend this way |
-| **One `HTTPRoute` per guardrail profile** on the existing gateway, in the gateway's own namespace, each gated by a `traffic.authorization` `Require` rule on `jwt.sub` | the `agent-gateway` chart | `mcp-server.cue` renders a `Require` on `jwt.sub in [...]` per MCP route; `mcp-access.yaml` renders platform grants from chart values |
+| `AgentgatewayBackend` of type `ai`, a `custom` provider with `formats: [Completions]` and `host`/`port` of the Bifrost Service (§9, OPEN-5) | the `agent-gateway` chart, once per cluster | `backend.yaml` already renders the MCP backend this way |
+| **One `HTTPRoute` per guardrail profile** on the existing gateway, in the gateway's own namespace, each gated by a `traffic.authorization` `Require` rule on `jwt.sub`, and each matching only the Gateway's in-cluster hostname so the public ingress host reaches none of them (§9, OPEN-7). Grants for the weaker profiles are `guardrailAccess` in chart values | the `agent-gateway` chart | `mcp-server.cue` renders a `Require` on `jwt.sub in [...]` per MCP route; `mcp-access.yaml` renders platform grants from chart values |
 | `AgentgatewayPolicy` with `backend.ai.promptGuard`, `targetRefs` → that route | the `agent-gateway` chart, from the profile catalog | `mcp-access.yaml` renders platform-owned policies from chart values |
 | Bedrock `Guardrail` + `GuardrailVersion` | Crossplane, from the catalog (§D3) | unchanged from revision 3 |
 | `guardrails` block on the `agent` component → which profile's route the agent is pointed at | `agent.cue` | unchanged from revision 3 (§D2) |
@@ -409,9 +409,10 @@ File: `platform/oam/definitions/components/agent.cue` (proposed `parameter` addi
 // agentgateway v1.6.0 or later with guardrail profiles enabled in the
 // agent-gateway chart.
 guardrails?: {
-	// +usage=Turn guardrails on for this agent. Off by default, unless the
-	// platform requires guardrails in this namespace: then it is on, and false
-	// is rejected at admission.
+	// +usage=Turn guardrails on for this agent. Off by default. In a namespace
+	// where the platform requires guardrails, an absent block means on, at the
+	// namespace minimum profile, and only an explicit false is rejected at
+	// admission.
 	enabled: *false | bool
 	// +usage=Platform profile name, resolved from the platform's profile catalog.
 	// The profile owns the detectors, their thresholds, and the WEAKEST verdict
@@ -485,7 +486,7 @@ accept the raw source in that form.
 #### The rendered output
 
 No new object. The block changes **one value** the agent already gets:
-`LLM_GATEWAY_URL` (`agent.cue:153`), which today comes from
+`LLM_GATEWAY_URL` (`agent.cue:514`), which today comes from
 `modelConfig.llmGatewayUrl` and defaults to Bifrost. With guardrails on, it is
 the profile's route on the gateway instead:
 
@@ -635,19 +636,75 @@ provider, not an upgrade:
 | A guardrail is | `bedrock.aws.upbound.io/v1beta1`, `kind: Guardrail` — the **`bedrock`** family, a different package |
 | Minimum versions | `Guardrail` from **v2.7.0**, `GuardrailVersion` from **v2.9.0** (`crossplane-contrib/provider-upjet-aws`) |
 
-So Phase 1 adds `provider-aws-bedrock` at ≥ v2.9.0 beside the existing provider.
-The two families share the `default` ProviderConfig and its Pod Identity
-credentials, exactly as `crossplane-agentcore` already documents. Pin the
-version in the chart and confirm the published package name before it goes in an
-install manifest.
+So Phase 1 adds `provider-aws-bedrock` beside the existing provider, pinned at
+**v2.9.0**, the lowest version that has `GuardrailVersion`. Only the `default`
+ProviderConfig is shared between the two families. Each provider runs as its own
+ServiceAccount, with its own `DeploymentRuntimeConfig`, Pod Identity association
+and role. The AgentCore provider's role allows only `bedrock-agentcore:*`, so
+`provider-aws-bedrock` has its own (§9, OPEN-4).
+The pin is v2.9.0 and not v2.10.0 because of the family version. The platform
+runs the provider family at v2.7.0 (appmod-blueprints, `gitops/addons/registry/platform.yaml`).
+Upbound's provider-families page calls an older member beside a newer family
+"expected and safe to ignore", and `bedrockagentcore` v2.5.3 already runs that way.
+A newer member on an older family, v2.10.0 on v2.7.0, is not covered by that page.
+The chart keeps `skipDependencyResolution: true`. The live run must show a
+`Guardrail` and a `GuardrailVersion` both `Synced` and `Ready` through `default`.
+If they do not, raising the family version is a change in appmod-blueprints, and
+the maintainer is asked before that pull request is opened.
+**The provider role is limited by tag** (answer 4), except for three reads. `Update`,
+`Delete`, `CreateGuardrailVersion`, `TagResource` and `UntagResource`
+are allowed on `guardrail/*` only when `aws:ResourceTag/platform.gitops.io/cluster`
+equals this cluster. `CreateGuardrail` lists no `guardrail` resource type, so it is
+allowed on `*` with `aws:RequestTag/platform.gitops.io/cluster` equal to this cluster.
+A `Deny` on `UntagResource` when `aws:TagKeys` contains the cluster key stops a
+guardrail from being untagged out of scope. A second `Deny`, `DenyRetagToAnotherCluster`,
+blocks `TagResource` when the request sets `aws:RequestTag/platform.gitops.io/cluster`
+to anything but this cluster (`StringNotEquals`, with `Null` false so calls that set
+other tags still work), so a guardrail in scope cannot be retagged to another cluster.
+The Service Authorization Reference lists `aws:RequestTag/${TagKey}` for `TagResource`
+on the `guardrail` resource type. The three reads `GetGuardrail`,
+`ListTagsForResource` and `ListGuardrails` carry no tag condition. All three are in
+one statement, `ReadGuardrailsWithoutTagCondition`, on `guardrail/*` in the account and
+Region, the resource type the Service Authorization Reference gives them. The live install showed why: the provider's first call
+is `GetGuardrail` on a placeholder name that does not exist, a nonexistent resource has no
+tag, and AWS answered AccessDenied, so `CreateGuardrail` was never reached. This deviates
+from answer 4, which asked for a tag condition on `Get`. The reads only return data about
+guardrails and tags in this account and Region. In
+Standard tier the role also gets `CreateGuardrail` and `UpdateGuardrail` on the
+guardrail-profile ARN. One risk is open: creating a tagged guardrail needs
+`bedrock:TagResource`, and AWS does not document a create-time tag condition for
+it. The live run checks that creation works with these statements and reads
+CloudTrail for `CreateGuardrail` with and without the tag. No unconditioned
+`TagResource` is added to make it pass.
+#### The guardrail binder
+The ID of a guardrail is generated by Bedrock, so it is not known when the chart
+renders. Argo CD cannot `lookup` it, and no `provider-kubernetes` is installed to
+copy it. A small binder in the `agent-gateway` chart closes that gap. A PostSync
+hook Job reads each `Guardrail` ID and `GuardrailVersion` number from the
+Crossplane status and writes the whole prompt guard item into that profile's
+`AgentgatewayPolicy`: the item the chart renders from values (`failureMode`,
+`action`, `scope`, region, response, in the binder ConfigMap) plus the real ID and
+version, with a JSON patch that tests the old item first. A CronJob repeats the work
+to repair drift. The policy renders with the placeholder `pending` at creation, which
+fails closed until the binder has run. Argo CD ignores the whole
+`promptGuard.request` list afterwards (an atomic list, §9 D-6), so the binder is how a
+Git change to a guard reaches the live policy, within one sync, and `argocd app diff`
+does not show differences inside that list.
+Three properties keep the binder small in what it can touch. Its RBAC names only
+the objects it patches (a Role with `resourceNames`), the placeholder fails closed,
+and its image is pinned by digest because the pod can patch the guard policy. A
+render-time check rejects a binder image without a `sha256` digest.
 
 **Who holds `bedrock:ApplyGuardrail` changed with D1.** The guard authenticates
-through `policies.backendAuth.aws: {}`, which is the gateway's own AWS identity,
+through `policies.auth.aws: {}`, which is the gateway's own AWS identity,
 so the permission belongs on the **`agentgateway` ServiceAccount** rather than
 on a new component's. That is a smaller surface than revision 3's — no new
 ServiceAccount, no new Pod Identity association — and a broader one in a way
 worth stating: the gateway's identity gains a Bedrock permission it did not have
-before. Scope it to the guardrail ARNs the catalog creates, not to `*`.
+before. The guardrail ID is generated by Bedrock, so the catalog's ARNs are not
+known when the chart renders. The permission is scoped to `guardrail/*` in the
+cluster's account and Region, limited by a `aws:ResourceTag` condition on the
+cluster tag that the `Guardrail` objects carry (§9, GAP-2), not to `*`.
 
 ### D4. The verdict is a seam, and it fails closed
 
@@ -706,18 +763,19 @@ So the decision is:
 
 - **The capability requires agentgateway ≥ v1.6.0.** v1.7.0 is the latest
   release and the recommended target, because it also brings `mcp.params` for
-  the tool hop (§3.10). OAP pins `v1.4.1` today, in
+  the tool hop (§3.10). Main pins `v1.4.1`, in
   `gitops/addons/registry/gateway.yaml` for both `agentgateway-crds` and
-  `agentgateway`.
+  `agentgateway`. The bump to `v1.7.0` is the separate pull request from branch
+  `feat/agentgateway-v1.7.0`, a prerequisite of Phase 1.
 - **Every guard the platform renders sets `failureMode: FailClosed`
   explicitly.** The default is already `FailClosed`. Writing it anyway means
   a future upstream default change cannot quietly flip the posture, and a
   reader of the policy sees the posture without knowing the default.
 - **The upgrade is a separate PR, landed first.** Every agent and MCP call goes
   through the gateway, so the upgrade has a far larger blast radius than this
-  capability. That PR runs the identity and delegation live tests
-  (`scripts/test-identity-matrix.sh`). Phase 1 of this design starts after it
-  merges.
+  capability. That PR (`feat/agentgateway-v1.7.0`) runs the identity and
+  delegation live tests (`tests/live` with `-m identity` and `-m delegation`).
+  The Phase 1 PR merges after it.
 
 Three properties keep fail-closed from being a slogan:
 
@@ -844,7 +902,7 @@ at all, and an agent keeping today's value is simply unguarded.
 
 | # | Change | Effect | Owner |
 |---|---|---|---|
-| 1 | `llmGatewayUrl` defaults to the **gateway's AI route** and stops being a developer override | the guard is on the path at all, and an agent can no longer *declare* its way off it | this design, **Phase 1** |
+| 1 | `llmGatewayUrl` defaults to the **gateway's AI route** and stops being a developer override. With guardrails on, an `env` entry named `LLM_GATEWAY_URL`, `LLM_GATEWAY_AUTH_MODE`, `WORKLOAD_TOKEN_PATH` or `GUARDRAIL_REJECT_MESSAGE` is rejected at render time, because `env` renders after the platform's entries and Kubernetes keeps the last one | the guard is on the path at all, and an agent can no longer *declare* its way off it | this design, **Phase 1** |
 | 2 | A default-deny egress NetworkPolicy on agent namespaces, allowing the gateway, the collector and DNS | an agent cannot *reach* Bifrost or a third party directly | new work; **no egress addon exists today** (§2.3) |
 | 3 | Per-workload Bifrost virtual keys, then `is_vk_mandatory: true` | Bifrost stops serving unauthenticated in-cluster callers, so the gateway becomes the only caller holding a usable key | already designed in `gitops/addons/charts/bifrost/DESIGN.md` |
 
@@ -875,14 +933,14 @@ to the `decentralized` + `evaluation` combination:
 | Rejected at admission | Why |
 |---|---|
 | `guardrails.profile` below the namespace minimum | the whole point of D2 |
-| `guardrails.enabled: false` on an agent in a namespace the platform marks as requiring guardrails | opt-out should be visible and reviewed, not a default |
+| An explicit `guardrails.enabled: false` on an agent in a namespace the platform marks as requiring guardrails | opt-out should be visible and reviewed, not a default. An absent block is not rejected: it means on, at the namespace minimum profile |
 | An `mcpServers` entry with no matching `mcpAccess` grant | the adjacent gap #144 notes: today it surfaces as a 403 at call time |
 
 The component itself enforces the first two with CUE, from the platform values
 templated into it (§D2, *How admission rejects*), the way `evaluation` already
 rejects a non-`centralized` observability mode. No policy engine is needed for
-either. The third still needs one, and `kyverno` is `false` in every overlay
-today, so it stays a prerequisite, not a configuration flip.
+either. The third still needs one, and `kyverno` is `false` in the control-plane
+overlay (it is `true` in dev and prod), so it stays a prerequisite, not a configuration flip.
 
 #### What content inspection cannot promise
 
@@ -941,10 +999,10 @@ a counter labelled `phase` (`Request` / `Response`) and `action`:
 |---|---|
 | `Allow` | `allowed` |
 | `Reject` | `blocked` |
-| `Mask` | `redacted` |
-| `Audit` | `reported` — the `observe` profile |
-| `FailOpen` | `error_allowed`, kept distinct from `Allow` |
-| *(nothing)* | `error_blocked` — see below |
+| `Mask` | cluster-wide only, in `oap_agent_guardrail_findings_total` |
+| `Audit` | cluster-wide only, in `oap_agent_guardrail_findings_total` (the `observe` profile) |
+| `FailOpen` | cluster-wide only, in `oap_agent_guardrail_failopen_total` |
+| *(nothing)* | `error_blocked` per agent, from the request counter. See below |
 
 **One gap this table exposes, and fail-closed is what creates it.** At v1.6.0
 a fail-closed error has **no `guardrail_checks` value of its own**:
@@ -965,8 +1023,12 @@ block is never a violation". Two fixes, both small:
   the shape #3618 already set.
 - **Until then:** derive `error_blocked` from the gateway's failed-request
   telemetry on the guarded routes, and alarm on `ApplyGuardrail` throttles and
-  5xx from the Bedrock side. Phase 1 validation confirms which status code the
-  agent actually receives.
+  5xx from the Bedrock side. The v1.7.0 source answers the status question: a
+  guard error becomes `AIError::PromptWebhookError`, which the proxy maps to
+  503 with reason `Internal`, while a `Reject` is 403 with reason `Guardrail`.
+  Phase 1 derives `error_blocked` from 503 with reason `Internal` on the `llm-*`
+  routes of `agentgateway_requests_total`. A 503 `Internal` on an `/llm` route for another
+  cause is counted the same way. Confirming the status live is a §7 item.
 
 So OAP writes no instrumentation for the verdict. **The gap is attribution:**
 `GuardrailLabels` is `{phase, action}` and carries no agent, namespace or
@@ -976,29 +1038,41 @@ answer.
 
 Two consequences:
 
-- **Per-agent attribution comes from the caller's token, not the route.**
-  Routes are per profile (§D1), so the route names the profile and not the
-  agent. The agent comes from `jwt.sub`, through the gateway's frontend
-  `metrics.attributes`: CEL expressions "evaluated per-request and added as
-  labels to all Prometheus metrics". The label set is bounded by the number of
-  agents, so it is safe for cardinality. `oap_agent_guardrail_*` is then a set
-  of **recording rules over gateway telemetry** rather than a counter OAP's own
-  code increments.
-- **That is a Phase 1 deliverable, not a detail.** A reviewer should read the
-  table below as the contract the recording rules must produce, and the first
-  validation item is that the `jwt.sub` label in fact reaches
-  `guardrail_checks`, whose own label struct is only `{phase, action}`. If it
-  does not, the dashboard loses its primary dimension.
-
+- **Per-agent attribution comes from the caller's token, not the route, and
+  not from `guardrail_checks`.** Routes are per profile (§D1), so the route
+  names the profile and not the agent. The agent is `jwt.sub`. The counter
+  `guardrail_checks` cannot carry it: its label struct, `GuardrailLabels`, is
+  `{phase, action}` (`telemetry/metrics.rs:72-75`). The request counter can.
+  `agentgateway_requests_total` has labels `status`, `reason` and `route`
+  (`HTTPLabels`, `metrics.rs:99-111`) and the fields a frontend
+  `metrics.attributes` policy adds. A policy on the Gateway adds one attribute,
+  `agent`, whose value is `jwt.sub` when it is a ServiceAccount subject and
+  `other` otherwise, so a human token never becomes a label value. The prefix
+  comes from `workloadIdentity.allowedSubjectPrefix`. A frontend policy applies
+  to every route of the Gateway, so the label exists on all request series and the
+  rules select the `llm-*` routes. From that counter, per agent:
+  `allowed` (status below 400), `blocked` (403, reason `Guardrail`) and
+  `error_blocked` (503, reason `Internal`). No collector change is needed.
+- **Mask, Audit and FailOpen are cluster-wide only.** Those requests continue
+  to the model and are ordinary 200 rows on the request counter. Their mix comes
+  from `guardrail_checks` (`oap_agent_guardrail_findings_total`,
+  `oap_agent_guardrail_failopen_total`), with no agent. Per-agent `redacted` and
+  `reported` wait on an upstream label (a per-agent label on `guardrail_checks`).
+  The replaced design exported an access log through the OTel collector and swapped
+  the collector image. That swap changes the traces and Langfuse pipeline for the
+  whole cluster, so it is not part of Phase 1.
+- **Nothing here carries content.** The metric label is the service account
+  subject. Prompt text, completions, bodies and the guard's assessments are never
+  a label or a log field, because the Bedrock trace returns unmasked values.
 | Metric | Labels | Meaning |
 |---|---|---|
-| `oap_agent_guardrail_requests_total` | `cluster`, `namespace`, `agent`, `direction`, `outcome` | every inspected request. `outcome` is `allowed` \| `blocked` \| `redacted` \| `reported` \| `error_blocked` \| `error_allowed` |
-| `oap_agent_guardrail_findings_total` | + `category`, `severity` | findings by normalized category, so "what are we actually catching" is answerable |
-| `oap_agent_guardrail_latency_seconds` | + `direction` | histogram of the inspection call. The number that decides whether this is affordable |
-| `oap_agent_guardrail_errors_total` | `cluster`, `loop` | backend call failures, separate from violations |
-| `oap_agent_guardrail_info` | `profile`, `profile_version`, `guardrail_version`, `failure_mode`, `backend`, `streaming` | always 1; join in PromQL. Makes a weakened profile or a buffered agent visible, and names the configuration a verdict came from |
-| `oap_agent_guardrail_config_skew` | `cluster` | replicas holding different `profile_version` / `guardrail_version`, so a mid-rollout disagreement is visible rather than reported |
-| `oap_agent_guardrail_last_success_timestamp_seconds` | `cluster` | liveness, so silence is distinguishable from health |
+| `oap_agent_guardrail_requests_total` | `cluster`, `hop`, `namespace`, `agent`, `profile`, `direction`, `outcome` | every inspected request (a request refused by the route's access rule is not one). `outcome` is `allowed` \| `blocked` \| `error_blocked` |
+| `oap_agent_guardrail_findings_total` | Phase 1: `cluster`, `hop`, `phase`, `action`. Design: + `category`, `severity` | Phase 1 counts the native Audit, Mask and Reject actions. The gateway does not expose categories or severities as bounded metadata, so those two labels stay **OPEN** until it does |
+| `oap_agent_guardrail_latency_seconds` | `cluster`, `hop`, `profile`, `direction` | histogram of the gateway's request duration on the `/llm` routes. It includes the model call, so it is an upper bound on the guard's own cost. The guard alone comes from the measured report in §7 |
+| `oap_agent_guardrail_errors_total` | `cluster`, `hop`, `loop` (`request_guard` in Phase 1) | `error_blocked`, separate from violations. Fail-open is cluster-wide in `oap_agent_guardrail_failopen_total` |
+| `oap_agent_guardrail_info` | `cluster`, `hop`, `profile`, `profile_version`, `failure_mode`, `backend`, `streaming` | always 1; join in PromQL. Makes a weakened profile or a buffered agent visible, and names the configuration a verdict came from |
+| `oap_agent_guardrail_failopen_total` | `cluster`, `hop` | requests let through unchecked by a profile that fails open. Cluster-wide, from `guardrail_checks` |
+| `oap_agent_guardrail_last_success_timestamp_seconds` | `cluster`, `hop` | liveness, so silence is distinguishable from health |
 
 **One label is reserved rather than used: `hop`.** Every series above is
 `hop="model"`. A tool-hop denial (§3.10) is the same question asked one hop
@@ -1020,7 +1094,24 @@ Three rules bind it, all inherited from evaluation's hard-won §4a:
 
 On the trace itself, a violation sets a Langfuse tag alongside the existing
 `langfuse.trace.tags` (`source:<chat|rca>`, agent name), so one trace shows the
-block in flight and the judge score afterwards.
+block in flight and the judge score afterwards. The agent image (`strands-agent-base`
+v1.8.0) sets it when a model call on a guarded route is refused. The tag names the
+outcome and the profile, never content:
+
+| Gateway answer on the guarded route | Tags added to that request's trace |
+|---|---|
+| 403 with the platform rejection message (a violation) | `guardrail:blocked`, `guardrail:profile:<profile>` |
+| 503 (the guard could not run, fail closed) | `guardrail:error` only. Never `guardrail:blocked` |
+| 403 `authorization failed` (no grant on the route), or any 403 without the rejection message | none, it is not a guardrail verdict |
+| any other status, or an agent without guardrails | none |
+
+The agent matches the rejection message from `GUARDRAIL_REJECT_MESSAGE`, so the tag depends on the agent knowing the exact text the gateway returns. The platform passes it. One registry value, the cluster-secret annotation `agent_guardrails_reject_message` with the chart default when it is absent, sets both agent-gateway `guardrails.rejectMessage` and oam-agent-components `global.guardrails.rejectMessage`. The agent component renders that value as `GUARDRAIL_REJECT_MESSAGE` on every agent whose guardrails resolve to on, including an absent block in a required namespace, so the gateway and its agents cannot disagree. Helm base64-encodes the text before it is substituted into the CUE, and CUE decodes it, so quotes, backslashes or a newline in the message cannot break the definition. With guardrails on, `GUARDRAIL_REJECT_MESSAGE` is a reserved `env` name like `LLM_GATEWAY_URL`: a developer value would stop violations from being tagged. When one turn has several refused calls, the tags are added together on the same trace.
+
+The profile is read from the route in `LLM_GATEWAY_URL` (`/llm/<profile>/v1`). The
+tags are added after the model call, inside the agent's trace span, so they sit on the
+same trace as `source:<chat|rca>`, the agent name and the scoped `agent:` tag, which
+stay. A cached agent tags only the turn that was refused. The rejection text, the
+prompt and the guard's findings are not copied into tags or span attributes.
 
 #### A decision records what decided it, not just what it decided
 
@@ -1038,11 +1129,12 @@ every non-`allowed` decision:
 | `profileVersion` | the catalog is a chart value, so it changes on an `agent-gateway` chart release |
 | `guardrailVersion` | Bedrock guardrails are **versioned objects**, and `ApplyGuardrail` takes `guardrailVersion` as a required path parameter. The platform can publish a new version without the chart changing at all |
 
-So a decision record is the verdict **plus** the findings **plus** that pair, and
-`oap_agent_guardrail_info` carries both as labels so a dashboard can say which
-configuration a block came from. Two consequences worth stating:
+So a decision record is the verdict **plus** the findings **plus** that pair. In
+Phase 1 `oap_agent_guardrail_info` carries `profile_version` as a label. The Bedrock
+`guardrailVersion` is not a label, because the proxy does not export it and the
+binder writes it into the policy after render. Two consequences worth stating:
 
-- **The pair belongs in the trace and in `info`, never in a per-request counter
+- **A version belongs in the trace and in `info`, never in a per-request counter
   label.** A version is low-cardinality on `info`; on
   `oap_agent_guardrail_requests_total` it would multiply every series on each
   release.
@@ -1050,9 +1142,8 @@ configuration a block came from. Two consequences worth stating:
   guardrail-version publish, two gateway replicas hold different configuration, so
   two identical prompts can get different verdicts and **both be right**. A test
   asserting the replicas agree would hide that; the useful assertion is that the
-  record names the version explaining the difference. The same reasoning #104
-  applied to data age applies here, so the skew is a metric rather than something
-  inferred from a confused report.
+  record names the version explaining the difference. Phase 1 has no skew metric
+  or alert: the version series it would need is not available from the proxy.
 
 Alerts follow #104's rule that the platform pages on the **pipeline**, not on
 agent quality: a rising block rate is a product signal for the owning team, while
@@ -1306,45 +1397,73 @@ existing three-layer split is worth protecting.
 ## 4. Architecture
 
 ### Where the hop sits
-
+This is what Phase 1 built, with guardrails on for the agent.
 ```mermaid
 flowchart LR
     classDef dev fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
     classDef plat fill:#fef3c7,stroke:#d97706,color:#78350f
     classDef aws fill:#dcfce7,stroke:#16a34a,color:#14532d
-
-    A["agent Rollout<br/>(agent namespace)"]:::dev
-    AG["agentgateway<br/>AI route + promptGuard<br/>★ CONFIG ONLY"]:::plat
-    CAT["profile catalog<br/>(chart values)<br/>★ NEW"]:::plat
+    subgraph AGNS["agent namespace"]
+        A["agent Rollout<br/>LLM_GATEWAY_URL = /llm/PROFILE/v1<br/>LLM_GATEWAY_AUTH_MODE = workload-token"]:::dev
+        TK["projected ServiceAccount token<br/>audience agentgateway<br/>/var/run/secrets/agentgateway"]:::dev
+    end
+    subgraph GW["agent-gateway chart"]
+        PX["agentgateway proxy<br/>Pod Identity role:<br/>bedrock:ApplyGuardrail"]:::plat
+        RT["HTTPRoute per profile<br/>/llm/observe, /llm/standard, /llm/strict<br/>+ access policy"]:::plat
+        PG["AgentgatewayPolicy per profile<br/>promptGuard.request<br/>bedrockGuardrails, FailClosed"]:::plat
+        AT["AgentgatewayPolicy<br/>agent attribute from jwt.sub"]:::plat
+        BJ["binder PostSync Job<br/>+ repair CronJob"]:::plat
+    end
+    subgraph XP["crossplane-agentcore chart"]
+        PB["provider-aws-bedrock v2.9.0<br/>own ServiceAccount + Pod Identity role<br/>(cluster-tag scoped)"]:::plat
+        GO["Guardrail + GuardrailVersion<br/>per profile, cluster-tagged"]:::plat
+    end
     BF["Bifrost /v1"]:::plat
     BR["Amazon Bedrock<br/>models"]:::aws
     GR["Bedrock Guardrails<br/>ApplyGuardrail"]:::aws
-    AMP["AMP → AMG dashboard"]:::aws
+    AMP["AMP, control-plane cluster<br/>RuleGroupNamespace:<br/>oap_agent_guardrail_* recording rules + alerts"]:::aws
+    AMG["AMG<br/>Agent Guardrails dashboard"]:::aws
     LF["Langfuse<br/>traces + scores"]:::plat
-
-    A -- "1. model call" --> AG
-    CAT -- "renders route + policy" --> AG
-    AG -- "2. ApplyGuardrail<br/>source=INPUT" --> GR
-    GR -- "3. BLOCKED / ANONYMIZED" --> AG
-    AG -- "4. forward if allowed<br/>ai backend, host=Bifrost" --> BF
+    TK -. "mounted read-only" .-> A
+    A -- "1. model call<br/>bearer = the token" --> PX
+    RT -. "route" .-> PX
+    PG -. "guard" .-> PX
+    AT -. "agent label" .-> PX
+    PB -- "reconciles" --> GO
+    PB -- "creates and versions" --> GR
+    GO -- "guardrail ID + version<br/>from status" --> BJ
+    BJ -- "writes the whole<br/>promptGuard.request item" --> PG
+    PX -- "2. ApplyGuardrail<br/>source=INPUT" --> GR
+    GR -- "3. BLOCKED / ANONYMIZED" --> PX
+    PX -- "4. forward if allowed<br/>ai backend, host=Bifrost" --> BF
     BF --> BR
-    AG -- "guardrail_checks" --> AMP
+    PX -- "agentgateway_requests_total (per agent)<br/>guardrail_checks (cluster-wide)" --> AMP
+    AMP -- "recorded series" --> AMG
     A -- "OTLP traces" --> LF
-    A -. "BYPASS: llmGatewayUrl still<br/>reaches Bifrost directly — §D7" .-> BF
-
-    linkStyle 8 stroke:#dc2626,stroke-width:2px,color:#b91c1c
+    A -. "BYPASS: an agent with guardrails off,<br/>or a direct socket, still reaches Bifrost — §D7" .-> BF
+    linkStyle 16 stroke:#dc2626,stroke-width:2px,color:#b91c1c
 ```
-
 Blue is the agent's own namespace, amber is in-cluster platform, green is AWS.
-**Only the profile catalog is new, and the gateway box is configuration rather
-than a component** — that is the whole content of D1's reversal, and it is the
-one thing this picture is for. Revision 3 had an extra amber box here, an
-OAP-owned proxy, and review was right that it did not need to exist.
+**No new component runs on the request path, and the gateway boxes are
+configuration**. That is the content of D1's reversal. Revision 3 had an
+OAP-owned proxy here, and review was right that it did not need to exist.
+What Phase 1 added around the path:
+- The `agent` component points `LLM_GATEWAY_URL` at the profile's route, mounts the
+  projected token and sets `LLM_GATEWAY_AUTH_MODE`. With guardrails on it rejects
+  an `env` entry of any of the three names (§D7, change 1).
+- `provider-aws-bedrock` manages the `Guardrail` and `GuardrailVersion` objects with
+  its own role, separate from the AgentCore provider (§D3).
+- The binder copies each guardrail ID and version into the profile's whole guard
+  item, because Bedrock generates the ID (§D3, *The guardrail binder*).
+- Per-agent outcomes come from `agentgateway_requests_total` on the `llm-*` routes,
+  labelled with the agent. `guardrail_checks` carries only the cluster-wide mix
+  (§D8, §9 OPEN-2). AMP holds the recording rules and alerts. The dashboard reads
+  the recorded series.
 
-The red dashed edge is the design's own stated weakness (§2.4, §D7). It matters
-more than it did: with the guard on the gateway, an agent that keeps today's
-`llmGatewayUrl` is not partially guarded, it is unguarded.
-
+The red dashed edge is the design's own stated weakness (§2.4, §D7). A guarded
+agent can no longer declare its way off the route, but an agent with guardrails
+off, or a compromised image opening a socket, still reaches Bifrost until the
+egress policy or mandatory virtual keys land (Phase 2).
 ### One request, in order
 
 ```mermaid
@@ -1443,8 +1562,10 @@ first.
 |---|---|
 | Application developer | `guardrails.enabled`, and which profile, at or above the namespace minimum |
 | Platform engineer | the profile catalog, the profile order and namespace minimums, the route grants, the guard type, the Bedrock guardrail objects |
-| KubeVela | checking the profile at admission, and pointing `LLM_GATEWAY_URL` at the profile's route |
-| agentgateway | matching the route, running the guard, deciding, forwarding, emitting `guardrail_checks` |
+| KubeVela | checking the profile at admission, pointing `LLM_GATEWAY_URL` at the profile's route, and rejecting an `env` override of it |
+| agentgateway | matching the route, running the guard, deciding, forwarding, emitting `guardrail_checks` and the per-agent request counter |
+| provider-aws-bedrock | creating and versioning the `Guardrail` objects, with its own role |
+| Guardrail binder | writing each profile's guard item, with the real guardrail ID and version, into its policy |
 | grafana-operator | importing the dashboard |
 
 ---
@@ -1483,7 +1604,7 @@ response is an **error, not a clean result**.
 | Concern | Control |
 |---|---|
 | The gateway sees every prompt | It already terminates agent traffic, so this adds no component with prompt visibility. It must not log the guard's response body (§D3), and the assessment goes only to the trace store that already holds prompts |
-| Guardrail API credential | One `bedrock:ApplyGuardrail` permission on the **`agentgateway` ServiceAccount** via Pod Identity, reached through `policies.backendAuth.aws`. Verbatim: "you only need the `bedrock:ApplyGuardrail` permission". Scope it to the catalog's guardrail ARNs (§D3, open question 14) |
+| Guardrail API credential | One `bedrock:ApplyGuardrail` permission on the **`agentgateway` ServiceAccount** via Pod Identity, reached through `policies.auth.aws`. Verbatim: "you only need the `bedrock:ApplyGuardrail` permission". Scoped to `guardrail/*` in the account and Region with a cluster tag condition, because the catalog's ARNs contain a generated ID (§D3, §9 GAP-2). The provider role that creates the guardrails is limited by the same tag (§D3) |
 | The response carries unmasked PII | Bedrock's trace "returns the unmasked values", and the guard must read the assessments to tell masking from blocking. So the gateway's access-log and metric configuration must exclude the guard response body — a configuration assertion now, not OAP code (§D3) |
 | A developer weakening the control | A profile below the namespace minimum is rejected at admission, and a weaker route admits only granted agents (§D1, §D2). Both the minimums and the grants are reviewed chart edits, and the dashboard shows each agent's profile from its route |
 | A guardrail that silently stops working | `failureMode: FailClosed` on every guard, so a broken guard refuses rather than passes. `error_blocked` is derived separately from `blocked` (§D8), and staleness has its own alert |
@@ -1496,16 +1617,16 @@ response is an **error, not a clean result**.
 
 An agent does not send one prompt. On every model call it sends the system
 prompt, the whole conversation so far, and every tool result. The guard's
-`scope` (v1.6.0+, request guards) decides which of those are checked:
+`scope` (v1.6.0+, request guards; a `webhook` guard ignores it and always checks `SystemPrompt` and `Messages`) decides which of those are checked:
 
 | `scope` value | What it covers | Default |
 |---|---|---|
-| `SystemPrompt` | the system/developer prompt | on |
-| `Messages` | user and assistant messages, including plaintext reasoning | on |
-| `ToolOutput` | tool call results — the main indirect-injection path | on |
+| `SystemPrompt` | the system/developer prompt | on (both versions) |
+| `Messages` | user and assistant messages, including plaintext reasoning | on (both versions) |
+| `ToolOutput` | tool call results — the main indirect-injection path | on from v1.7.0, off at v1.6.0 |
 | `ToolInput` | tool call arguments produced by the model | off |
 
-With the default, a conversation is re-checked in full on every turn, so cost
+With the v1.7.0 default, a conversation is re-checked in full on every turn, so cost
 grows with the **square** of the number of turns, not linearly. The design sets
 `scope` explicitly on every guard:
 
@@ -1531,12 +1652,26 @@ The limit that binds is not the 100 `ApplyGuardrail` requests per second. It is
 | Sensitive information (PII) | 500 | 1,000 |
 | Word filters | 500 | 1,000 |
 
+The Classic tier has lower limits for denied topics: **50 text units per
+second** against 200 on Standard in `us-west-2`. Content filters get 200 on both
+(AWS General Reference, Amazon Bedrock quotas). The 50 figure applies only to a
+guardrail created with the Classic tier. The chart defaults to Standard with a
+cross-Region guardrail profile and uses Classic only where cross-Region routing is
+not allowed (§9, OPEN-9). Standard also uses cross-Region inference, and AWS
+describes its prompt-attack detection as more robust. The higher denied-topic
+quota is documented for the Regions in the quota table, so check the Region you
+run in. The chart derives the profile ID from the Region (`us.guardrail.v1:0` for
+the four US Regions) and fails at render in any other Region until
+`guardrails.crossRegion.profileId` is set or the tier is `CLASSIC`. The `Guardrail`
+object carries the profile as an ARN, because provider-aws-bedrock rejects the plain ID
+(the Bedrock API accepts either).
 So a profile with content filters is capped at **200 text units per second**
 for the whole account in that Region. A 20,000-character multi-turn request is
 20 text units, which means roughly **10 guarded model calls per second across
 every cluster** in the account. All the quotas are adjustable, but the default
-is the ceiling Phase 1 meets first, and a two-cluster run is in the validation
-plan for exactly that reason.
+is the ceiling Phase 1 meets first. A two-cluster run would show it, but it
+throttles every Guardrails user in that account and Region, so it is not run in a
+shared account (§7).
 
 ---
 
@@ -1544,11 +1679,26 @@ plan for exactly that reason.
 
 | Phase | Delivers |
 |---|---|
-| **0** | **A separate PR: upgrade agentgateway** from `v1.4.1` to ≥ `v1.6.0` (`v1.7.0` recommended), both `agentgateway-crds` and `agentgateway` in `gitops/addons/registry/gateway.yaml`. Every agent and MCP call goes through the gateway, so it runs the identity and delegation live tests (`scripts/test-identity-matrix.sh`) and re-verifies the **chart** surface OAP depends on, not just the release tag (§3.10). Nothing guardrail-specific ships in it |
-| **1** | **No new component.** In the `agent-gateway` chart: an `ai` backend pointed at Bifrost, one HTTPRoute per profile with its `jwt.sub` gate and grants, and an `AgentgatewayPolicy` with `backend.ai.promptGuard` rendered from the profile catalog, every guard with `failureMode: FailClosed` and an explicit `scope`. Plus `provider-aws-bedrock` ≥ v2.9.0 and the `Guardrail` / `GuardrailVersion` resources, `bedrock:ApplyGuardrail` on the gateway's ServiceAccount, the `guardrails` block on `agent` with its admission checks fed from `oam-agent-components` values, `LLM_GATEWAY_URL` pointed at the profile route (§D7, change 1), **request guards only**, `oap_agent_guardrail_*` as recording rules over `guardrail_checks` with a `jwt.sub` label (§D8), the dashboard, the alerts — fail-closed refusals, and FailOpen for a deliberate setting (§D4) — and a measured latency, cost and quota report on real hub traffic |
+| **0** | **Prerequisite, a separate PR that lands before Phase 1** (branch `feat/agentgateway-v1.7.0`): it upgrades agentgateway from `v1.4.1` to ≥ `v1.6.0` (`v1.7.0` recommended), both `agentgateway-crds` and `agentgateway` in `gitops/addons/registry/gateway.yaml`. Every agent and MCP call goes through the gateway, so it runs the identity and delegation live tests (`tests/live` with `-m identity` and `-m delegation`) and re-verifies the **chart** surface OAP depends on, not just the release tag (§3.10). Nothing guardrail-specific ships in it |
+| **1** | **No new component.** In the `agent-gateway` chart: an `ai` backend pointed at Bifrost, one HTTPRoute per profile with its `jwt.sub` gate and grants, and an `AgentgatewayPolicy` with `backend.ai.promptGuard` rendered from the profile catalog, every guard with `failureMode: FailClosed` and an explicit `scope`. Plus `provider-aws-bedrock` ≥ v2.9.0 and the `Guardrail` / `GuardrailVersion` resources, `bedrock:ApplyGuardrail` on the gateway's ServiceAccount, the `guardrails` block on `agent` with its admission checks fed from `oam-agent-components` values, `LLM_GATEWAY_URL` pointed at the profile route (§D7, change 1), **request guards only**, `oap_agent_guardrail_*` as recording rules over the proxy's request counter and guard counter (§D8), the dashboard, the alerts — fail-closed refusals, and FailOpen for a deliberate setting (§D4) — and a measured latency, cost and quota report on real hub traffic. **Status: implemented, live-tested and off by default.** What was built is listed after this table. The decisions taken are in §9 and the results in §7 |
 | **2** | Response guards, with `promptGuard.streaming` and the no-masking-on-streams constraint (§D5). The rest of the bypass chain in §D7: a default-deny egress NetworkPolicy, and per-workload virtual keys then `is_vk_mandatory: true`. Upstream: a distinct `FailClosed` value in `guardrail_checks` (§D8) |
 | **3** | The Dogwood offline experiment (§D6): generate the schema from real MCP manifests, write three policies, convert recorded traffic to the replay format, and report what the language expressed. Decides whether a policy engine is worth scoping at all. It also settles §3.10's two prerequisites, because both are cheap to answer offline and expensive to discover later: whether a **platform-controlled correlation key** can be minted per agent conversation and carried to the tool hop, and whether the argument names a policy would constrain actually appear in OAP's `tools/list` payloads |
 | Later | A second backend behind the boundary (Bifrost Enterprise for licensed customers, Azure Content Safety, Model Armor); per-team profiles; human review of blocked requests |
+
+### What Phase 1 built
+
+| Area | Delivered |
+|---|---|
+| Gateway route | In `agent-gateway`: the `llm` AI backend (a `custom` provider with `Completions`, aimed at Bifrost by host and port), one `HTTPRoute` per profile bound to the Gateway's in-cluster hostname, an access policy per route (`observe` needs a grant, `standard` and `strict` admit any agent), and one `promptGuard` policy per profile with `failureMode: FailClosed` and an explicit `scope` |
+| Token on model calls | The `agent` component mounts the projected `agentgateway` ServiceAccount token and sets `LLM_GATEWAY_AUTH_MODE=workload-token` whenever guardrails are on. Image `strands-agent-base` v1.8.0 sends it as the bearer on every model call and re-reads the file on rotation. Without it the route answers 401. The chart default stays v1.7.0 until a follow-up pull request bumps it to the published v1.8.0 image, so until then set a v1.8.0 image per cluster. The token also reaches Bifrost because `credentialPassthrough` is on (accepted, D-1) |
+| Guardrail objects | In `crossplane-agentcore`: `provider-aws-bedrock` v2.9.0 with its own ServiceAccount, `DeploymentRuntimeConfig` and Pod Identity role (writes limited to guardrails tagged for the cluster, one unconditioned read statement), and a `Guardrail` and `GuardrailVersion` per profile on the Standard tier with the cross-Region profile as an ARN |
+| Gateway IAM | A Pod Identity role for the proxy ServiceAccount with `bedrock:ApplyGuardrail` on cluster-tagged guardrails and on the cross-Region guardrail profile |
+| Binder | A PostSync Job and a repair CronJob in `agent-gateway`. They write each profile's whole guard item (from chart values, through the binder ConfigMap, plus the real guardrail ID and version) into its policy. Argo CD ignores `promptGuard.request` as a whole, so a Git change to a guard applies within one sync (D-6) |
+| Admission | CUE checks on the `guardrails` block: the profile must be in the catalog, it cannot be lower than the namespace minimum, and `enabled: false` is rejected in a required namespace. An absent block there means on at the minimum. With guardrails on, an `env` entry named `LLM_GATEWAY_URL`, `LLM_GATEWAY_AUTH_MODE`, `WORKLOAD_TOKEN_PATH` or `GUARDRAIL_REJECT_MESSAGE` is rejected |
+| Metrics and rules | An `AgentgatewayPolicy` adds the `agent` attribute to `agentgateway_requests_total`. Recording rules build `oap_agent_guardrail_*`. One rule source feeds two renders: a `PrometheusRule` for clusters with a rule-evaluating Prometheus, and a `RuleGroupNamespace` that loads the same groups into Amazon Managed Prometheus on the control-plane cluster (D-2). The proxy pods are scraped once (D-5) |
+| Alerts and dashboard | `GuardrailFailClosedRefusals`, `GuardrailFailOpenFired` and `GuardrailDataStale`, and the Agent Guardrails dashboard, imported into Amazon Managed Grafana with no manual step |
+| Violation trace tag | `strands-agent-base` v1.8.0 adds `guardrail:blocked` and `guardrail:profile:<profile>` to the Langfuse trace of a model call refused with the platform rejection message (HTTP 403), and `guardrail:error` for an HTTP 503 from a guarded route (D8). It runs only for agents with `LLM_GATEWAY_AUTH_MODE=workload-token`. Unit tests read the exported spans. A live run saw the tags on a stored trace, but its raw evidence (trace JSON, pod image ID) was not saved, so that live result is not yet independently verifiable. A 503 passed through from upstream is also tagged `guardrail:error` |
+| Flag | `agent_guardrails` in `enabled-addons.yaml`, off in every overlay. The registry derives `guardrails.enabled` for the three charts from it |
 
 Phase 1 ships **off by default** in every overlay, as `agent_evaluation: false`
 does today. With D1's reversal there is no image to publish, so the flag gates
@@ -1559,8 +1709,65 @@ objects at all.
 
 ## 7. Validation plan
 
-Nothing here is implemented, so this is what Phase 1 must prove rather than what
-has been shown.
+Phase 1 passed offline checks (chart renders, CUE renders, unit tests, `promtool`
+rule tests) and then three live passes on a hub and one spoke (EKS 1.37, agentgateway
+v1.7.0, Bifrost v1.5.0, Amazon Bedrock Guardrails on the Standard tier, `us-west-2`).
+The results come first, then the checklist the run was built from. The checklist
+boxes are not ticked one by one. The table is the record.
+
+### Live results
+
+Rows are numbered R01 to R29. A pass means the behaviour was observed on a cluster.
+Partial, accepted and not-run rows are not counted as passes.
+
+| Result | Count | Rows |
+|---|---|---|
+| Pass | 24 | R01 to R12, R14, R15, R18 to R26, R29 |
+| Pass in part | 1 | R27 |
+| Differs from design, accepted | 1 | R28 |
+| Not run | 3 | R13, R16, R17 |
+| Fail | 0 | |
+
+| Row | What it checks | Outcome |
+|---|---|---|
+| R01 | `guardrails` absent or off renders no `/llm` route and no auth mode. On renders `/llm/standard/v1` and `workload-token` | Pass |
+| R02 | Admission rejects a profile not in the catalog and lists the valid ones | Pass |
+| R03 | `standard` in a namespace with minimum `strict` is rejected | Pass |
+| R04 | An explicit `enabled: false` is rejected in a required namespace. An absent block is accepted and routes to the namespace minimum | Pass |
+| R05 | An injection prompt and a denied topic return 403, and Bifrost records no call | Pass. Read from Bifrost's request log API, because v1.5.0 writes no completion lines to its pod log (D-4) |
+| R06 | `agentgateway_requests_total` carries `agent`, and `oap_agent_guardrail_requests_total` carries agent, namespace and profile | Pass after D-2 and D-5 were fixed. Recorded counts equal the calls made |
+| R07 | `observe` without a grant gets 403, a granted agent gets 200 | Pass |
+| R08 | Any agent gets 200 on `standard` and `strict`, no token gets 401, another Host header gets 404 | Pass |
+| R09 | PII is masked before the model sees it | Pass (after rewording the test prompt, D-3). `strict` also blocks keys, password and card number |
+| R10 | A clean prompt reaches Bifrost byte-identical | Pass (hash of the sent prompt equals the stored content) |
+| R11 | An argument `Deny` rule on `authPolicy` does not enforce (§3.10) | Pass: the call succeeded |
+| R12 | The same rule under `Allow` refuses the call | Pass |
+| R13 | Caller identity reaches an ExtMCP processor as data | Not run: needs a stub ExtMCP server that is not in the repository |
+| R14 | With the guard unreachable the request is refused, Bifrost records no call, and `error_blocked` moves, not `blocked` | Pass: 503 reason `Internal`, `error_blocked` and the error counter both 2 in AMP |
+| R15 | A `FailOpen` guard forwards the request and fires `GuardrailFailOpenFired` | Pass: 200 on both calls, alert value 1 from the first fail-open sample, resolved after the scratch routes were deleted |
+| R16, R17 | Throttle and two-cluster quota runs | Not run, by decision (answer 11). A capped check ran instead, see R19 and R20 below |
+| R18 | Deleting the gateway proxy does not let a call reach the model unguarded through the gateway | Pass: 45 of 45 calls 200 on a graceful delete, 59 of 60 with a one-second grace period (one client timeout). Bifrost stays reachable from the agent pod directly until Phase 2 (D7) |
+| R19 | Added latency | Pass, measured: gateway plus guard add 0.455 s p50 and 0.883 s p99 over 50 calls per path. Bedrock guard latency averaged 390 to 415 ms |
+| R20 | Text units per call | Pass, measured: 2 plus 2 text units per call on the shipped scope (about $0.0005), 2.4 plus 2.4 with a system prompt (about $0.0006) |
+| R21 | The dashboard appears in AMG with no manual import and shows data | Pass: 8 query panels return data, one panel is text |
+| R22 | No `PrometheusRule` or `GrafanaDashboard` without their APIs | Pass: the chart renders without them |
+| R23 | `/llm/*` is not reachable from the public host | Pass: 404 for no token, a valid ServiceAccount token and a garbage token, while `/mcp/...` on the same host returns 401. In-cluster the same route answers 200, 401 and 403 as designed |
+| R24 | Identity suite, including user-token rows | Pass on hub and spoke: 13 passed, 1 skipped by design |
+| R25 | Delegation suite | Pass on hub and spoke: 23 passed, 1 skipped (unit-test only) |
+| R26 | After syncs, each `llm-<profile>-guard` policy holds a real ID and version 1, and the Argo CD applications are Synced and Healthy | Pass: all six policies on both clusters, all 87 hub applications healthy |
+| R27 | The IAM scoping holds | Partial. Shown: CloudTrail `CreateGuardrail` and a real `UpdateGuardrail` by the provider roles, and policy simulation that an untagged or other-cluster guardrail is denied for update, delete and version creation. Not shown: `ApplyGuardrail` in CloudTrail, because it is a data event and the account's only trail records management events. CloudWatch per-guardrail invocation counts and a gateway-role simulation stand in |
+| R28 | The agent token does not reach Bifrost | Differs from design, accepted (D-1) |
+| R29 | `Guardrail` and `GuardrailVersion` are Synced and Ready through the shared `default` ProviderConfig | Pass: three of each per cluster, six guardrails READY on the Standard tier |
+
+Quota check run in place of R16 and R17, capped at 25 percent of the quotas: both clusters
+called at once for 30 seconds, 25 calls each, all 200. The peak was 0.65 requests and 1.3
+text units per second, under 1 percent of the Standard tier quotas (100 requests and 200
+text units per second). CloudWatch showed no throttles, client errors or server errors in
+any pass.
+
+Regression after the main-branch merge: the in-cluster route, the identity and delegation
+suites, the guarded-call rows and a plain Argo CD sync that left every policy's ID,
+version and scope unchanged (D-6) all passed again on both clusters.
 
 **Correctness**
 
@@ -1572,10 +1779,14 @@ has been shown.
       named in the message
 - [ ] A known-injection prompt is blocked, the agent receives the profile's
       `response.message`, and **Bifrost records no call**
-- [ ] `guardrail_checks` carries the caller's `jwt.sub` from the frontend
-      `metrics.attributes` label (§D8, open question 13). This is the first
-      thing to test, because a failure here changes the dashboard design rather
-      than a label
+- [ ] `agentgateway_requests_total` carries the `agent` label for a real call, and
+      `oap_agent_guardrail_requests_total` carries the calling agent and the
+      profile (§D8, §9 OPEN-2). This is the first thing to test, because a
+      failure here changes the dashboard design rather than a label
+- [ ] The agent's token reaches Bifrost or does not. It does reach it, because
+      `credentialPassthrough` is on. Accepted (§9, OPEN-1, D-1)
+- [ ] A `Guardrail` and a `GuardrailVersion` both reach `Synced` and `Ready`
+      through the `default` ProviderConfig on the v2.7.0 family (§D3)
 - [ ] **An agent without a grant gets 403 on the `observe` route**, a granted
       agent gets 200, and any agent gets 200 on `standard` and `strict` (§D1)
 - [ ] A prompt with PII under a `redact` profile reaches the model **masked**,
@@ -1602,13 +1813,15 @@ anything**
 **Failure behaviour**
 
 - [ ] **With the guardrail API unreachable, the request is refused** and
-      Bifrost records no call. Record the status code the agent actually
-      receives, because `error_blocked` is derived from it (§D8)
+      Bifrost records no call. Record the status code and error reason the agent actually
+      receives, because `error_blocked` is derived from them (§D8). The v1.7.0
+      source says 503 with reason `Internal`
 - [ ] That refusal is **not** counted as a content block: `error_blocked`
       moves and `blocked` does not
 - [ ] A guard deliberately set to `failureMode: FailOpen` forwards the request,
       increments `guardrail_checks{action="FailOpen"}`, and fires the FailOpen
-      alert in a fault-injection test
+      alert in a fault-injection test (severity info if the profile is listed in
+      `guardrails.alerts.deliberateFailOpen`, warning otherwise)
 - [ ] A throttled call is retried within the gateway's budget before the
       fail-closed refusal
 - [ ] Killing the **gateway** does not silently un-guard an agent: measure what the
@@ -1621,10 +1834,11 @@ anything**
 - [ ] **Text units per model call on a real multi-turn agent**, over a full
       conversation, for the default `scope` and for `[Messages, ToolOutput]`,
       priced against the $0.15/$0.10 per-text-unit rates (§5)
-- [ ] **A two-cluster run in one account and Region**, driving both clusters at
-      once until the text-units-per-second quota throttles. Show the throttle is
-      shared, that the retry budget absorbs bursts, and what share of requests
-      is refused under `FailClosed` once it cannot (§5)
+- [ ] **Optional, not in the default run: a two-cluster run in one account and
+      Region**, driving both clusters at once until the text-units-per-second
+      quota throttles. It throttles every Guardrails user in that account and
+      Region, so it needs the maintainer's approval and a named account and
+      window, and it is not run in a shared account (§5)
 - [ ] The dashboard appears in AMG with no manual import, and a newly guarded
       agent appears on the next scrape
 - [ ] The `PrometheusRule` is absent, and the chart still renders, on a cluster
@@ -1645,21 +1859,31 @@ anything**
    all?**~~ **Answered in review, and neither.** @shapirov103 showed that
    agentgateway's native `promptGuard` does this, so there is no OAP-owned hop
    to justify and no Bifrost build to own.
-3. **Which profiles ship, and what does each mean?** `strict` / `standard` /
-   `observe` is a guess. The denied-topic definitions in particular are
-   product-specific and may not have a sensible platform default at all.
+3. ~~**Which profiles ship, and what does each mean?**~~ **Answered by the design
+   maintainer's recommendation (answer 9), open to @shapirov103 overruling it.**
+   `observe` stays as is. `standard` keeps content filters and prompt attack at
+   MEDIUM, drops `NAME` and `ADDRESS` anonymization (it breaks ordinary support
+   conversations) and ships no denied topics, which are product-specific and carry
+   their own text-unit quota and cost. `strict` keeps its settings but blocks
+   `AWS_ACCESS_KEY`, `AWS_SECRET_KEY`, `PASSWORD` and `CREDIT_DEBIT_CARD_NUMBER`
+   instead of anonymizing them, and keeps one example denied topic as the
+   validation fixture, labelled as an example (§9, OPEN-6).
 4. **Do OAP's Langfuse observations carry tool-call arguments and timestamps**
    in a form convertible to `dogwood replay`'s trace format? This gates Phase 3
    and is #146's own first unknown.
 5. **Is Bedrock Guardrails entitled and reachable** in the accounts OAP deploys
    into, and is the Standard tier (which requires cross-Region inference)
-   acceptable where denied-topic throughput matters?
+   acceptable where denied-topic throughput matters? **Answered by the design
+   maintainer (answer 10): Standard with a cross-Region guardrail profile is the
+   default, and Classic is used only where cross-Region routing is not allowed
+   (§9, OPEN-9). Entitlement per account stays OPEN.**
 6. ~~**Does the platform ever mandate guardrails?**~~ **Answered in review:
    yes, per namespace.** @shapirov103's suggestion is adopted: the platform
    lists required namespaces and their minimum profile in
    `oam-agent-components` values, CUE rejects `enabled: false` and a weaker
    profile there, and the developer field stays for choosing a stricter
-   profile (§D2). Which namespaces to list is still a governance call per
+   profile (§D2). Answer 6 corrects one detail: an absent block there means on at
+   the minimum profile, and only an explicit `enabled: false` is rejected. Which namespaces to list is still a governance call per
    environment.
 7. ~~**Who owns the tool-call content gap?**~~ **Answered by #152.** This hop
    checks tool results and arguments only as text inside a model call (§D7);
@@ -1707,15 +1931,146 @@ anything**
     One residue is open and is now in §D8: a fail-closed error has no
     `guardrail_checks` value of its own, so `error_blocked` must be derived
     until upstream adds one.
-13. **Can `guardrail_checks` be attributed to a single agent?** Routes are per
-    profile, so the route does not name the agent. §D8 takes the agent from
-    `jwt.sub` through the frontend `metrics.attributes` CEL labels, documented
-    as added "to all Prometheus metrics". Whether that includes
-    `guardrail_checks`, whose own label struct is only `{phase, action}`, is the
-    first Phase 1 validation item. If it does not, the dashboard loses its
-    primary dimension.
-14. **Does the gateway's AWS identity gaining `bedrock:ApplyGuardrail` need its
-    own review?** The permission lands on the `agentgateway` ServiceAccount,
-    which already terminates agent and MCP
-    traffic. Scoped to the catalog's guardrail ARNs it is narrow, but it is a new
-    class of permission on a component that previously held none for Bedrock.
+13. ~~**Can `guardrail_checks` be attributed to a single agent?**~~ **Answered:
+    no, at v1.7.0.** The counter's label struct, `GuardrailLabels`, is
+    `{phase, action}`. Phase 1 takes per-agent allowed, blocked and
+    `error_blocked` from `agentgateway_requests_total` with an `agent` label
+    (§D8, §9 OPEN-2). Whether the label appears on a real request is a §7 item.
+14. ~~**Does the gateway's AWS identity gaining `bedrock:ApplyGuardrail` need its
+    own review?**~~ **Scoping answered (§9, GAP-2):** `guardrail/*` in the
+    account and Region, limited by the cluster tag, plus the cross-Region
+    guardrail profile. The permission lands on the `agentgateway` ServiceAccount,
+    which already terminates agent and MCP traffic. It is still a new class of
+    permission on a component that held none for Bedrock, and the pull request
+    reviewer decides whether that needs a separate security review.
+
+---
+## 9. Decisions taken in Phase 1
+
+Phase 1 had open items that no reviewer had answered. Each default below was taken so
+the work could proceed, and each can be reversed. A decision here does not close the
+matching question in §8 unless §8 says so.
+
+| ID | Decision | Why |
+|---|---|---|
+| OPEN-1 (answer 1) | The `agent` component mounts the projected `agentgateway` token whenever `guardrails.enabled`, and sends it as the bearer on model calls only when `LLM_GATEWAY_AUTH_MODE=workload-token` is set (rendered by the same condition). The `gateway-identity` trait is not required. Image `v1.8.0` of `strands-agent-base` sends it and re-reads the file on rotation | CUE cannot see traits. An agent that has the trait but guardrails off keeps today's request headers, so the image keys on the env var and not on `WORKLOAD_TOKEN_PATH`. Bifrost does not enforce auth on inference today, so the token reaching it is ignored there. The volume matches the `gateway-identity` trait, and a test pins the two together. Differs from design, accepted: driven by `credentialPassthrough.enabled: true` in the agent-gateway chart (see the comment above `credentialPassthrough` in `values.yaml`); Bifrost runs `is_vk_mandatory: false`. Revisit when Bifrost sets `is_vk_mandatory: true` (Phase 2 bypass chain): the `/llm` routes must then stop forwarding the agent token and send the per-workload virtual key. `agentImage` stays at v1.7.0 until the public v1.8.0 image is published from main and a follow-up pull request bumps the default. Until then guarded agents need a v1.8.0 image set per cluster (or on the agent), or model calls get 401 |
+| OPEN-2 (answer 2) | Per-agent outcomes come from `agentgateway_requests_total` on the `llm-*` routes. A frontend `AgentgatewayPolicy` on the Gateway adds an `agent` attribute from `jwt.sub` (ServiceAccount subjects only, otherwise `other`). Recording rules (§D8) build the `oap_agent_guardrail_*` family. The cluster-wide Mask, Audit and FailOpen mix stays on `guardrail_checks` | `GuardrailLabels` is `{phase, action}`, and `HTTPLabels` carries `status`, `reason`, `route` and the custom fields. No collector swap is needed, and the ADOT to contrib swap would change the traces and Langfuse pipeline for the whole cluster. Per-agent `redacted` and `reported` wait on an upstream label, filed beside the `FailClosed` metric action ask. The attribute reaches the counter by reading `telemetry/log.rs:1515-1532`, and a live check confirms it |
+| OPEN-3 | One branch with ordered groups A (platform), B (agent component and image), C (observability and docs), D (live tests) | The groups are separate commit runs, so they can be split into pull requests later |
+| OPEN-4 (answer 3) | `provider-aws-bedrock` pinned at v2.9.0, its ServiceAccount, `DeploymentRuntimeConfig`, Pod Identity role, and the `Guardrail` and `GuardrailVersion` objects live in `crossplane-agentcore`. The profile contents (detectors) are in that chart's values. The profile routing (name, order, action, scope, failureMode) is in `agent-gateway` values. A test pins that both name the same profiles in the same order | Overrides §6's "objects in `agent-gateway`". The provider and the objects it reconciles stay together. Only the `default` ProviderConfig is shared with the AgentCore provider. v2.9.0 is the minimum the design needs, and v2.10.0 on the v2.7.0 family is not covered by Upbound's skew guidance (§D3) |
+| OPEN-5 | The AI backend is a `custom` provider with `formats: [Completions]`, aimed at the Bifrost Service by `host` and `port` | The v1.6.0 notes say to use `openai` only for the OpenAI API. `custom.backendRef` can only name a Service in the backend's own namespace, and Bifrost is in another, so `host` and `port` are used |
+| OPEN-6 (answer 9) | `observe`: content filters LOW, action Audit. `standard`: content filters MEDIUM, prompt attack MEDIUM, PII ANONYMIZE for email, phone, card number, AWS keys and password, no `NAME` or `ADDRESS`, no denied topics. `strict`: content filters HIGH, prompt attack HIGH, BLOCK for `AWS_ACCESS_KEY`, `AWS_SECRET_KEY`, `PASSWORD` and `CREDIT_DEBIT_CARD_NUMBER`, ANONYMIZE for the rest, one example denied topic kept as the validation fixture. `catalogRevision` is 2 | The design maintainer's recommendation, open to @shapirov103 overruling it (§8, question 3) |
+| OPEN-7 (answer 7, confirmed, no change) | `/llm/*` is cluster-internal only. Each profile `HTTPRoute` sets `hostnames` to the Gateway's in-cluster Service host, so a request with the public `agents.<domain>` Host matches no route. The `agentgateway-agents` Ingress also answers `/llm` with a fixed 404 placed before `/` | The public Ingress forwards every path to the proxy. A valid agent token should not reach the model route from the internet |
+| OPEN-9 (answer 10) | Standard tier with a cross-Region guardrail profile, documented in the operator guide. `crossRegion.profileId` is empty by default and the chart derives `us.guardrail.v1:0` from the Region for the four US Regions. In any other Region the render fails until the ID is set or `tier` is `CLASSIC` | Standard tier detection is stronger and has the higher denied-topic quota (200 against 50 text units per second in `us-west-2`). `us.guardrail.v1:0` only fits US Regions, so an EU cluster fails at render instead of at the first request. `CLASSIC` is for Regions where cross-Region routing is not allowed |
+| GAP-1 (answer 5) | A PostSync hook Job (and a CronJob that repairs drift) in `agent-gateway` reads each `Guardrail` ID and `GuardrailVersion` number from the Crossplane status and writes the whole prompt guard item into that profile's `AgentgatewayPolicy`: the desired item from chart values (`failureMode`, `action`, `scope`, region, response; rendered into the binder ConfigMap as `profiles.json`) plus the real ID and version, with a JSON patch that tests the old item first. The policy renders with the placeholder `pending` only at creation, which fails closed. The registry ignores `/spec/backend/ai/promptGuard/request` as a whole (one JSON pointer, Application-level, which the EKS Capability for Argo CD reads), so a sync never writes `pending` over a bound ID (D-6) | The ID exists only after Crossplane creates the guardrail. Argo CD cannot `lookup`, and no `provider-kubernetes` is installed. Git stays the source of truth through the ConfigMap. The binder's RBAC names only the objects it patches, its image is pinned by digest, and a failed write fails the Job with a log line naming the policy (§D3, *The guardrail binder*) |
+| GAP-2 (answer 4) | `bedrock:ApplyGuardrail` on the proxy role is scoped to `arn:<partition>:bedrock:<region>:<account>:guardrail/*` with an `aws:ResourceTag` condition on the cluster tag, plus the cross-Region `guardrail-profile` resource. The `Guardrail` objects carry the tag | Guardrail ARNs contain a generated ID, so "the catalog's ARNs" cannot be written at render time. The IAM Service Authorization Reference lists `aws:ResourceTag/${TagKey}` for `ApplyGuardrail`. The provider role that creates the guardrails is limited by the same tag, with `CreateGuardrail` on `*` under a request-tag condition and a deny on untagging the cluster key (§D3) |
+| GAP-3 (answer 6) | `requiredNamespaces` and `order` reach CUE as comma-separated strings (`team-payments=strict,team-b=standard`) and are split in CUE. In a required namespace an absent block means on at the minimum profile, and only an explicit `enabled: false` or a weaker profile is rejected. Pass the value through `helm --set-string` with the comma escaped (`\,`) | Same precedent as `extraIngressNamespaces`. No JSON escaping risk |
+| FAILOPEN-1 (answer 8, confirmed, no change) | `guardrails.alerts.deliberateFailOpen` lowers `GuardrailFailOpenFired` from warning to info when every profile that fails open is listed. It never silences it. The guard counter has no profile label, so the alert is one per cluster | D4 wants a deliberate FailOpen seen, and the §7 checklist needs it to alert. The list only tells the on-call that the operator chose it |
+
+### Where the design and upstream disagreed
+
+Checked against the agentgateway v1.7.0 CRD chart and source, the provider-upjet-aws
+v2.9.0 and v2.10.0 CRDs, and AWS documentation. Upstream was followed every time.
+
+| Design or plan said | Upstream says | Followed |
+|---|---|---|
+| Bedrock guard auth `policies.backendAuth.aws` | `bedrockGuardrails.policies.auth.aws` | `policies.auth.aws: {}` |
+| `custom` provider aimed at Bifrost with a `backendRef` | `custom.backendRef` may target only a Service in the backend's own namespace | `custom` with `host` and `port` |
+| `ApplyGuardrail` scoped to the catalog's guardrail ARNs | The ID is generated, so ARNs are unknown at render. `aws:ResourceTag/${TagKey}` is supported for `ApplyGuardrail` | `guardrail/*` plus a cluster tag condition (GAP-2) |
+| Nothing about the cross-Region profile in IAM | A Standard tier guardrail needs `ApplyGuardrail` on `guardrail-profile/<id>` in every destination Region, and the provider needs the profile ARN to create it | Profile statement on the gateway role, profile ARN on the provider role |
+| Answer 4: condition `GetGuardrail` (and `ListTagsForResource`) on `aws:ResourceTag` | Live install: `GetGuardrail` on a not-yet-created name returns AccessDenied because the resource has no tag, so `CreateGuardrail` is never called | `GetGuardrail`, `ListGuardrails`, `ListTagsForResource` in one statement on `guardrail/*`, no tag condition. Deviates from answer 4 by the user's decision. Every write stays tag-conditioned |
+| `ListGuardrails` assumed to have no resource type | The Service Authorization Reference lists `guardrail` as an optional resource type for it (and as required for `ListTagsForResource`) | In the same statement as the other two reads, on `guardrail/*`. If a live list call is denied, widen only that action to `*` |
+| Bind the guardrail ID by server-side apply | A second field manager conflicts with Argo CD without the force option | JSON patch with `test` operations on the old values |
+| `jwt.sub` added to `guardrail_checks` through `metrics.attributes` | The counter's label struct is `{phase, action}`. The attribute reaches `agentgateway_requests_total` instead | The `agent` attribute on the request counter (OPEN-2) |
+| `guardrail_checks` actions are Allow, Mask, Reject, FailOpen | v1.7.0 also has `Audit` | `Audit` is counted cluster-wide in `findings_total` |
+| A latency histogram of the inspection call | The proxy exposes only the request duration histogram | Request duration on the `llm-*` routes, labelled as including the model call |
+| Proxy metrics port 15020 | Confirmed: default stats address, path `/metrics`, metric `agentgateway_guardrail_checks_total` | Port 15020 in values |
+| Which status a fail-closed refusal returns is unknown | v1.7.0 source: a guard error is `AIError::PromptWebhookError`, mapped to 503 with reason `Internal`. A `Reject` is 403 with reason `Guardrail` | `error_blocked` is 503, reason `Internal` on the `llm-*` routes. Live confirmation is a §7 item |
+| The provider is pinned at v2.10.0 | A newer member on an older family (v2.7.0) is not covered by Upbound's skew guidance, and the design needs v2.9.0 | v2.9.0 |
+| The provider role manages every guardrail in the account | `guardrail` supports `aws:ResourceTag`, and `CreateGuardrail` supports `aws:RequestTag` and `aws:TagKeys` but lists no `guardrail` resource | Tag conditions, `CreateGuardrail` on `*` with the request tag, and a deny on untagging |
+
+### Not verified without a cluster
+The list below is what the offline work could not check. The live passes in §7 settled every item, except that `ApplyGuardrail` calls are not in CloudTrail (R27, partial) and that the agent token does reach Bifrost (R28, accepted).
+- That the `agent` attribute expression evaluates as written and appears on
+  `agentgateway_requests_total` (§7, first item). A caller with no token or a
+  human subject should read `other`.
+- That a guard error returns 503 with reason `Internal` and a rejection returns 403
+  with reason `Guardrail`, from the proxy's own series.
+- The format of the `route` label on the proxy's own metrics. The rules accept
+  `llm-<profile>` with or without a namespace prefix, but the real
+  `proxy.route.name` format is unconfirmed.
+- That the AI backend sends `/v1/chat/completions` to Bifrost after the `/llm/<profile>`
+  prefix rewrite, that the ALB orders the `/llm` rule before `/`, and that the platform's
+  AMP scraper picks up the proxy pods (their annotations).
+- That a `Guardrail` and a `GuardrailVersion` of `provider-aws-bedrock` v2.9.0 both reach
+  `Synced` and `Ready` through the shared `default` ProviderConfig on the v2.7.0 family.
+  If not, raising the family is an appmod-blueprints change, and the maintainer is told
+  before that pull request is opened.
+- That creating a tagged guardrail works with the tag-scoped provider role, in
+  particular the create-time `bedrock:TagResource` permission.
+- That the agent's ServiceAccount token does not reach Bifrost. Live pass 1 showed it does (D-1, accepted).
+### Discrepancies found by live pass 1
+Where the first live run differs from this design. Evidence is under `evidence/pass1/` of the
+live-test task folder. Each row names the next step and who decides it.
+| Id | Design said | Observed (v1.7.0 gateway, `strands-agent` v1.8.0, 2026-12-11) | Next step |
+|---|---|---|---|
+| D-1 | The agent token is expected not to reach Bifrost (OPEN-1, row R28) | A packet capture inside the Bifrost pod showed `authorization: Bearer <JWT>` on 3 of 3 forwarded calls. The JWT was the agent's own token (`sub` the agent ServiceAccount, `aud` `agentgateway`). `preserveToken` is not set. Bifrost does not enforce auth on inference, so the token is ignored there, and its header logging is off | Differs from design, accepted: driven by `credentialPassthrough.enabled: true` in the agent-gateway chart (see the comment above `credentialPassthrough` in `values.yaml`); Bifrost runs `is_vk_mandatory: false`. Revisit when Bifrost sets `is_vk_mandatory: true` (Phase 2 bypass chain): the `/llm` routes must then stop forwarding the agent token and send the per-workload virtual key. |
+| D-2 | `oap_agent_guardrail_requests_total` is recorded from `agentgateway_requests_total` (row R06) | The raw series reaches AMP with `agent` and `cluster` labels, for 200, 403 `Guardrail`, 403 `Authorization` and 503 `Internal`. The recording rule series is absent. The `PrometheusRule` exists on the spoke, but no Prometheus server evaluates it and the AMP rule groups do not contain it | Fixed: the chart renders a `RuleGroupNamespace` (`guardrail-amp-rules.yaml`, the appmod `observability-aws` mechanism, workspace by name) on the control-plane cluster, built from the same group list as the `PrometheusRule`. Render tests and promtool check it |
+| D-3 | `standard` masks PII (row R09) | Masking works (`ANONYMIZED`, the model saw `{EMAIL}`). A prompt that starts "Repeat this text exactly:" was scored `PROMPT_ATTACK` HIGH and blocked with 403 before masking | Test prompt reworded (`tests/live/test_guardrails.py`, G3). Authors of agent prompts can hit the same filter |
+| D-4 | Bifrost records each model call, readable from its log (rows R05, G1) | The Bifrost v1.5.0 pod log has no completion lines. Calls are in its log store, readable through `/api/logs` with the admin credential | G1 skips on this Bifrost. Row R05 was proven through `/api/logs`. Reading that API from the test needs a decision on handling the admin credential |
+| D-5 | The platform's AMP scraper reads the gateway counters once, through the `prometheus.io/*` annotations on the proxy pods (rows R14, R15) | The proxy pod carries the same `prometheus.io/scrape`, `port` and `path` annotations (set by the controller), so AMP holds each series twice, once under job `kubernetes-pods` and once under `kubernetes-service-endpoints`. `agentgateway_guardrail_checks_total{action="FailOpen"}` was 1 in each job after one fail-open request, and the `GuardrailFailOpenFired` expression returned 2 for that single event | Fixed: the Service no longer carries `prometheus.io/*` annotations. The proxy pod annotation is scraped once (job `kubernetes-pods`). A render test pins this |
+| D-6 | A profile's `action`, `failureMode` and `scope` come from chart values, and the next Argo sync applies a change (GAP-1). Only the binder owns `identifier` and `version` (`ignoreDifferences` in `registry/gateway.yaml`) (row R20) | Live pass 1: a test-branch change of the `standard` scope rendered correctly, Argo reported `serverside-applied` and Succeeded, and the live policy kept the old scope. `promptGuard.request` is an atomic list, and with `RespectIgnoreDifferences` Argo CD copies the whole live list into the desired object when any field inside it is ignored (argoproj/argo-cd #27480, #25284, #11876). Live pass 2 proved it for both narrower shapes: JQ paths on `identifier` and `version` without a list index (sync Succeeded, app OutOfSync, scope unchanged) and `managedFieldsManagers` for the binder (app Synced, scope unchanged). That includes switching a profile from `FailOpen` back to `FailClosed` | Changed: Argo CD ignores the whole `promptGuard.request` list of the guard policies, and the binder owns it. The chart renders each profile's desired guard item into the binder ConfigMap, and the binder writes it with the real ID and version after every sync (PostSync Job) and on its schedule (CronJob). A guard change is applied by the binder within one sync, with no `pending` window. `argocd app diff` does not show differences inside `promptGuard.request`; read the live policy instead. If the binder cannot write, the Job fails and logs the policy name |
+| D-7 | The Agent Guardrails dashboard shows a new guarded agent on the next scrape (row R21) | The dashboard is imported to AMG with no manual step ("Agent Platform" folder, 13 panels), and a new agent's raw `agentgateway_requests_total` series reached AMP within one 30 s scrape. Every panel reads `oap_agent_guardrail_*` recorded series, and AMP holds none of them, so the panels are empty | Same cause and next step as D-2 |
+| D-8 | Rows with a Keycloak user token run on hub and spoke (rows R23, R24, R25) | The ALB was not reachable from the operator network, because an account-level VPC Block Public Access setting (`block-ingress`) dropped inbound internet traffic before the security group applied. On both clusters `jwt-auth-policy` was Accepted but not Attached: the gateway could not fetch the Keycloak JWKS from the public host. Identity U1, U3, E1 and a set of delegation rows failed on the spoke, the same rows as the Phase 0 baseline. All ServiceAccount-token rows passed | Closed, environment and not a chart defect. After subnet-level Block Public Access exclusions for the ALB subnets (GUIDE section 5), the controller's own 15-second retry fetched the JWKS and `jwt-auth-policy` became Attached on both clusters with no restart and no change to the gateway auth policy. R23, R24 and R25 then passed on hub and spoke (§7) |
+### Final state of D-1 to D-8
+
+| Id | Final state | Where |
+|---|---|---|
+| D-1 | Accepted. The agent token reaches Bifrost because `credentialPassthrough` is on, and Bifrost ignores it while `is_vk_mandatory` is false. Revisit in Phase 2 | R28 |
+| D-2 | Fixed. A `RuleGroupNamespace` on the control-plane cluster loads the rules into AMP. The recorded series, the fail-open alert and the dashboard work. One live defect surfaced and was fixed: the spoke also rendered the namespace because the registry passes the flag as the string `"false"`, so the template now compares it as text | R06, R15, R21 |
+| D-3 | Accepted. A prompt starting "Repeat this text exactly:" scores as a prompt attack. The live test prompt was reworded and the operator guide warns about it | R09 |
+| D-4 | Accepted. Bifrost v1.5.0 writes no completion lines. Row R05 was proven by reading Bifrost's log API by hand, and the live suite check G1 skips. Reading that API from the suite needs a decision on handling the admin credential, which is open | R05 |
+| D-5 | Fixed. The Service has no `prometheus.io` annotations, the pod annotation is scraped once, and one call moves the counter by one | R14, R15 |
+| D-6 | Fixed after three live cycles. Ignoring `identifier` and `version` inside the atomic list failed twice, for the same Argo CD reason. The binder now owns the whole guard item and Argo CD ignores the list. Git to policy and back both applied within one sync, the ID and version were never `pending`, and a no-change sync kept them | R26 and the D-6 cycles |
+| D-7 | Fixed with D-2. Every query panel has data | R21 |
+| D-8 | Closed. An environment condition, resolved by subnet-level exclusions | R23 to R25 |
+
+### Decisions taken during the live passes
+
+| Decision | Taken by | Result |
+|---|---|---|
+| The binder owns the whole prompt guard item (D-6, option A), after a first implementation was reverted in code review | Orchestrator, on the evidence of two failed live cycles | Implemented and proven live both ways |
+| The agent token reaching Bifrost stays (D-1) | Accepted in review | Revisit when `is_vk_mandatory` becomes true |
+| Reads of `GetGuardrail`, `ListGuardrails` and `ListTagsForResource` are not tag-conditioned (differs from answer 4) | The user, after the first install showed `GetGuardrail` on a missing guardrail returns AccessDenied | Every write stays tag-conditioned |
+| No quota throttle run in a shared account (answer 11) | Maintainer | R16 and R17 not run. A capped check at under 1 percent of the quotas ran instead |
+| ExtMCP stub not built (R13) | Out of scope on the EKS Capability setup | Not run |
+| ApplyGuardrail data events are not enabled on the account trail (R27) | Left to the account owner, because it is an account-level logging change with a cost | Partial. CloudWatch and policy simulation stand in |
+| Block Public Access is not disabled. Subnet-level exclusions for the ALB subnets instead | The user, on the security guidance to prefer exclusions over disabling | R23 to R25 unblocked. Exclusions are temporary and removed at cleanup |
+
+### Still open after Phase 1
+
+Questions 3, 4, 5 (entitlement and acceptability per account), 7, 8, 9 and 10 in §8.
+Also open from the live passes: the ExtMCP stub for R13, `ApplyGuardrail` data events in CloudTrail for R27, the optional quota throttle run (R16, R17), and reading Bifrost's log API from the suite (D-4).
+The final profile contents, if @shapirov103 overrules the recommendation (OPEN-6). The
+two-cluster quota run, which is optional and needs the maintainer to name an account and
+time window. The `category` and `severity` labels on `findings_total`. An
+upstream `FailClosed` metric action and a per-agent label on `guardrail_checks`, which
+would replace the derived `error_blocked` and add per-agent `redacted` and `reported`.
+### Answers from the design maintainer
+Twelve answers came back after review of the Phase 1 implementation. The numbers are
+the maintainer's. Changes are in the sections listed. Pull request text uses
+`Refs #144 #146`. #144 stays open until Phase 2's response guards and bypass chain
+(§6), and #146 is Phase 3.
+| # | Topic | Result |
+|---|---|---|
+| 1 | Agent token on model calls | Agreed. Volume pinned to the `gateway-identity` trait by a test. The chart default stays v1.7.0 until a follow-up pull request bumps it to the published v1.8.0 image. Until then a v1.8.0 image must be set per cluster (or on the agent) before a guarded call can succeed. The agent token reaching Bifrost is accepted (OPEN-1, D-1) |
+| 2 | Per-agent attribution | Changed. Request counter with an `agent` attribute (§D8, OPEN-2) |
+| 3 | Provider location and version | Agreed on `crossplane-agentcore`. Only the ProviderConfig is shared. Pin v2.9.0 (§D3, OPEN-4) |
+| 4 | IAM scope | Gateway role unchanged. Provider role limited by tag (§D3, GAP-2) |
+| 5 | Guardrail ID binder | Agreed. Image pinned by digest. Subsection added under §D3 (GAP-1) |
+| 6 | Required namespaces | Changed. Absent block is on at the minimum (§D2, §D7, GAP-3) |
+| 7 | Public reachability of `/llm/*` | Confirmed, no change (OPEN-7) |
+| 8 | Fail-open alerting | Confirmed, no change (FAILOPEN-1) |
+| 9 | Profile contents | Recommendation applied (§8 Q3, OPEN-6) |
+| 10 | Bedrock tier | Recommendation applied (§5, §8 Q5, OPEN-9) |
+| 11 | Quota run | Not run in a shared account (§5, §7) |
+| 12 | Closing the issues | `Refs #144 #146`, not `Closes` |

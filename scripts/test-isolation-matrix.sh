@@ -207,7 +207,11 @@ echo "== definitions =="
 # nitro: the shipped defaults. session: per-session isolation switched on.
 # global.agentEvaluation.harnessEnabled: the gate harness example needs a
 # cluster with the harness, or the agent component rejects it.
-D_NITRO="$(defs_for nitro --set global.sandboxOperator=true --set global.agentEvaluation.harnessEnabled=true)" || die_defs nitro
+# global.guardrails.enabled: the same for the guardrails example. The agent
+# component rejects `guardrails.enabled: true` on a cluster without agent
+# guardrails (_guardrailsPlatformRequired), so the example needs a cluster that
+# runs them. A string, as the registry passes it.
+D_NITRO="$(defs_for nitro --set global.sandboxOperator=true --set global.agentEvaluation.harnessEnabled=true --set-string global.guardrails.enabled=true)" || die_defs nitro
 D_KATA="$(defs_for kata --set global.sandboxOperator=true --set global.sandboxRuntimeClass=kata-clh --set global.confidentialSandboxRuntimeClass=)" || die_defs kata
 D_NORUNTIME="$(defs_for noruntime --set global.sandboxOperator=true --set global.sandboxRuntimeClass= --set global.confidentialSandboxRuntimeClass=)" || die_defs noruntime
 # A MISCONFIGURED cluster: confidential_sandbox_runtime_class pointed at a Kata

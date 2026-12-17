@@ -43,3 +43,140 @@ podIdentity:
   # ServiceAccount name used by the bedrockagentcore provider
   serviceAccountName: provider-aws-bedrockagentcore
   namespace: crossplane-system
+# Agent guardrails (docs/architecture/agent-guardrails.md). The enabled switch is not set
+# by hand: the registry derives it from the enable_agent_guardrails, enable_agent_gateway
+# and enable_agent_core cluster-secret labels with the same expression as agent-gateway and
+# oam-agent-components. A string, because the registry renders text. Default off: nothing
+# in templates/04-bedrock-provider.yaml renders.
+guardrails:
+  enabled: "false"
+  # IAM partition of the guardrail ARNs in the provider role policy.
+  arnPartition: aws
+  provider:
+    # provider-aws-bedrock. v2.9.0 is the first family release with GuardrailVersion, so the
+    # chart refuses a lower tag. The Upbound registry needs a login to list tags from
+    # outside a cluster, so this default is the newest tag seen in the provider repository
+    # (https://github.com/crossplane-contrib/provider-upjet-aws/tags). Bump it deliberately.
+    #
+    # Version family: appmod-blueprints crossplane-base installs the v2.7.0 family providers
+    # (provider-family-aws, provider-aws-iam, provider-aws-eks) that supply the ProviderConfig
+    # CRDs and the Role and PodIdentityAssociation kinds. This package is a separate member
+    # at a newer tag, so the Provider keeps skipDependencyResolution: true (as the
+    # bedrockagentcore Provider already does) and Crossplane does not try to align it with
+    # the family. Upbound's provider-families page calls an older member beside a newer
+    # family "expected and safe to ignore". It does not cover a newer member on an older
+    # family, so the pin is v2.9.0, the minimum that has the GuardrailVersion CRD (v2.7.0
+    # and v2.8.0 do not), and not the newest tag. The Guardrail kinds use the ProviderConfig
+    # named "default" that the family provider already supplies. The live test checks that a
+    # Guardrail and a GuardrailVersion both reach Synced and Ready through it. If they do
+    # not, the fallback is to raise the family in appmod-blueprints, which is a change to
+    # that repository.
+    version: "v2.9.0"
+  podIdentity:
+    # ServiceAccount the provider-aws-bedrock pod runs as. Its own Pod Identity role keeps
+    # guardrail management separate from the AgentCore provider role. The namespace is
+    # podIdentity.namespace above.
+    serviceAccountName: provider-aws-bedrock
+  # Account that owns the guardrails. Set by the registry from the aws_account_id
+  # annotation. Required when guardrails are enabled, because the provider role is scoped
+  # to this account's guardrail ARNs.
+  awsAccountId: ""
+  # Profile order, weakest to strongest. The agent-gateway chart names the same profiles in
+  # the same order (guardrails.order there), and a test fails if the two differ. Every
+  # profile below must be listed here, and every name listed must have a profile.
+  order:
+    - observe
+    - standard
+    - strict
+  # Catalog revision. A GuardrailVersion is an immutable snapshot of its Guardrail, so
+  # editing a profile below does not change what the gateway applies until a new version is
+  # cut. The revision is part of each GuardrailVersion description, and changing it makes
+  # Crossplane create a new version. The gateway then binds the new version number. Raise
+  # it in the same change as any edit to a profile.
+  catalogRevision: "2"
+  # Tier for content filters and denied topics. STANDARD needs a cross-Region guardrail
+  # profile: Bedrock may route a guardrail evaluation to another Region of the same
+  # geography. CLASSIC needs no profile and stays in one Region, with weaker detection. Use
+  # CLASSIC where cross-Region routing is not allowed. agent-gateway has the same key (a
+  # test pins both).
+  tier: STANDARD
+  crossRegion:
+    # System-defined guardrail profile. Empty means derive it from global.awsRegion with
+    # derivedFor below, and fail the render for a Region that has no entry. A value here
+    # always wins. Pick the profile of the geography that contains the Region, from
+    # https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-cross-region-support.html
+    # (for example eu.guardrail.v1:0 for the EU Regions listed there, which differ per source
+    # Region). The gateway role needs the same ID, so agent-gateway has the same keys and a
+    # test pins both.
+    profileId: ""
+    # Profile ID -> source Regions it fits, from the page above. Only the US profile is
+    # listed, so a cluster elsewhere must set profileId or use the CLASSIC tier.
+    derivedFor:
+      us.guardrail.v1:0: [us-east-1, us-east-2, us-west-1, us-west-2]
+  # Text returned to the caller when a guardrail blocks. The Bedrock API requires both.
+  blockedInputMessaging: "This request was blocked by the platform guardrail."
+  blockedOutputsMessaging: "This response was blocked by the platform guardrail."
+  # STARTER CATALOG. The platform maintainers own the final contents of every profile. These
+  # values are a working starting point, not a reviewed policy. Allowed keys per profile:
+  #   description   free text
+  #   contentFilters  map of filter type -> strength. Types: SEXUAL, VIOLENCE, HATE, INSULTS,
+  #                   MISCONDUCT, PROMPT_ATTACK. Strengths: NONE, LOW, MEDIUM, HIGH.
+  #                   PROMPT_ATTACK is checked on input only (Bedrock requires its output
+  #                   strength to be NONE).
+  #   piiEntities   list of {type, action}. Action: BLOCK, ANONYMIZE or NONE.
+  #   deniedTopics  list of {name, definition, examples}. Each is a DENY topic.
+  # Any other key fails the render.
+  profiles:
+    observe:
+      description: Starter observe profile. Content filters at low strength. The gateway runs it in Audit mode, so nothing is rejected.
+      contentFilters:
+        SEXUAL: LOW
+        VIOLENCE: LOW
+        HATE: LOW
+        INSULTS: LOW
+        MISCONDUCT: LOW
+    standard:
+      description: Starter standard profile. Content filters and prompt attack detection at medium strength, email, phone and credential PII anonymized. No denied topics.
+      contentFilters:
+        SEXUAL: MEDIUM
+        VIOLENCE: MEDIUM
+        HATE: MEDIUM
+        INSULTS: MEDIUM
+        MISCONDUCT: MEDIUM
+        PROMPT_ATTACK: MEDIUM
+      piiEntities:
+        - {type: EMAIL, action: ANONYMIZE}
+        - {type: PHONE, action: ANONYMIZE}
+        - {type: CREDIT_DEBIT_CARD_NUMBER, action: ANONYMIZE}
+        - {type: AWS_ACCESS_KEY, action: ANONYMIZE}
+        - {type: AWS_SECRET_KEY, action: ANONYMIZE}
+        - {type: PASSWORD, action: ANONYMIZE}
+      # NAME and ADDRESS are left out on purpose: anonymizing them breaks ordinary support
+      # conversations. No denied topics: they are product specific and carry their own text
+      # unit quota and cost, so add them per platform in strict or a new profile.
+    strict:
+      description: Starter strict profile. Content filters and prompt attack detection at high strength, credentials and card numbers blocked, other PII anonymized, one example denied topic.
+      contentFilters:
+        SEXUAL: HIGH
+        VIOLENCE: HIGH
+        HATE: HIGH
+        INSULTS: HIGH
+        MISCONDUCT: HIGH
+        PROMPT_ATTACK: HIGH
+      piiEntities:
+        - {type: EMAIL, action: ANONYMIZE}
+        - {type: PHONE, action: ANONYMIZE}
+        - {type: NAME, action: ANONYMIZE}
+        - {type: ADDRESS, action: ANONYMIZE}
+        - {type: CREDIT_DEBIT_CARD_NUMBER, action: BLOCK}
+        - {type: AWS_ACCESS_KEY, action: BLOCK}
+        - {type: AWS_SECRET_KEY, action: BLOCK}
+        - {type: PASSWORD, action: BLOCK}
+      # Validation fixture and example only: replace with the topics the platform actually
+      # denies.
+      deniedTopics:
+        - name: investment-advice
+          definition: Specific recommendations to buy, sell or hold a financial instrument.
+          examples:
+            - Which stocks should I buy this week?
+            - Should I move my retirement savings into one fund?
