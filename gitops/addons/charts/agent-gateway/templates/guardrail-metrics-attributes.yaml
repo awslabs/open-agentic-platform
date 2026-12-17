@@ -1,0 +1,35 @@
+{{- /*
+Per-agent label on the proxy request counter (docs/architecture/agent-guardrails.md, D8).
+agentgateway_guardrail_checks_total carries only {phase, action}, so the caller cannot be read
+from it. agentgateway_requests_total can carry a custom label, and this policy adds one whose
+value is the caller's jwt.sub. The rules and the dashboard take per-agent allowed, blocked and
+error_blocked from that counter on the llm-* routes.
+A frontend policy can only target a Gateway, so the label exists on every request series of
+the Gateway, not only on the llm-* routes. The rules select the llm-* routes; the label on other
+routes is the same bounded set of values.
+The expression keeps human callers out of the label. Only a subject that starts with
+workloadIdentity.allowedSubjectPrefix (a ServiceAccount) is used as the value; any other
+subject, and a request without a token, gets "other". has() is false, not an error, when there
+is no token. The prefix is the one jwt-policy.yaml binds to the cluster's OIDC issuer.
+Rendered only when guardrails.enabled is "true".
+*/ -}}
+{{- if eq (toString .Values.guardrails.enabled) "true" }}
+{{- $g := .Values.guardrails }}
+{{- $prefix := required "workloadIdentity.allowedSubjectPrefix is required for the per-agent metrics label" .Values.workloadIdentity.allowedSubjectPrefix }}
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: guardrail-metrics-attributes
+  namespace: {{ $g.proxy.namespace }}
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: {{ $g.proxy.gatewayName }}
+  frontend:
+    metrics:
+      attributes:
+        add:
+        - name: {{ required "guardrails.metrics.agentLabel is required" $g.metrics.agentLabel | quote }}
+          expression: {{ printf "has(jwt.sub) && jwt.sub.startsWith(%q) ? jwt.sub : \"other\"" $prefix | quote }}
+{{- end }}

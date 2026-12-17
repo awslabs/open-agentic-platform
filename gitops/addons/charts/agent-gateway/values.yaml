@@ -1,4 +1,9 @@
 global:
+  # Set by the registry from cluster-secret annotations, used by the guardrail IAM role
+  # (templates/guardrail-iam.yaml). Empty outside the registry; the template then fails.
+  awsRegion: ""
+  awsAccountId: ""
+  clusterName: ""
   # insecure=true: ingress serves plain HTTP; TLS is terminated upstream of the
   # ALB (e.g. by CloudFront). Set from the cluster secret's insecure annotation,
   # same convention as the keycloak/argo-workflows charts.
@@ -95,6 +100,11 @@ workloadIdentity:
 #
 # Disable on clusters that use backend.auth.oauthTokenExchange instead, which
 # gives tools a reduced-scope token rather than the caller's original one.
+#
+# Guardrails note: this is also why the agent token reaches Bifrost on the /llm
+# routes. Accepted while Bifrost runs is_vk_mandatory: false. Revisit when Bifrost
+# sets is_vk_mandatory: true: the /llm routes must then stop forwarding the agent
+# token and send the per-workload virtual key.
 credentialPassthrough:
   enabled: true
 
@@ -152,3 +162,166 @@ delegation:
 # as mcpAccess. Empty by default: every agent keeps the Gateway-wide rule (any
 # authenticated caller). Set per environment.
 agentAccess: {}
+# Agent guardrails (docs/architecture/agent-guardrails.md). Not set by hand: the registry
+# derives it from the enable_agent_guardrails, enable_agent_gateway and enable_agent_core
+# cluster-secret labels with the same expression as crossplane-agentcore and
+# oam-agent-components, so the three cannot disagree. A string, because the registry
+# renders text. Default off: nothing guardrail-related renders.
+guardrails:
+  enabled: "false"
+  # IAM partition of the guardrail ARNs in the proxy role policy.
+  arnPartition: aws
+  # The gateway proxy, which calls Bedrock ApplyGuardrail. The controller creates its
+  # ServiceAccount from the Gateway name (templates/gateway.yaml), so serviceAccountName is
+  # that name unless an AgentgatewayParameters override renames it. Namespace is the
+  # Gateway's.
+  proxy:
+    namespace: agentgateway-system
+    serviceAccountName: agentgateway-proxy
+    # The Gateway the /llm routes attach to (templates/gateway.yaml). Its Service has the
+    # same name.
+    gatewayName: agentgateway-proxy
+    clusterDomain: cluster.local
+  # Same tier as crossplane-agentcore guardrails.tier (a test pins both). STANDARD needs a
+  # cross-Region guardrail profile, and ApplyGuardrail then also needs the profile resource
+  # in every destination Region, so the policy allows it in any Region of the account.
+  # CLASSIC renders no profile statement.
+  tier: STANDARD
+  # Same keys and values as crossplane-agentcore guardrails.crossRegion (a test pins both).
+  # profileId empty means derive the profile from global.awsRegion with derivedFor, and fail
+  # the render for a Region that has no entry. A value here always wins.
+  crossRegion:
+    profileId: ""
+    derivedFor:
+      us.guardrail.v1:0: [us-east-1, us-east-2, us-west-1, us-west-2]
+  # Profile routing. The same profile names, in the same order, as crossplane-agentcore
+  # guardrails.order (a test pins both). That chart holds what each profile detects; this
+  # chart holds how the gateway enforces it. Order runs from the weakest profile to the
+  # strongest.
+  order:
+    - observe
+    - standard
+    - strict
+  # Profiles at or above this one admit every agent (any ServiceAccount token the gateway
+  # accepts). Weaker profiles admit only agents named in guardrailAccess. The agent
+  # component reads the same value from oam-agent-components global.guardrails.defaultProfile.
+  defaultProfile: standard
+  # Per profile:
+  #   action       Reject blocks a flagged request. Audit records it and lets it through.
+  #   failureMode  FailClosed refuses the call when Bedrock cannot be reached. Set on every
+  #                profile explicitly, because the default could change upstream.
+  #   scope        Which parts of the request are inspected. Tool call inputs are not
+  #                inspected unless ToolInput is listed.
+  # All three are required for every profile. The render fails when one is missing.
+  profiles:
+    observe:
+      action: Audit
+      failureMode: FailClosed
+      scope: [Messages, ToolOutput]
+    standard:
+      action: Reject
+      failureMode: FailClosed
+      scope: [Messages, ToolOutput]
+    strict:
+      action: Reject
+      failureMode: FailClosed
+      scope: [Messages, ToolOutput]
+  # Gateway proxy's own metrics. Scraped once, from the proxy pods' prometheus.io annotations
+  # (templates/proxy-metrics-service.yaml adds no scrape annotations of its own).
+  # 15020 is the proxy's default stats address in v1.7.0 (config.rs, STATS_ADDR), path
+  # /metrics. The guardrail counter is agentgateway_guardrail_checks_total with labels
+  # phase (Request or Response) and action (Allow, FailOpen, Audit, Mask, Reject). It has no
+  # profile or agent label, so per-agent outcomes come from agentgateway_requests_total with the
+  # agent label below.
+  # Rules in Amazon Managed Prometheus (templates/guardrail-amp-rules.yaml). Off by default.
+  # Turn on once per fleet, on the cluster that owns the Crossplane AMP Workspace. The
+  # registry does this for the control-plane cluster. The group interval stays 30s, the
+  # scraper interval, because the alerts use a 5 minute rate window and a 5 minute `for`.
+  amp:
+    rules:
+      enabled: false
+    # Prefix of the AMP rule namespace name, the platform resource_prefix.
+    resourcePrefix: ""
+    # Name of the Crossplane Workspace object, <resourcePrefix>-amp on the platform.
+    workspaceRefName: ""
+  metrics:
+    port: 15020
+    # Request metrics label that names the calling agent (templates/guardrail-metrics-attributes.yaml).
+    # The recording rules and the dashboard read the same name from here. It must not collide with
+    # a built-in label of agentgateway_requests_total (backend, protocol, method, status, reason,
+    # bind, gateway, listener, route, route_rule).
+    agentLabel: agent
+  # Binder (templates/guardrail-binder.yaml): writes each guardrail's generated ID and
+  # version into its AgentgatewayPolicy once Crossplane has created them. A PostSync hook
+  # does it after a sync and a CronJob repairs it later, for example after a catalog
+  # revision bump creates a new GuardrailVersion. The image only needs Python. The pod can
+  # patch the guard policy, so the image is pinned by digest (the tag is kept for reading) and
+  # the render fails for one without a digest. This is the image index digest of the tag,
+  # resolved from the Docker Hub registry API: take a token from auth.docker.io for
+  # repository:library/python:pull, then HEAD /v2/library/python/manifests/3.12-alpine with
+  # the OCI index and Docker manifest list Accept headers and read docker-content-digest.
+  # Re-resolve it when you bump the tag.
+  binder:
+    image: python:3.12-alpine@sha256:f78d4aeebc7903c6a445e7480e2d765dc0f67e6d235564e66f1f556172e60612
+    schedule: "*/15 * * * *"
+    deadlineSeconds: 600
+    pollSeconds: 10
+  # Observability (templates/guardrail-prometheusrule.yaml, guardrail-dashboard.yaml).
+  # Recording rules turn the request counter (agentgateway_requests_total) and the proxy metrics
+  # into the oap_agent_guardrail_* family of the design.
+  observability:
+    # Constants of oap_agent_guardrail_info. catalogRevision is the same value as
+    # crossplane-agentcore guardrails.catalogRevision (a test pins both), so a catalog change
+    # shows as a new profile_version. The Bedrock guardrail version is not exported by the proxy,
+    # so it is not a label.
+    # failure_mode comes from guardrails.profiles, so a weakened profile is visible.
+    info:
+      catalogRevision: "2"
+      backend: bedrock-applyguardrail
+      # Phase 1 inspects the request only; streaming responses are not guarded.
+      streaming: "false"
+  # PrometheusRule. Rendered only where the prometheus-operator CRDs exist, exactly like
+  # agent-evaluation: the rest of the chart still syncs elsewhere.
+  alerts:
+    enabled: true
+    # Refusals per second, per agent, above which GuardrailFailClosedRefusals fires after 5 m.
+    # 0 means any refusal.
+    failClosedRatePerSecond: 0
+    # Age of the last guard decision, while requests are arriving, before GuardrailDataStale fires.
+    dataAgeSeconds: 1800
+    # Profiles set to FailOpen on purpose. A fail-open request still fires GuardrailFailOpenFired.
+    # The severity is info when this list is not empty and every profile with failureMode FailOpen
+    # is in it, otherwise warning. The guard counter has no profile label, so the alert is per
+    # cluster.
+    deliberateFailOpen: []
+  # Grafana dashboard (templates/guardrail-dashboard.yaml). Rendered only where the
+  # grafana-operator CRD exists, so a spoke without it still syncs. Same targets as the
+  # agent-evaluation dashboard.
+  grafana:
+    enabled: true
+    namespace: grafana-operator
+    instanceSelector:
+      dashboards: external-grafana
+    folder: "Agent Platform"
+  # Text of the rejection returned to the caller. The status code is 403. Set once per
+  # cluster by the registry (cluster-secret annotation agent_guardrails_reject_message),
+  # which passes the same value to oam-agent-components global.guardrails.rejectMessage:
+  # guarded agents match this text to tag a refused trace.
+  rejectMessage: "The request was blocked by the platform guardrail."
+  # The LLM gateway the /llm routes forward to: Bifrost, by its in-cluster Service. The
+  # AgentgatewayBackend names host and port directly because a backendRef may only point at
+  # a Service in the backend's own namespace, and Bifrost runs in its own namespace.
+  backend:
+    name: llm
+    host: bifrost.bifrost.svc.cluster.local
+    port: 8080
+    # Path Bifrost serves chat completions on. Set explicitly so it does not depend on the
+    # gateway's default for the format.
+    completionsPath: /v1/chat/completions
+# Which agents may use a profile weaker than guardrails.defaultProfile
+# (templates/guardrail-routes.yaml). Same shape as mcpAccess, with the full
+# <namespace>/<agent> form required (a bare name fails the render). Profiles at or above
+# the default admit every agent, so listing one there fails the render. Empty by default:
+# no agent may use a weaker profile. Set per environment in
+# gitops/overlays/environments/<env>/agent-gateway/values.yaml.
+guardrailAccess: {}

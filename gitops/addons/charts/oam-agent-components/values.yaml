@@ -20,9 +20,18 @@ global:
   #
   # v1.7.0 emits that tag next to the bare ['<agent>', 'source:chat'] tags, and
   # adds supervisor delegation (docs/agent-delegation/DESIGN.md §9 "Image
-  # contract"). THE IMAGE VERSION LINE: keep this tag in step with version in
-  # applications/strands-agent-base/pyproject.toml, which the build scripts
-  # there use as their default IMAGE_TAG.
+  # contract").
+  # THE IMAGE VERSION LINE: keep this tag in step with the last published
+  # version of applications/strands-agent-base/pyproject.toml, which the build
+  # scripts there use as their default IMAGE_TAG.
+  #
+  # The default stays at v1.7.0 until the public v1.8.0 image is published from main
+  # and a follow-up pull request bumps it. v1.8.0 sends
+  # the projected agentgateway ServiceAccount token on model calls when
+  # LLM_GATEWAY_AUTH_MODE=workload-token, which the agent component sets for
+  # agents with guardrails on (the guardrail routes need it). Set agentImage to
+  # a v1.8.0 build for any cluster that enables agent_guardrails, or guarded model
+  # calls get 401.
   agentImage: public.ecr.aws/z0a4o2j5/strands-agent:v1.7.0
   # Account id for scoping IAM resource ARNs. "*" keeps generated ARNs valid when
   # the platform has not supplied it; the addon wiring passes the real value from
@@ -36,6 +45,10 @@ global:
     # agent. "true": agents forward the user's Keycloak token (main's behaviour, the token
     # passthrough the MCP spec forbids).
     propagateCallerToken: "false"
+    # Audience of the projected ServiceAccount token an agent sends to the agent gateway
+    # (the MCP routes and, with guardrails on, the /llm routes). Must match the audience
+    # the gateway's workload identity provider expects, and the gateway-identity trait default.
+    workloadAudience: agentgateway
   # Namespace of the agentgateway-proxy Gateway. Platform-owned: agents admit ingress
   # only from this namespace (NetworkPolicy emitted by the agent component), and their
   # HTTPRoutes attach to the Gateway here by default. Set it where the gateway is
@@ -52,6 +65,33 @@ global:
   # is enabled admits ingress on TCP 8083 from the harness runner pods
   # (harness.oap.io/run: "true") in this namespace, because the harness Jobs call the
   # agent's <agent>-preview Service directly. Agents without a harness block do not.
+  # Agent guardrails policy. Platform-owned; an application developer cannot change it.
+  guardrails:
+    # Whether this cluster runs agent guardrails. Not set by hand: the registry derives it
+    # from the enable_agent_guardrails, enable_agent_gateway and enable_agent_core
+    # cluster-secret labels with the same expression as agent-gateway's
+    # guardrails.enabled, so the two cannot disagree. A string, because it is substituted
+    # into CUE as text. This "false" is the default for a render outside the registry.
+    enabled: "false"
+    # Profile order, weakest first, comma separated. Same names in the same order as
+    # agent-gateway guardrails.order (a test pins both). A profile an agent names must be
+    # in this list, and it can only be raised, never lowered, below its namespace minimum.
+    order: "observe,standard,strict"
+    # Minimum profile for a namespace that requiredNamespaces does not list. Same value as
+    # agent-gateway guardrails.defaultProfile.
+    defaultProfile: standard
+    # Namespaces with their own minimum, as comma separated namespace=profile pairs, for
+    # example "team-payments=strict,team-b=standard". An agent in a listed namespace must
+    # turn guardrails on (enabled: false is rejected) and cannot pick a profile below that
+    # namespace's minimum. Empty by default. An application developer cannot set it.
+    requiredNamespaces: ""
+    # Text the gateway returns when it blocks a request. Not set by hand: the registry
+    # passes the cluster-secret annotation agent_guardrails_reject_message here and to
+    # agent-gateway guardrails.rejectMessage, so the gateway and the agents cannot
+    # disagree. Guarded agents get it as GUARDRAIL_REJECT_MESSAGE and use it to tag a
+    # refused trace. Free text: the component base64-encodes it before it reaches CUE.
+    # Same default as agent-gateway guardrails.rejectMessage (a test pins both).
+    rejectMessage: "The request was blocked by the platform guardrail."
   agentEvaluation:
     namespace: agent-evaluation
     # Port of the verdict endpoint (Service agent-evaluation-harness-api) that the
