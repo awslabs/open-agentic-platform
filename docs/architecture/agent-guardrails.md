@@ -87,7 +87,7 @@ drafted:**
 **Three things this design says about itself, because the alternative is the
 failure mode OAP has already named:**
 
-- **It needs an agentgateway upgrade first.** OAP pins v1.4.1, where
+- **It needed an agentgateway upgrade first (done in #201).** OAP pinned v1.4.1, where
   `bedrockGuardrails` fails open with no field to change it. v1.6.0 adds
   `failureMode` with `FailClosed` as the default, so the design requires
   ≥ v1.6.0 and sets `FailClosed` explicitly. The upgrade is its own PR, because
@@ -744,7 +744,7 @@ implementation in OAP's own gateway already does.
 
 ##### This design requires agentgateway v1.6.0 or later
 
-At the pinned **v1.4.1** the LLM `promptGuard` path fails **open**: every guard
+At **v1.4.1**, the version OAP pinned before #201, the LLM `promptGuard` path fails **open**: every guard
 type except `webhook` falls back to `FailOpen`, and `BedrockGuardrails` has no
 field to change it.
 
@@ -763,19 +763,17 @@ So the decision is:
 
 - **The capability requires agentgateway ≥ v1.6.0.** v1.7.0 is the latest
   release and the recommended target, because it also brings `mcp.params` for
-  the tool hop (§3.10). Main pins `v1.4.1`, in
-  `gitops/addons/registry/gateway.yaml` for both `agentgateway-crds` and
-  `agentgateway`. The bump to `v1.7.0` is the separate pull request from branch
-  `feat/agentgateway-v1.7.0`, a prerequisite of Phase 1.
+  the tool hop (§3.10). Main pinned `v1.4.1` until #201 moved
+  `agentgateway-crds` and `agentgateway` in
+  `gitops/addons/registry/gateway.yaml` to `v1.7.0`.
 - **Every guard the platform renders sets `failureMode: FailClosed`
   explicitly.** The default is already `FailClosed`. Writing it anyway means
   a future upstream default change cannot quietly flip the posture, and a
   reader of the policy sees the posture without knowing the default.
-- **The upgrade is a separate PR, landed first.** Every agent and MCP call goes
+- **The upgrade was a separate PR, landed first (#201).** Every agent and MCP call goes
   through the gateway, so the upgrade has a far larger blast radius than this
-  capability. That PR (`feat/agentgateway-v1.7.0`) runs the identity and
-  delegation live tests (`tests/live` with `-m identity` and `-m delegation`).
-  The Phase 1 PR merges after it.
+  capability. That PR ran the identity and delegation live tests
+  (`tests/live` with `-m identity` and `-m delegation`) and merged before Phase 1.
 
 Three properties keep fail-closed from being a slogan:
 
@@ -1305,26 +1303,22 @@ reference per tag:
 
 | agentgateway | `mcp.params` | Request-time `mcp` context |
 |---|---|---|
-| **v1.4.1** (OAP's pin, 2026-07-29) | absent | identity fields only |
+| **v1.4.1** (OAP's pin until #201, 2026-07-29) | absent | identity fields only |
 | v1.5.0 (2026-08-27) | absent | identity fields only |
 | v1.6.0 (2026-10-02) | absent | identity fields **plus `methodName`** |
 | **v1.7.0** (2026-10-27) | **present** — "Available only during request-phase CEL guardrails" | identity fields plus `methodName` |
 
 So in-process argument checks arrive in **v1.7.0** and the remote ExtMCP path
-works at **v1.4.1**. The model hop already needs an upgrade to ≥ v1.6.0 (§D4),
-and v1.7.0 is its recommended target, so the same upgrade makes the in-process
-path available here too. The remote path stays the plan for anything a single
+works at **v1.4.1**. The model hop needed an upgrade to ≥ v1.6.0 (§D4) and #201
+moved OAP to v1.7.0, so the in-process path is available here too. The remote path stays the plan for anything a single
 CEL expression cannot express.
 
-One note on the upgrade, because it contradicts a deliberate comment.
-`gitops/addons/registry/gateway.yaml:63` pins v1.4.1 and explains that a higher
-tag in that registry can be a *downgrade* — the `cr.agentgateway.dev` v2.2.x
-charts track kgateway's versioning and ship a smaller API surface. That reasoning
-is sound and should stand. The adjacent claim that upstream's "newest final
-release is v1.4.1" was true when written and is now stale: v1.5.0, v1.6.0 and
-v1.7.0 are all published, non-prerelease upstream releases. Anyone acting on the
-v1.7.0 row above should re-verify the **chart** surface, not just the release
-tag, for exactly the reason the note gives.
+One note on the upgrade. The comment in `gitops/addons/registry/gateway.yaml`
+says a higher tag in that registry can be a *downgrade*: the `cr.agentgateway.dev`
+v2.2.x charts track kgateway's versioning and ship a smaller API surface. That
+reasoning stands. Its claim that upstream's newest final release is v1.4.1 was
+true when written. #201 updated the comment to v1.7.0 after pulling and
+comparing the **chart** at v1.4.1, v1.6.0 and v1.7.0, not only the release tag.
 
 #### In what sequence: the one nothing covers
 
@@ -1505,7 +1499,7 @@ sequenceDiagram
 ```
 
 The third branch is the one that needs agentgateway v1.6.0. At v1.4.1 it
-forwards the request uninspected; from v1.6.0, with `failureMode: FailClosed`,
+forwarded the request uninspected; from v1.6.0, with `failureMode: FailClosed`,
 it refuses (§D4).
 
 ### Which concern is enforced at which hop
@@ -1679,7 +1673,7 @@ shared account (§7).
 
 | Phase | Delivers |
 |---|---|
-| **0** | **Prerequisite, a separate PR that lands before Phase 1** (branch `feat/agentgateway-v1.7.0`): it upgrades agentgateway from `v1.4.1` to ≥ `v1.6.0` (`v1.7.0` recommended), both `agentgateway-crds` and `agentgateway` in `gitops/addons/registry/gateway.yaml`. Every agent and MCP call goes through the gateway, so it runs the identity and delegation live tests (`tests/live` with `-m identity` and `-m delegation`) and re-verifies the **chart** surface OAP depends on, not just the release tag (§3.10). Nothing guardrail-specific ships in it |
+| **0** | **Prerequisite, a separate PR that landed before Phase 1 (#201, done)**: it upgraded agentgateway from `v1.4.1` to `v1.7.0`, both `agentgateway-crds` and `agentgateway` in `gitops/addons/registry/gateway.yaml`. Every agent and MCP call goes through the gateway, so it ran the identity and delegation live tests (`tests/live` with `-m identity` and `-m delegation`) and re-verified the **chart** surface OAP depends on, not just the release tag (§3.10). Nothing guardrail-specific shipped in it |
 | **1** | **No new component.** In the `agent-gateway` chart: an `ai` backend pointed at Bifrost, one HTTPRoute per profile with its `jwt.sub` gate and grants, and an `AgentgatewayPolicy` with `backend.ai.promptGuard` rendered from the profile catalog, every guard with `failureMode: FailClosed` and an explicit `scope`. Plus `provider-aws-bedrock` ≥ v2.9.0 and the `Guardrail` / `GuardrailVersion` resources, `bedrock:ApplyGuardrail` on the gateway's ServiceAccount, the `guardrails` block on `agent` with its admission checks fed from `oam-agent-components` values, `LLM_GATEWAY_URL` pointed at the profile route (§D7, change 1), **request guards only**, `oap_agent_guardrail_*` as recording rules over the proxy's request counter and guard counter (§D8), the dashboard, the alerts — fail-closed refusals, and FailOpen for a deliberate setting (§D4) — and a measured latency, cost and quota report on real hub traffic. **Status: implemented, live-tested and off by default.** What was built is listed after this table. The decisions taken are in §9 and the results in §7 |
 | **2** | Response guards, with `promptGuard.streaming` and the no-masking-on-streams constraint (§D5). The rest of the bypass chain in §D7: a default-deny egress NetworkPolicy, and per-workload virtual keys then `is_vk_mandatory: true`. Upstream: a distinct `FailClosed` value in `guardrail_checks` (§D8) |
 | **3** | The Dogwood offline experiment (§D6): generate the schema from real MCP manifests, write three policies, convert recorded traffic to the replay format, and report what the language expressed. Decides whether a policy engine is worth scoping at all. It also settles §3.10's two prerequisites, because both are cheap to answer offline and expensive to discover later: whether a **platform-controlled correlation key** can be minted per agent conversation and carried to the tool hop, and whether the argument names a policy would constrain actually appear in OAP's `tools/list` payloads |
@@ -1690,14 +1684,14 @@ shared account (§7).
 | Area | Delivered |
 |---|---|
 | Gateway route | In `agent-gateway`: the `llm` AI backend (a `custom` provider with `Completions`, aimed at Bifrost by host and port), one `HTTPRoute` per profile bound to the Gateway's in-cluster hostname, an access policy per route (`observe` needs a grant, `standard` and `strict` admit any agent), and one `promptGuard` policy per profile with `failureMode: FailClosed` and an explicit `scope` |
-| Token on model calls | The `agent` component mounts the projected `agentgateway` ServiceAccount token and sets `LLM_GATEWAY_AUTH_MODE=workload-token` whenever guardrails are on. Image `strands-agent-base` v1.8.0 sends it as the bearer on every model call and re-reads the file on rotation. Without it the route answers 401. The chart default stays v1.7.0 until a follow-up pull request bumps it to the published v1.8.0 image, so until then set a v1.8.0 image per cluster. The token also reaches Bifrost because `credentialPassthrough` is on (accepted, D-1) |
+| Token on model calls | The `agent` component mounts the projected `agentgateway` ServiceAccount token and sets `LLM_GATEWAY_AUTH_MODE=workload-token` whenever guardrails are on. Image `strands-agent-base` v1.8.0 sends it as the bearer on every model call and re-reads the file on rotation. Without it the route answers 401. The chart default agent image is the published v1.8.0 (#217), so a guarded agent works on the default with no per-cluster image setting. The token also reaches Bifrost because `credentialPassthrough` is on (accepted, D-1) |
 | Guardrail objects | In `crossplane-agentcore`: `provider-aws-bedrock` v2.9.0 with its own ServiceAccount, `DeploymentRuntimeConfig` and Pod Identity role (writes limited to guardrails tagged for the cluster, one unconditioned read statement), and a `Guardrail` and `GuardrailVersion` per profile on the Standard tier with the cross-Region profile as an ARN |
 | Gateway IAM | A Pod Identity role for the proxy ServiceAccount with `bedrock:ApplyGuardrail` on cluster-tagged guardrails and on the cross-Region guardrail profile |
 | Binder | A PostSync Job and a repair CronJob in `agent-gateway`. They write each profile's whole guard item (from chart values, through the binder ConfigMap, plus the real guardrail ID and version) into its policy. Argo CD ignores `promptGuard.request` as a whole, so a Git change to a guard applies within one sync (D-6) |
 | Admission | CUE checks on the `guardrails` block: the profile must be in the catalog, it cannot be lower than the namespace minimum, and `enabled: false` is rejected in a required namespace. An absent block there means on at the minimum. With guardrails on, an `env` entry named `LLM_GATEWAY_URL`, `LLM_GATEWAY_AUTH_MODE`, `WORKLOAD_TOKEN_PATH` or `GUARDRAIL_REJECT_MESSAGE` is rejected |
 | Metrics and rules | An `AgentgatewayPolicy` adds the `agent` attribute to `agentgateway_requests_total`. Recording rules build `oap_agent_guardrail_*`. One rule source feeds two renders: a `PrometheusRule` for clusters with a rule-evaluating Prometheus, and a `RuleGroupNamespace` that loads the same groups into Amazon Managed Prometheus on the control-plane cluster (D-2). The proxy pods are scraped once (D-5) |
 | Alerts and dashboard | `GuardrailFailClosedRefusals`, `GuardrailFailOpenFired` and `GuardrailDataStale`, and the Agent Guardrails dashboard, imported into Amazon Managed Grafana with no manual step |
-| Violation trace tag | `strands-agent-base` v1.8.0 adds `guardrail:blocked` and `guardrail:profile:<profile>` to the Langfuse trace of a model call refused with the platform rejection message (HTTP 403), and `guardrail:error` for an HTTP 503 from a guarded route (D8). It runs only for agents with `LLM_GATEWAY_AUTH_MODE=workload-token`. Unit tests read the exported spans. A live run saw the tags on a stored trace, but its raw evidence (trace JSON, pod image ID) was not saved, so that live result is not yet independently verifiable. A 503 passed through from upstream is also tagged `guardrail:error` |
+| Violation trace tag | `strands-agent-base` v1.8.0 adds `guardrail:blocked` and `guardrail:profile:<profile>` to the Langfuse trace of a model call refused with the platform rejection message (HTTP 403), and `guardrail:error` for an HTTP 503 from a guarded route (D8). It runs only for agents with `LLM_GATEWAY_AUTH_MODE=workload-token`. Unit tests read the exported spans. A live run on the published v1.8.0 default image saw both tags on the stored trace of a blocked call and no guardrail tag on the trace of a clean call. A 503 passed through from upstream is also tagged `guardrail:error` |
 | Flag | `agent_guardrails` in `enabled-addons.yaml`, off in every overlay. The registry derives `guardrails.enabled` for the three charts from it |
 
 Phase 1 ships **off by default** in every overlay, as `agent_evaluation: false`
@@ -1919,10 +1913,10 @@ anything**
 11. ~~**Is an agentgateway upgrade on the table?**~~ **Answered in review:
     yes, as Phase 0.** Fail-closed guards need ≥ v1.6.0 (§D4), and v1.7.0 is
     the target because it also brings `mcp.params` for §3.10. It lands as its
-    own PR that runs the identity and delegation live tests. What stays open is
-    the chart check: OAP pins v1.4.1 behind a deliberate note that the
-    `cr.agentgateway.dev` charts version independently of upstream, so the
-    upgrade PR must pull and diff the **chart** at the new tag, not trust the
+    own PR that runs the identity and delegation live tests. The chart check
+    was done in #201: OAP's registry carries a deliberate note that the
+    `cr.agentgateway.dev` charts version independently of upstream, and that PR
+    pulled and diffed the **chart** at the new tag instead of trusting the
     release tag.
 12. ~~**Which §D4 option, given that `bedrockGuardrails` fails open?**~~
     **Answered in review: none of them.** @shapirov103 found the upstream fix:
@@ -2062,7 +2056,7 @@ the maintainer's. Changes are in the sections listed. Pull request text uses
 (§6), and #146 is Phase 3.
 | # | Topic | Result |
 |---|---|---|
-| 1 | Agent token on model calls | Agreed. Volume pinned to the `gateway-identity` trait by a test. The chart default stays v1.7.0 until a follow-up pull request bumps it to the published v1.8.0 image. Until then a v1.8.0 image must be set per cluster (or on the agent) before a guarded call can succeed. The agent token reaching Bifrost is accepted (OPEN-1, D-1) |
+| 1 | Agent token on model calls | Agreed. Volume pinned to the `gateway-identity` trait by a test. Decided: the chart default agent image is the published v1.8.0 (#217), so a guarded call succeeds on the default image with no per-cluster or per-agent image setting. The agent token reaching Bifrost is accepted (OPEN-1, D-1) |
 | 2 | Per-agent attribution | Changed. Request counter with an `agent` attribute (§D8, OPEN-2) |
 | 3 | Provider location and version | Agreed on `crossplane-agentcore`. Only the ProviderConfig is shared. Pin v2.9.0 (§D3, OPEN-4) |
 | 4 | IAM scope | Gateway role unchanged. Provider role limited by tag (§D3, GAP-2) |
