@@ -33,9 +33,15 @@ Prerequisites: Crossplane must be installed with `provider-family-aws`, `provide
 ### Langfuse blob storage (wave 5)
 
 Langfuse stores its event blobs in a real S3 bucket, created by the **ACK S3
-controller** (`templates/s3-blob-store.yaml`). The IAM role and the Pod Identity
-associations use Crossplane, as everywhere else in this chart; only the bucket
-uses ACK, because the platform does not install `provider-aws-s3`.
+controller**. The chart (`templates/s3-blob-store.yaml`) renders one
+`S3BucketApp` instance (`kro.run/v1alpha1`) of appmod-blueprints'
+`s3bucketapp.kro.run` RGD
+(`gitops/addons/charts/kro/resource-groups/manifests/rg-s3-bucket-app.yaml`),
+and kro renders the ACK `Bucket` and its `IAMRoleSelector` from it. That RGD
+must be installed on the hub; without it the instance stays OutOfSync and no
+bucket is created. The IAM role and the Pod Identity associations use
+Crossplane, as everywhere else in this chart; only the bucket uses ACK, because
+the platform does not install `provider-aws-s3`.
 
 **Which controller serves the Bucket.** On these hubs ACK runs as the **EKS managed
 capability**, not as the in-cluster open-source controllers: `rg-eks.yaml` declares
@@ -55,12 +61,15 @@ carries `AssumeWorkloadRoles` (`sts:AssumeRole` on `<resourcePrefix>-cluster-mgm
 `ManageIRSARoles` and `SelfManageHub`, but no per-service data-plane permission such
 as S3. ACK assumes a `cluster-mgmt` role only in a namespace an `IAMRoleSelector`
 covers. The hub's `multi_acct` selectors cover the hub's own namespace, not
-`langfuse`, so the chart creates one more: `<namespace>-langfuse-s3`, mapping the
-`s3.services.k8s.aws` group in the Langfuse namespace, and only the chart's Bucket
-(by label), to `arn:<partition>:iam::<accountId>:role/<resourcePrefix>-cluster-mgmt-s3`.
+`langfuse`, so the S3BucketApp RGD creates one more:
+`<namespace>-langfuse-blob-store-s3app`, mapping the `s3.services.k8s.aws` Bucket
+kind in the Langfuse namespace, and only this instance's Bucket (by the label
+`s3bucketapp.kro.run/instance=langfuse-blob-store`), to
+`arn:aws:iam::<accountId>:role/<resourcePrefix>-cluster-mgmt-s3`.
 The cluster providers create that role with `AmazonS3FullAccess`. The account id comes
-from the cluster secret's `aws_account_id` annotation, the partition from
-`aws_partition` (default `aws`). On an `rg-eks` hub, without the selector ACK falls
+from the cluster secret's `aws_account_id` annotation. The RGD writes the `aws`
+partition, so on an `aws-cn` or `aws-us-gov` hub the managed mode fails the render;
+use `s3.manageBucket: false` there. On an `rg-eks` hub, without the selector ACK falls
 back to the capability role and `CreateBucket` is denied, the same failure the
 overlay documents for `ec2:CreateVpc` on spoke namespaces. On a `kind-crossplane` hub
 the capability role is `<hub>-ACKCapabilityRole`, which assumes `cluster-mgmt-*`
@@ -75,6 +84,7 @@ to `<resourcePrefix>-cluster-mgmt-s3`; it does not narrow that role, which is th
 cluster provider's account-level S3 management role rather than one scoped to
 this bucket. Least privilege for the Langfuse namespace therefore also depends on
 Kubernetes RBAC: keep create, update and delete on `buckets.s3.services.k8s.aws`
+and `s3bucketapps.kro.run`
 in that namespace, and on the cluster-scoped `IAMRoleSelector` kind, with Argo CD
 and platform operators, as for any other ACK resource on the hub. A
 bucket-scoped management role would remove that dependency; it belongs in the
@@ -84,10 +94,13 @@ Identity role described in the chart.
 
 **Health.** Argo CD has health checks for `*.services.k8s.aws/*` and
 `*.aws.upbound.io/*` (appmod `gitops/addons/configs/argo-cd/values.yaml`, and the
-upstream built-ins on the managed Argo CD capability): a Bucket that is not Ready
-holds its sync wave at Progressing, and `ACK.Terminal` / `ACK.Recoverable` show as
-Degraded. So a denied create normally surfaces rather than hiding behind healthy
-pods. When a managed resource is involved, confirm with
+upstream built-ins on the managed Argo CD capability), but none for kro
+instances. The chart applies the `S3BucketApp`, not the Bucket, so the instance
+reads Healthy as soon as it is applied and does not hold the Deployments' sync
+wave while kro and ACK create the bucket; uploads fail until the bucket exists.
+A denied or Terminal create shows on the kro-rendered Bucket, which Argo CD
+lists as a child of the instance. Confirm with
+`kubectl -n <langfuse-namespace> get s3bucketapp` and
 `kubectl -n <langfuse-namespace> describe bucket` rather than the Application's
 colour.
 
@@ -101,10 +114,15 @@ Region names, and when the pods' IAM role name would exceed 64.
 
 #### Reinstalling or adopting a bucket
 
-The Bucket carries `services.k8s.aws/adoption-policy: adopt-or-create` and
-`adoption-fields: {"name": "<bucket>"}`. When a bucket of that name already
+With the `retain` deletion policy (the default, and always with an explicit
+`s3.bucket`), the S3BucketApp sets `adoptionPolicy: adopt-or-create`, and the RGD
+renders `services.k8s.aws/adoption-policy: adopt-or-create` and
+`adoption-fields: {"name":"<bucket>"}` on the Bucket. When a bucket of that name already
 exists, ACK takes it over instead of setting `ACK.Terminal` with the message
-`Resource already exists`. Two cases need it:
+`Resource already exists`. With `retainOnDelete: false` the chart sets
+`create-only` instead, because the RGD forces `retain` under any adoption
+policy; an existing bucket of the derived name then goes `ACK.Terminal`. Two
+cases need adoption:
 
 - **a reinstall after the default retain**: removing the addon kept the bucket,
   and re-enabling it derives the same name;
@@ -121,8 +139,8 @@ kubectl -n <langfuse-namespace> get buckets.s3.services.k8s.aws \
 ```
 
 If the TERMINAL column reads `Resource already exists`, adoption is not
-available there. The Bucket is at sync wave -4, so nothing after it starts until
-this is resolved. Either export the old bucket's objects and delete it, so the
+available there. The pods start anyway (the S3BucketApp does not hold the sync
+wave, see "Health"), and their uploads fail until this is resolved. Either export the old bucket's objects and delete it, so the
 next sync creates it, or set `s3.bucket` to a new, unused name.
 
 What adoption does to the bucket: ACK reconciles it to the chart's spec, which
@@ -157,8 +175,9 @@ The chart checks none of the following, so the operator does:
   and `task langfuse:empty-blob-store` refuses (it finds no Bucket CR).
 
 **Switching a live install from the managed mode to `false`.** The switch stops
-rendering the Bucket CR and its `IAMRoleSelector`, but only a prune removes
-them from the cluster, and the bucket is unmanaged only once the Bucket CR is
+rendering the S3BucketApp, but only a prune removes it from the cluster; kro
+then deletes the Bucket CR and its `IAMRoleSelector`. The bucket is unmanaged
+only once the Bucket CR is
 gone: while it exists, ACK keeps reconciling the bucket to its spec. Deleting the
 CR is safe only under the `retain` deletion policy, which removes it with no AWS
 call. Under `delete` (`retainOnDelete: false`, no `s3.bucket`), ACK calls
@@ -177,28 +196,30 @@ In `false` mode the chart renders no Bucket CR to carry the annotation, so
    `manageBucket: true`), sync, and read it again. Go on only when it reads
    `retain`.
 2. Set `s3.manageBucket: false` in git and sync. A hub whose Application
-   prunes (this repo's `_defaults.yaml`) deletes the Bucket CR and the
-   `IAMRoleSelector` in that sync. A hub that overrides prune to `false` (see
-   "Upgrading an existing install") keeps both; it shows the Application
-   OutOfSync, and the Bucket CR is still reconciled. Prune them once:
+   prunes (this repo's `_defaults.yaml`) deletes the S3BucketApp in that sync,
+   and kro deletes the Bucket CR and the `IAMRoleSelector`. A hub that
+   overrides prune to `false` (see "Upgrading an existing install") keeps the
+   instance; it shows the Application OutOfSync, and the Bucket CR is still
+   reconciled. Prune it once:
 
    ```bash
    argocd app sync <langfuse-application> --prune
    ```
 
-3. Check that both are gone before treating the bucket as unmanaged:
+3. Check that all three are gone before treating the bucket as unmanaged:
 
    ```bash
+   kubectl -n <langfuse-namespace> get s3bucketapps.kro.run
    kubectl -n <langfuse-namespace> get buckets.s3.services.k8s.aws
-   kubectl get iamroleselectors.services.k8s.aws <langfuse-namespace>-langfuse-s3 --ignore-not-found
+   kubectl get iamroleselectors.services.k8s.aws <langfuse-namespace>-langfuse-blob-store-s3app --ignore-not-found
    ```
 
-   Both must print nothing (`No resources found` for the first). A Bucket CR
+   All must print nothing (`No resources found` for the first two). A Bucket CR
    still listed with a `deletionTimestamp` waits on its ACK finalizer; it is
    still managed until the controller releases it.
 
-**Configuration the chart does not set.** The Bucket spec sets only the name,
-placement and the four public-access flags. ACK resets every other field it
+**Configuration the chart does not set.** The Bucket the RGD renders sets only
+the name, placement, the four public-access flags and an empty tag set. ACK resets every other field it
 manages to the spec on each reconcile, on the chart's own bucket as well as an
 adopted one: encryption (S3 then applies its default SSE-S3), versioning, the
 bucket policy, lifecycle rules and tags. Set any of these out of band and they do

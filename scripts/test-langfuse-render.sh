@@ -67,7 +67,7 @@ printf 'rendering (must succeed)\n'
 
 DERIVED="--set global.awsRegion=eu-west-1 --set global.resourcePrefix=peeks --set clusterName=peeks-hub"
 # shellcheck disable=SC2086
-ok  'ACK Bucket, not Crossplane'        'apiVersion: s3.services.k8s.aws/v1alpha1' $DERIVED
+ok  'S3BucketApp (kro RGD), not Crossplane' 'kind: S3BucketApp'             $DERIVED
 # shellcheck disable=SC2086
 ok  'derived bucket name'               'name: peeks-hub-langfuse-012345678901-eu-west-1'          $DERIVED
 # shellcheck disable=SC2086
@@ -79,22 +79,23 @@ absent 'no separate PublicAccessBlock'  'kind: BucketPublicAccessBlock'         
 # shellcheck disable=SC2086
 absent 'no langfuse-minio object left'  'name: langfuse-minio'                     $DERIVED
 
-# LocationConstraint must be present everywhere EXCEPT us-east-1, where S3
-# rejects an explicit constraint with InvalidLocationConstraint.
+# The S3BucketApp RGD places the bucket from the services.k8s.aws/region
+# annotation and renders no createBucketConfiguration, so the chart must not
+# carry one either (us-east-1 rejects it as InvalidLocationConstraint).
 # shellcheck disable=SC2086
-ok     'locationConstraint in eu-west-1' 'locationConstraint: eu-west-1'            $DERIVED
-absent 'locationConstraint omitted in us-east-1' 'locationConstraint' \
+absent 'no locationConstraint in eu-west-1' 'locationConstraint'           $DERIVED
+absent 'no locationConstraint in us-east-1' 'locationConstraint' \
   --set global.awsRegion=us-east-1 --set global.resourcePrefix=peeks --set clusterName=peeks-hub
 
-# retainOnDelete drives the ACK deletion-policy annotation. The string form
-# matters because the addon registry templates values as strings, and a non-empty
-# string is truthy in Helm.
+# retainOnDelete drives the S3BucketApp deletionPolicy, which the RGD turns into
+# the ACK deletion-policy annotation. The string form matters because the addon
+# registry templates values as strings, and a non-empty string is truthy in Helm.
 # shellcheck disable=SC2086
-ok 'default retains'      'services.k8s.aws/deletion-policy: retain' $DERIVED
+ok 'default retains'      'deletionPolicy: retain' $DERIVED
 # shellcheck disable=SC2086
-ok 'bool false deletes'   'services.k8s.aws/deletion-policy: delete' $DERIVED --set s3.retainOnDelete=false
+ok 'bool false deletes'   'deletionPolicy: delete' $DERIVED --set s3.retainOnDelete=false
 # shellcheck disable=SC2086
-ok 'string "false" deletes' 'services.k8s.aws/deletion-policy: delete' $DERIVED --set-string s3.retainOnDelete=false
+ok 'string "false" deletes' 'deletionPolicy: delete' $DERIVED --set-string s3.retainOnDelete=false
 
 # The role name must come from prefix+cluster, never from the bucket: an adopted
 # bucket would otherwise yield a role with no resource prefix, and a 63-char
@@ -111,13 +112,10 @@ ok 'prefix-substring is NOT treated as present' 'name: peeks-peeksdemo-hub-langf
 
 # An explicit s3.bucket may name a bucket that already exists. ACK adopts it, so
 # the chart must never be able to delete it: retainOnDelete=false is overridden.
-ok 'adopted bucket always retains' 'services.k8s.aws/deletion-policy: retain' \
+ok 'adopted bucket always retains' 'deletionPolicy: retain' \
   --set global.awsRegion=eu-west-1 --set global.resourcePrefix=peeks \
   --set clusterName=peeks-hub --set s3.bucket=my-adopted-bucket --set s3.retainOnDelete=false
 
-# ACK places the bucket from the region annotation (steering: ack-and-crossplane §4).
-# shellcheck disable=SC2086
-ok 'Bucket carries the ACK region annotation' 'services.k8s.aws/region: eu-west-1' $DERIVED
 
 # --- renders that must FAIL, with a named reason ------------------------------
 
@@ -205,21 +203,21 @@ def check(name, ok, msg=""):
     res.append(("PASS" if ok else "FAIL", name, msg))
 
 cms = [d for d in kind("ConfigMap") if d["metadata"]["name"] == "langfuse-config"]
-buckets = [d for d in kind("Bucket") if d["apiVersion"].startswith("s3.services.k8s.aws/")]
+buckets = [d for d in kind("S3BucketApp") if d["apiVersion"] == "kro.run/v1alpha1"]
 roles = [d for d in kind("Role") if d["metadata"]["name"].endswith("-langfuse-s3-role")]
 pias = [d for d in kind("PodIdentityAssociation") if d["metadata"]["name"].endswith("-s3")]
 sas = {d["metadata"]["name"]: d for d in kind("ServiceAccount")}
 deps = {d["metadata"]["name"]: d for d in kind("Deployment")}
 if not (len(cms) == 1 and len(buckets) == 1 and len(roles) == 1):
-    print("FAIL\tobjects present\tconfigmaps=%d buckets=%d roles=%d" % (len(cms), len(buckets), len(roles)))
+    print("FAIL\tobjects present\tconfigmaps=%d s3bucketapps=%d roles=%d" % (len(cms), len(buckets), len(roles)))
     sys.exit(0)
 cm, b, role = cms[0], buckets[0], roles[0]
 
+# kro renders the ACK Bucket in the instance namespace, named spec.name.
 name = b["spec"]["name"]
 cmb = cm["data"].get("LANGFUSE_S3_EVENT_UPLOAD_BUCKET")
-check("ConfigMap bucket == Bucket spec.name", cmb == name, "configmap=%r bucket=%r" % (cmb, name))
-check("Bucket metadata.name == spec.name", b["metadata"]["name"] == name, b["metadata"]["name"])
-check("Bucket metadata.namespace == release namespace",
+check("ConfigMap bucket == S3BucketApp spec.name", cmb == name, "configmap=%r bucket=%r" % (cmb, name))
+check("S3BucketApp metadata.namespace == release namespace",
       b["metadata"].get("namespace") == ns, repr(b["metadata"].get("namespace")))
 
 pab = b["spec"].get("publicAccessBlock") or {}
@@ -309,74 +307,92 @@ guard '64-character bucket rejected'  'is not valid'       $R $P $C --set s3.buc
 # shellcheck disable=SC2086
 guard 'reserved --ol-s3'              'reserves for access points' $R $P $C --set s3.bucket=foo--ol-s3
 
-# --- ACK role selection -------------------------------------------------------
+# --- the S3BucketApp instance (appmod s3bucketapp.kro.run) --------------------
 #
-# Without an IAMRoleSelector for the release namespace, ACK falls back to the
-# capability role, which holds no S3 permission, and CreateBucket is denied.
-# These pin that the selector exists, points at the cluster-mgmt-s3 role of this
-# prefix and account, covers exactly this namespace and Bucket kind, and selects
-# the Bucket by a label the Bucket actually carries.
+# The chart no longer renders the ACK Bucket or its IAMRoleSelector: the
+# S3BucketApp RGD of appmod-blueprints (#1383,
+# gitops/addons/charts/kro/resource-groups/manifests/rg-s3-bucket-app.yaml)
+# renders both from the instance. These pin the instance against that RGD's
+# schema: every spec key the chart sets must exist there (kro rejects an
+# unknown field), and the values must give the retain / adoption / public-access
+# behaviour the chart used to render inline. RGD_FIELDS is copied from the RGD;
+# update it with the RGD.
+#
+# The task langfuse:empty-blob-store finds the Bucket by the label the RGD puts
+# on it, s3bucketapp.kro.run/instance=<instance name>, so its label selector is
+# read from Taskfile.yml and checked against the rendered instance name.
 
-printf 'ACK IAMRoleSelector\n'
+printf 'S3BucketApp instance\n'
 
-SELECTOR_PY='
-import sys, yaml
-ns, retain = sys.argv[1], sys.argv[2] == "retain"
+INSTANCE_PY='
+import re, sys, yaml
+ns, mode, prefix, taskfile = sys.argv[1:5]
+RGD_FIELDS = {"name", "region", "accountId", "resourcePrefix", "deletionPolicy",
+              "adoptionPolicy", "publicAccessBlock", "awsTags"}
+PAB = {"blockPublicACLs", "blockPublicPolicy", "ignorePublicACLs", "restrictPublicBuckets"}
 docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
-sel = [d for d in docs if d.get("kind") == "IAMRoleSelector"]
-bkt = [d for d in docs if d.get("kind") == "Bucket"]
+inst = [d for d in docs if d.get("kind") == "S3BucketApp"]
+ack = [d for d in docs if str(d.get("apiVersion", "")).startswith(("s3.services.k8s.aws/", "services.k8s.aws/"))]
 res = []
 def check(n, ok, msg=""): res.append(("PASS" if ok else "FAIL", n, msg))
-if len(sel) != 1 or len(bkt) != 1:
-    print("FAIL\texactly one selector and one Bucket\tselectors=%d buckets=%d" % (len(sel), len(bkt))); sys.exit(0)
-s, b = sel[0], bkt[0]
-sp = s["spec"]
-check("selector ARN is <prefix>-cluster-mgmt-s3 in the hub account",
-      sp.get("arn") == "arn:aws:iam::012345678901:role/peeks-cluster-mgmt-s3", repr(sp.get("arn")))
-check("selector is cluster-scoped and named after the namespace",
-      "namespace" not in s["metadata"] and s["metadata"]["name"] == ns + "-langfuse-s3", repr(s["metadata"]))
-check("selector covers exactly the release namespace",
-      (sp.get("namespaceSelector") or {}).get("names") == [ns], repr(sp.get("namespaceSelector")))
-check("selector covers the s3 Bucket kind only",
-      sp.get("resourceTypeSelector") == [{"group": "s3.services.k8s.aws", "kind": "Bucket", "version": "v1alpha1"}],
-      repr(sp.get("resourceTypeSelector")))
-want = (sp.get("resourceLabelSelector") or {}).get("matchLabels") or {}
-have = b["metadata"].get("labels") or {}
-check("selector label matches a label on the Bucket",
-      bool(want) and all(have.get(k) == v for k, v in want.items()), "want=%r have=%r" % (want, have))
-wave = lambda d: int(d["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"])
-check("selector applied before the Bucket", wave(s) < wave(b), "%d vs %d" % (wave(s), wave(b)))
-opts = s["metadata"]["annotations"].get("argocd.argoproj.io/sync-options", "")
-if retain:
-    check("selector is deleted with the Application", "Delete=false" not in opts, opts)
-else:
-    check("selector outlives the Application (Delete=false)", "Delete=false" in opts, opts)
+check("chart renders no ACK Bucket and no IAMRoleSelector itself", not ack,
+      repr(["%s/%s" % (d["kind"], d["metadata"]["name"]) for d in ack]))
+if len(inst) != 1:
+    print("FAIL\texactly one S3BucketApp\tfound %d" % len(inst)); sys.exit(0)
+i = inst[0]; sp = i["spec"]; md = i["metadata"]
+check("apiVersion kro.run/v1alpha1", i["apiVersion"] == "kro.run/v1alpha1", i["apiVersion"])
+check("in the release namespace", md.get("namespace") == ns, repr(md.get("namespace")))
+check("spec keys all exist in the RGD schema", set(sp) <= RGD_FIELDS, repr(sorted(set(sp) - RGD_FIELDS)))
+check("region, accountId (string) and resourcePrefix set",
+      sp.get("region") == "eu-west-1" and sp.get("accountId") == "012345678901" and sp.get("resourcePrefix") == prefix,
+      repr({k: sp.get(k) for k in ("region", "accountId", "resourcePrefix")}))
+pab = sp.get("publicAccessBlock") or {}
+check("all four publicAccessBlock flags true, ACK spelling",
+      set(pab) == PAB and all(v is True for v in pab.values()), repr(pab))
+want = {"retain": ("retain", "adopt-or-create"), "delete": ("delete", "create-only")}[mode]
+got = (sp.get("deletionPolicy"), sp.get("adoptionPolicy"))
+check("deletionPolicy / adoptionPolicy for %s" % mode, got == want, "got %r want %r" % (got, want))
+opts = (md.get("annotations") or {}).get("argocd.argoproj.io/sync-options", "")
+check("SkipDryRunOnMissingResource (CRD comes from the RGD)", "SkipDryRunOnMissingResource=true" in opts, opts)
+wave = lambda d: int(((d.get("metadata") or {}).get("annotations") or {}).get("argocd.argoproj.io/sync-wave", "0"))
+deps = [d for d in docs if d.get("kind") == "Deployment" and d["metadata"]["name"] in ("langfuse", "langfuse-worker")]
+check("instance applied before the Deployments",
+      len(deps) == 2 and all(wave(i) < wave(d) for d in deps), repr([(d["metadata"]["name"], wave(d)) for d in deps]))
+m = re.findall(r"-l s3bucketapp\.kro\.run/instance=([A-Za-z0-9._-]+)", open(taskfile).read())
+check("empty-blob-store selects the label the RGD sets on this Bucket",
+      m == [md["name"]], "taskfile=%r instance=%r" % (m, md["name"]))
 for st, n, msg in res: print("\t".join([st, n, msg]))
 '
 
-selector() { # selector <label> <retain|delete> <args...>
+instance() { # instance <label> <retain|delete> <args...>
   local label="$1" mode="$2"; shift 2
   local out lines
   out=$(base --namespace lf-ns "$@") || { fail "$label: render" "$(printf '%s' "$out" | tail -1)"; return; }
-  lines=$(printf '%s' "$out" | python3 -c "$SELECTOR_PY" lf-ns "$mode" 2>&1) \
-    || { fail "$label: selector check" "$lines"; return; }
+  lines=$(printf '%s' "$out" | python3 -c "$INSTANCE_PY" lf-ns "$mode" "${P#*=}" "$CHART/../../../../Taskfile.yml" 2>&1) \
+    || { fail "$label: instance check" "$lines"; return; }
   while IFS=$'\t' read -r st n msg; do
     if [ "$st" = PASS ]; then pass "$label: $n"; else fail "$label: $n" "$msg"; fi
   done <<<"$lines"
 }
 
 # shellcheck disable=SC2086
-selector retain retain $R $P $C
+instance retain retain $R $P $C
 # shellcheck disable=SC2086
-selector delete delete $R $P $C --set s3.retainOnDelete=false
+instance delete delete $R $P $C --set s3.retainOnDelete=false
+# An explicit bucket may already exist elsewhere: always retain and adopt.
+# shellcheck disable=SC2086
+instance explicit retain $R $P $C --set s3.bucket=my-adopted-bucket --set s3.retainOnDelete=false
 
-# Partition: the ARNs follow global.awsPartition (GovCloud / China hubs).
+# Partition. The RGD writes arn:aws: into its selector, so the managed mode is
+# refused on any other partition rather than rendering a selector ACK cannot
+# use. The pod role still follows global.awsPartition, so an unmanaged bucket
+# works on GovCloud / China hubs.
 # shellcheck disable=SC2086
-ok     'partition in selector ARN'      'arn: arn:aws-cn:iam::012345678901:role/peeks-cluster-mgmt-s3' $R $P $C --set global.awsPartition=aws-cn
+guard  'managed mode refused outside the aws partition' 'needs global.awsPartition=aws' $R $P $C --set global.awsPartition=aws-cn
 # shellcheck disable=SC2086
-ok     'partition in pod bucket policy' '"Resource": "arn:aws-cn:s3:::peeks-hub-langfuse-012345678901-eu-west-1/\*"'   $R $P $C --set global.awsPartition=aws-cn
+ok     'partition in pod bucket policy (unmanaged)' '"Resource": "arn:aws-cn:s3:::my-existing-bucket/\*"' $R $P $C --set global.awsPartition=aws-cn --set s3.manageBucket=false --set s3.bucket=my-existing-bucket
 # shellcheck disable=SC2086
-absent 'no hardcoded arn:aws:s3 left'   'arn:aws:s3:::'                                                $R $P $C --set global.awsPartition=aws-cn
+absent 'no hardcoded arn:aws:s3 left (unmanaged)' 'arn:aws:s3:::' $R $P $C --set global.awsPartition=aws-cn --set s3.manageBucket=false --set s3.bucket=my-existing-bucket
 
 # shellcheck disable=SC2086
 guard 'accountId required'   'global.accountId must be set'  $R $P $C --set-string global.accountId=
@@ -393,7 +409,7 @@ name_of() { # name_of <args...> -> Bucket spec.name, or the render error
   base "$@" | python3 -c '
 import sys, yaml
 for d in yaml.safe_load_all(sys.stdin):
-    if d and d.get("kind") == "Bucket": print(d["spec"]["name"])' 2>&1
+    if d and d.get("kind") == "S3BucketApp": print(d["spec"]["name"])' 2>&1
 }
 # shellcheck disable=SC2086
 N1=$(name_of $R $P $C)
@@ -415,29 +431,28 @@ ok    'longest base + longest Region fits'  'name: peeks-abcdefghijklmnopqrst-la
 guard 'base one character too long'        'is not valid' \
   $P --set global.awsRegion=ap-southeast-2 --set clusterName=abcdefghijklmnopqrstu
 
-# Adoption: rendered on every Bucket, keyed by the bucket name.
+# Adoption: the S3BucketApp adoptionPolicy. The RGD renders adoption-fields
+# {"name": spec.name} itself and forces retain on any adopt policy, so the
+# delete policy has to go with create-only (no adoption).
 ADOPT_PY='
-import sys, yaml, json
-want = sys.argv[1]
+import sys, yaml
+want, policy = sys.argv[1], sys.argv[2]
 for d in yaml.safe_load_all(sys.stdin):
-    if d and d.get("kind") == "Bucket":
-        a = d["metadata"].get("annotations") or {}
-        pol = a.get("services.k8s.aws/adoption-policy")
-        try: fields = json.loads(a.get("services.k8s.aws/adoption-fields", ""))
-        except ValueError as e: fields = "unparseable: %s" % e
-        ok = pol == "adopt-or-create" and fields == {"name": d["spec"]["name"]} and d["spec"]["name"] == want
-        print("OK" if ok else "policy=%r fields=%r name=%r" % (pol, fields, d["spec"]["name"]))'
-adopt() { # adopt <label> <expected-bucket> <args...>
-  local label="$1" want="$2"; shift 2
-  local got; got=$(base "$@" | python3 -c "$ADOPT_PY" "$want" 2>&1)
+    if d and d.get("kind") == "S3BucketApp":
+        sp = d["spec"]
+        ok = sp.get("adoptionPolicy") == policy and sp["name"] == want
+        print("OK" if ok else "adoptionPolicy=%r name=%r" % (sp.get("adoptionPolicy"), sp["name"]))'
+adopt() { # adopt <label> <expected-policy> <expected-bucket> <args...>
+  local label="$1" policy="$2" want="$3"; shift 3
+  local got; got=$(base "$@" | python3 -c "$ADOPT_PY" "$want" "$policy" 2>&1)
   if [ "$got" = OK ]; then pass "$label"; else fail "$label" "$got"; fi
 }
 # shellcheck disable=SC2086
-adopt 'adopt-or-create on the derived bucket' "$N1" $R $P $C
+adopt 'adopt-or-create on the derived bucket' adopt-or-create "$N1" $R $P $C
 # shellcheck disable=SC2086
-adopt 'adopt-or-create on an explicit bucket' my-adopted-bucket $R $P $C --set s3.bucket=my-adopted-bucket
+adopt 'adopt-or-create on an explicit bucket' adopt-or-create my-adopted-bucket $R $P $C --set s3.bucket=my-adopted-bucket
 # shellcheck disable=SC2086
-adopt 'adopt-or-create with the delete policy' "$N1" $R $P $C --set s3.retainOnDelete=false
+adopt 'create-only with the delete policy' create-only "$N1" $R $P $C --set s3.retainOnDelete=false
 
 # IAM caps role names at 64. The derived bucket bounds the base; an explicit
 # s3.bucket does not, so the role guard is what fires there.
@@ -519,9 +534,10 @@ docs = [d for d in yaml.safe_load_all(sys.stdin) if isinstance(d, dict)]
 def kind(k): return [d for d in docs if d.get("kind") == k]
 res = []
 def check(n, ok, msg=""): res.append(("PASS" if ok else "FAIL", n, msg))
-ack = [d for d in docs if str(d.get("apiVersion", "")).startswith(("s3.services.k8s.aws/", "services.k8s.aws/"))]
-buckets, sels = kind("Bucket"), kind("IAMRoleSelector")
-adopt = [d for d in docs if "services.k8s.aws/adoption-policy" in ((d.get("metadata") or {}).get("annotations") or {})]
+ack = [d for d in docs if str(d.get("apiVersion", "")).startswith(("s3.services.k8s.aws/", "services.k8s.aws/", "kro.run/"))]
+buckets, sels = kind("S3BucketApp"), kind("IAMRoleSelector") + kind("Bucket")
+adopt = [d for d in docs if "adoptionPolicy" in (d.get("spec") or {})
+         or "services.k8s.aws/adoption-policy" in ((d.get("metadata") or {}).get("annotations") or {})]
 cm = [d for d in kind("ConfigMap") if d["metadata"]["name"] == "langfuse-config"]
 cmb = cm[0]["data"].get("LANGFUSE_S3_EVENT_UPLOAD_BUCKET") if len(cm) == 1 else None
 check("ConfigMap names the bucket", cmb == want, "configmap=%r want=%r" % (cmb, want))
@@ -536,12 +552,12 @@ check("pod role scoped to this bucket",
 pias = sorted(d["spec"]["forProvider"]["serviceAccount"] for d in kind("PodIdentityAssociation") if d["metadata"]["name"].endswith("-s3"))
 check("both pods keep their Pod Identity association", pias == ["langfuse", "langfuse-worker"], repr(pias))
 if mode == "managed":
-    check("one ACK Bucket and one IAMRoleSelector", len(buckets) == 1 and len(sels) == 1,
-          "buckets=%d selectors=%d" % (len(buckets), len(sels)))
-    check("Bucket is the named bucket", len(buckets) == 1 and buckets[0]["spec"]["name"] == want,
+    check("one S3BucketApp, no inline Bucket or IAMRoleSelector", len(buckets) == 1 and not sels,
+          "s3bucketapps=%d inline=%d" % (len(buckets), len(sels)))
+    check("S3BucketApp is the named bucket", len(buckets) == 1 and buckets[0]["spec"]["name"] == want,
           repr([b["spec"]["name"] for b in buckets]))
 else:
-    check("no ACK object at all (no Bucket, no IAMRoleSelector)", not ack,
+    check("no ACK or kro object at all (no S3BucketApp, Bucket, IAMRoleSelector)", not ack,
           repr(["%s/%s" % (d["kind"], d["metadata"]["name"]) for d in ack]))
     check("no adoption annotation anywhere", not adopt,
           repr(["%s/%s" % (d["kind"], d["metadata"]["name"]) for d in adopt]))

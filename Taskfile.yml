@@ -745,11 +745,12 @@ tasks:
         #      task refuses to run while they are up, whichever way they survived.
         #   3. the Bucket CR stays in deletion, held by its finalizer, because
         #      DeleteBucket fails on a non-empty bucket; ACK keeps retrying, still
-        #      through the IAMRoleSelector, which carries Delete=false for this case
+        #      through the IAMRoleSelector, which kro deletes only after the
+        #      Bucket (and the S3BucketApp waits in deletion meanwhile)
         #   4. run this task: it finds that stuck CR (which is why it resolves the
         #      bucket from the CR and not from langfuse-config, already pruned)
-        #   5. the next ACK retry deletes the now-empty bucket; then delete the
-        #      selector, as the last line of this task prints
+        #   5. the next ACK retry deletes the now-empty bucket; kro then removes
+        #      the selector and the S3BucketApp
         #
         # So this task does not stop the writers itself. Run it at step 4.
         #
@@ -763,8 +764,10 @@ tasks:
         # the writer check below runs in the namespace whose bucket gets emptied.
         # Two independent `-A ... | head -1` lookups could pair one release's
         # bucket with another release's namespace on a hub with two of them.
-        # Selected by the chart's label, NOT by a name suffix: an adopted bucket
-        # (explicit s3.bucket) need not follow the derived pattern.
+        # Selected by the label the S3BucketApp RGD puts on the Bucket it renders
+        # (s3bucketapp.kro.run/instance=<the chart's instance name>), NOT by a
+        # name suffix: an adopted bucket (explicit s3.bucket) need not follow the
+        # derived pattern.
         # Fail closed: no match, several matches, a CR that is not being deleted,
         # or one whose policy is not delete are all refusals. This task exists for
         # step 4 only, a delete-policy Bucket held in deletion by a non-empty
@@ -772,7 +775,7 @@ tasks:
         # stderr is not redirected and there is no `|| true`: a kubectl failure
         # stops the task and says why instead of reading as "nothing found".
         CRS=$(kubectl --context "$CTX" get buckets.s3.services.k8s.aws -A \
-          -l app.kubernetes.io/component=langfuse-blob-store \
+          -l s3bucketapp.kro.run/instance=langfuse-blob-store \
           -o jsonpath='{range .items[*]}{.metadata.namespace}{"\t"}{.spec.name}{"\t"}{.metadata.deletionTimestamp}{"\t"}{.metadata.annotations.services\.k8s\.aws/deletion-policy}{"\t"}{.metadata.annotations.services\.k8s\.aws/region}{"\n"}{end}')
         MATCHES=$(printf '%s\n' "$CRS" | awk 'NF {n++} END {print n+0}')
         if [ "$MATCHES" -ne 1 ]; then
@@ -909,11 +912,8 @@ tasks:
           exit 1
         fi
         printf '✓ %s is empty (verified). The bucket itself still exists; the next ACK\n' "$BUCKET"
-        printf '  DeleteBucket retry removes it, now that it has nothing in it.\n'
-        printf '  Once the Bucket CR is gone, remove its IAMRoleSelector, which Argo CD\n'
-        printf '  leaves behind on purpose with the delete policy:\n'
-        printf '    kubectl --context %s get iamroleselectors.services.k8s.aws -o name | grep -- -langfuse-s3$\n' "$CTX"
-        printf '    kubectl --context %s delete iamroleselector <name>\n' "$CTX"
+        printf '  DeleteBucket retry removes it, now that it has nothing in it; kro then\n'
+        printf '  deletes its IAMRoleSelector and the S3BucketApp.\n'
 
   destroy:
     desc: Remove agentic platform components (does not destroy the base platform)

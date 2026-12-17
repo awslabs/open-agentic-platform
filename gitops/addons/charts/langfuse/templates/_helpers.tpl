@@ -35,7 +35,7 @@ accounts and Regions:
     but different Regions apart.
 The same name therefore always means this account's own bucket for this
 install, which is what makes adopting it on a reinstall safe (see the
-adoption-policy annotation in templates/s3-blob-store.yaml).
+S3BucketApp adoptionPolicy in templates/s3-blob-store.yaml).
 
 With a 12-digit account id and a Region of up to 14 characters the suffix is
 37 characters, so the base has 26 left before S3's 63-character limit. The
@@ -70,7 +70,8 @@ and a valid 63-character bucket produced a role name over IAM's 64-character cap
 
 {{/*
 AWS account id of this hub, validated once for every place that uses it: the
-derived bucket name and the ARN of the role the ACK IAMRoleSelector points at.
+derived bucket name and the S3BucketApp accountId, from which the RGD builds
+the ARN of the role its IAMRoleSelector points at.
 From the cluster secret's aws_account_id annotation; empty in values.yaml so the
 render fails instead of committing an account id to git.
 */}}

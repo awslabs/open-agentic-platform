@@ -13,13 +13,15 @@ global:
   # "-hub/langfuse-otel".
   resourcePrefix: ""
   # AWS account of this hub, from the cluster secret's aws_account_id annotation.
-  # Used only for the ARN of the <resourcePrefix>-cluster-mgmt-s3 role that the
-  # ACK IAMRoleSelector in templates/s3-blob-store.yaml points at. Empty on purpose:
+  # Passed to the S3BucketApp in templates/s3-blob-store.yaml, whose RGD builds
+  # from it the ARN of the <resourcePrefix>-cluster-mgmt-s3 role its
+  # IAMRoleSelector points at. Empty on purpose:
   # the render fails without it rather than committing an account id to git.
   accountId: ""
-  # AWS partition for the ARNs in templates/s3-blob-store.yaml (the selector's
-  # role ARN and the pod role's bucket policy): aws, aws-cn or aws-us-gov. Set
-  # from the cluster secret's aws_partition annotation when present.
+  # AWS partition for the pod role's bucket policy in templates/s3-blob-store.yaml:
+  # aws, aws-cn or aws-us-gov. Set from the cluster secret's aws_partition
+  # annotation when present. s3.manageBucket: true requires aws, because the
+  # S3BucketApp RGD writes arn:aws: into its selector; elsewhere the render fails.
   awsPartition: "aws"
 
 clusterName: ""
@@ -257,8 +259,8 @@ s3:
   # accounts and Regions apart), and FAILS the render if it cannot.
   # Set it to use a bucket that already exists; to keep that bucket's own
   # configuration, also set manageBucket: false below. In the default managed
-  # mode the Bucket always carries
-  # services.k8s.aws/adoption-policy: adopt-or-create, so ACK takes over an
+  # mode with retain, the S3BucketApp carries adoptionPolicy: adopt-or-create,
+  # so ACK takes over an
   # existing bucket of that name instead of going Terminal, where the controller
   # honours the ResourceAdoption gate (gitops/DEPLOYMENT.md, "Reinstalling or
   # adopting"). Adoption reconciles the bucket to this spec, so it REMOVES the
@@ -267,12 +269,14 @@ s3:
   # retain deletion policy below, so this chart never deletes a bucket it did not
   # create.
   bucket: ""
-  # Whether this chart hands the bucket to ACK (a Bucket CR plus its
-  # IAMRoleSelector). Default true: the chart creates the bucket, or adopts one
-  # of that name, and reconciles it to the chart's spec.
+  # Whether this chart hands the bucket to ACK, through an S3BucketApp instance
+  # of appmod's s3bucketapp.kro.run RGD (kro renders the Bucket CR and its
+  # IAMRoleSelector; the RGD must be installed on the hub). Default true: the
+  # bucket is created, or one of that name adopted, and reconciled to the spec.
   #
-  # false: the bucket already exists and stays yours. No Bucket CR and no
-  # IAMRoleSelector are rendered, so ACK never adopts it and never removes its
+  # false: the bucket already exists and stays yours. No S3BucketApp is
+  # rendered, so no Bucket CR and no IAMRoleSelector exist, and ACK never adopts
+  # it and never removes its
   # policy, encryption, lifecycle, tags or CORS. The name is s3.bucket, or the
   # derived name when s3.bucket is empty (a bucket retained by an earlier
   # install). The pods still get the bucket-scoped object role. The bucket must
@@ -297,6 +301,9 @@ s3:
   # the writers are gone, then empty the bucket the stuck Bucket CR still names.
   # Emptying while Langfuse runs races the writers, and deleting the CR by hand
   # is reverted by the next sync. Ignored when s3.bucket is set (see above).
+  # With false the S3BucketApp uses adoptionPolicy create-only, because the RGD
+  # forces retain under any adoption policy: an existing bucket of the derived
+  # name then makes the Bucket go ACK.Terminal instead of being adopted.
   retainOnDelete: true
 
 # Seed: auto-creates org, project, API keys on first deploy
