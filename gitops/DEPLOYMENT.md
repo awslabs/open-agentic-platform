@@ -270,7 +270,9 @@ them in S3 and those events are lost. To keep them:
 
    ```bash
    kubectl -n <langfuse-namespace> exec deploy/langfuse-redis -- sh -c '
-     Q=$(redis-cli --scan --pattern "bull:*ingestion-queue*" | cut -d: -f2 | sort -u)
+     K=$(redis-cli --scan --pattern "bull:*ingestion-queue*") ||
+       { echo "key scan failed; NOT drained" >&2; exit 1; }
+     Q=$(printf "%s\n" "$K" | cut -d: -f2 | sort -u)
      [ -n "$Q" ] || { echo "no ingestion queue keys found: check REDIS_KEY_PREFIX"; exit 1; }
      n() {
        v=$(redis-cli "$@") || v=
@@ -293,9 +295,11 @@ them in S3 and those events are lost. To keep them:
    moves from `delayed` back to `wait` when its backoff expires, so one zero
    between two moves is not a drain. "No ingestion queue keys found" is not an
    empty queue: the worker creates its queue keys when it starts, so it means
-   the scan is looking in the wrong place. Nor is `read failed ... NOT drained`:
-   the check stops, with no `pending` line, as soon as one counter read returns
-   anything but a number, so rerun it until every read succeeds. Jobs in `failed` have exhausted
+   the scan is looking in the wrong place. Nor is `key scan failed` or
+   `read failed ... NOT drained`: the check stops, with no `pending` line, when
+   the key scan exits non-zero (it may have printed only some of the queues
+   first) or as soon as one counter read returns anything but a number, so
+   rerun it until every read succeeds. Jobs in `failed` have exhausted
    their retries and are not processed again; their events are already lost;
 3. sync the Langfuse Application, then re-enable the senders;
 4. send one trace and confirm it in the Langfuse UI, with its input and output,

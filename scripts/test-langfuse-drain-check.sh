@@ -9,7 +9,9 @@
 # arithmetic, where an empty value counts as 0: when key discovery worked but
 # every counter read failed (redis-cli printing nothing, or an error), it printed
 # `pending=0` and exited 0. A drain must be reported only from a numeric result
-# for every read.
+# for every read. Likewise a key scan that printed one queue and then failed
+# was piped into cut/sort with its exit status lost, so the check counted only
+# the queues found before the failure and could print `pending=0`.
 #
 # The snippet is taken verbatim from DEPLOYMENT.md (the body of its `sh -c '...'`),
 # so this tests the shipped text, not a copy. It runs under `sh`.
@@ -47,7 +49,13 @@ PY
 mkdir -p "$WORK/bin"
 cat >"$WORK/bin/redis-cli" <<'STUB'
 #!/bin/sh
-if [ "$1" = "--scan" ]; then printf '%s' "${R_SCAN:-}"; exit 0; fi
+if [ "$1" = "--scan" ]; then
+  printf '%s' "${R_SCAN:-}"
+  # R_SCAN_FAIL=1: the scan prints what it found so far, then fails (a dropped
+  # connection mid-scan), so discovery is partial.
+  if [ -n "${R_SCAN_FAIL:-}" ]; then echo "Error: Connection reset by peer" >&2; exit 1; fi
+  exit 0
+fi
 case "${R_MODE:-ok}" in
   ok)       printf '%s\n' "${R_VAL:-0}" ;;
   empty)    : ;;
@@ -92,6 +100,9 @@ R_SCAN="$KEYS" R_MODE=empty       run 'every read prints nothing'    nonzero non
 R_SCAN="$KEYS" R_MODE=fail        run 'every read fails'             nonzero none 'NOT drained'
 R_SCAN="$KEYS" R_MODE=werr        run 'every read is an error reply' nonzero none 'NOT drained'
 R_SCAN="$KEYS" R_MODE=one-fail R_VAL=0 run 'one read fails, rest 0'  nonzero none 'NOT drained'
+R_SCAN='bull:q1:wait
+' R_SCAN_FAIL=1 R_MODE=ok R_VAL=0 run 'scan finds one queue, then fails' nonzero none 'key scan failed'
+R_SCAN='' R_SCAN_FAIL=1 R_MODE=ok R_VAL=0 run 'scan fails, finds nothing' nonzero none 'key scan failed'
 
 printf '\n%d failed\n' "$FAILS"
 exit "$FAILS"
