@@ -185,10 +185,18 @@ fi
 # The procedure this test backs must stay documented.
 DOC="$ROOT/gitops/DEPLOYMENT.md"
 SEC=$(awk '/^#### Upgrading from the directly managed Bucket to the S3BucketApp/{f=1;next} /^#### /{f=0} f' "$DOC")
-for needle in 's3.retainOnDelete: true' 'argocd.argoproj.io/sync-options=Prune=false' 'argocd app sync <langfuse-application> --prune' 'ResourceAdoption'; do
+# Steps 2-5 are runtime ordering this test cannot run; it pins that the git
+# prune override (not a hand annotation, which self-heal reverts), the selector
+# prune and the tracking-id gate stay written down.
+for needle in 's3.retainOnDelete: true' 'prune: false' '{.spec.syncPolicy.automated.prune}' 'argocd app sync <langfuse-application> --prune' 'get s3bucketapps.kro.run langfuse-blob-store' 'argocd\.argoproj\.io/tracking-id' 'Restore automatic prune' 'ResourceAdoption'; do
   if grep -qF -- "$needle" <<<"$SEC"; then pass "DEPLOYMENT.md handoff section names: $needle"
   else fail "DEPLOYMENT.md handoff section names: $needle" "missing from the section"; fi
 done
+# A hand `kubectl annotate` of the Bucket is reverted by self-heal: the section
+# must not prescribe one as the prune guard.
+if grep -qE 'kubectl .*annotate' <<<"$SEC"; then
+  fail "DEPLOYMENT.md handoff section prescribes no hand annotate" "found a kubectl annotate command"
+else pass "DEPLOYMENT.md handoff section prescribes no hand annotate"; fi
 
 printf '\n%s failed case(s)\n' "$FAILED"
 exit "$FAILED"

@@ -91,7 +91,8 @@ metadata:
   # UPGRADE HANDOFF. The previous revision rendered the Bucket directly, under
   # the same name and namespace as the Bucket kro renders from spec.name below.
   # Pruning that old CR deletes the bucket unless retain is live on it, so make
-  # it retain on the previous revision first and exclude it from pruning:
+  # it retain on the previous revision first and turn automatic prune off in
+  # git (self-heal reverts a hand annotation) until kro owns the Bucket:
   # gitops/DEPLOYMENT.md "Upgrading from the directly managed Bucket to the
   # S3BucketApp"; scripts/test-langfuse-bucket-handoff.sh pins it.
   name: langfuse-blob-store
