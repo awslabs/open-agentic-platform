@@ -43,7 +43,11 @@ ENV PUPPETEER_SKIP_DOWNLOAD=1 \
 # accumulate against the container's PID limit until nothing can fork. tini exists
 # to do exactly this reaping, and also forwards signals so graceful shutdown is
 # unaffected.
+#
+# apt-get upgrade patches CVEs in the base image's Debian packages, as the
+# Python images do: the digest pin freezes them at the date it was built.
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends tini \
     && rm -rf /var/lib/apt/lists/*
 

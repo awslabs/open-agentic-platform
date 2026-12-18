@@ -34,6 +34,12 @@ FROM public.ecr.aws/docker/library/node:26-bookworm-slim@sha256:4a5807762790d6e4
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false \
     NODE_ENV=production
 
+# Patch CVEs in base image system packages, as the Python images do: the digest
+# pin freezes them at the date it was built.
+RUN apt-get update && \
+    apt-get upgrade -y && \
+    rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 # Install deps from the lockfile for reproducibility, then drop npm's cache.
