@@ -60,7 +60,7 @@ The final stage of the Dockerfile is based on `public.ecr.aws/docker/library/nod
 | cookie | 0.7.2 | MIT |
 | cookie-signature | 1.2.2 | MIT |
 | cors | 2.8.6 | MIT |
-| cross-spawn | 7.0.6 | MIT |
+| cross-spawn | 7.1.2 | MIT |
 | debug | 4.4.3 | MIT |
 | depd | 2.0.0 | MIT |
 | dunder-proto | 1.0.1 | MIT |
@@ -6751,7 +6751,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ----
 
-### cross-spawn @7.0.6 - https://github.com/moxystudio/node-cross-spawn
+### cross-spawn @7.1.2 - https://github.com/moxystudio/node-cross-spawn
 
 Declared licence: `MIT`
 
