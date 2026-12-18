@@ -330,6 +330,102 @@ them in S3 and those events are lost. To keep them:
 
 On a workshop or test hub, where earlier traces do not matter, skip steps 1-2.
 
+#### Upgrading from the directly managed Bucket to the S3BucketApp
+
+The previous revision of this chart rendered the ACK `Bucket` itself, and its
+own `IAMRoleSelector`. This revision renders an `S3BucketApp` instead, and kro
+renders the Bucket from it. Both Buckets carry the **same name in the same
+namespace** (the bucket name, `metadata.name` = `spec.name`), so the upgrade is a
+handoff of one live object from Argo CD to kro, not a replacement. The order of
+the two writers is not fixed: Argo CD decides to prune the old Bucket when the
+sync starts, because the new render no longer contains it, while kro takes the
+object over asynchronously, after the instance is applied. A procedure must
+therefore be safe whichever happens first.
+
+What happens when the old Bucket CR is pruned depends only on the
+`services.k8s.aws/deletion-policy` annotation live on it at that moment:
+
+- `retain`: the CR is removed with no AWS call, and the bucket and its objects
+  stay. kro then recreates the Bucket under the instance, which with
+  `adopt-or-create` adopts the bucket, but only where the ACK controller honours
+  the `ResourceAdoption` feature gate (see "Reinstalling or adopting a bucket").
+  Where it does not, the recreated CR goes `ACK.Terminal` with
+  `Resource already exists` and uploads fail until that is resolved.
+- `delete` (the previous revision with `s3.retainOnDelete: false` and no
+  `s3.bucket`), or no annotation, which ACK reads as `delete`: ACK calls
+  `DeleteBucket`. On an empty bucket the call succeeds and the bucket is gone; on
+  a non-empty one it fails, and the CR stays in Deleting on its finalizer, so kro
+  cannot recreate it and the instance never becomes ready.
+
+So the bucket is protected by `retain` on the live CR **before** the upgrade sync,
+and the recreate is avoided by keeping Argo CD from pruning the old CR at all.
+The steps are the same with and without automatic prune; they differ only in
+what can trigger the prune.
+
+1. **Make the live policy `retain`, on the previous revision.** Read it:
+
+   ```bash
+   kubectl -n <langfuse-namespace> get buckets.s3.services.k8s.aws \
+     -o custom-columns='NAME:.metadata.name,POLICY:.metadata.annotations.services\.k8s\.aws/deletion-policy'
+   ```
+
+   If POLICY is anything but `retain` (`delete`, or `<none>`), set
+   `s3.retainOnDelete: true` in git **while still on the previous chart
+   revision**, sync, and read it again. Go on only when it reads `retain`. Do not
+   annotate the CR by hand: the annotation is in the rendered manifest, so
+   self-heal writes the rendered value back. An explicit `s3.bucket` already
+   renders `retain`.
+2. **Exclude the old CR from pruning.** Annotate the live Bucket so the upgrade
+   sync, or a later manual `--prune`, leaves it in place:
+
+   ```bash
+   kubectl -n <langfuse-namespace> annotate buckets.s3.services.k8s.aws <bucket-name> \
+     argocd.argoproj.io/sync-options=Prune=false --overwrite
+   ```
+
+   The previous revision renders no `sync-options` on the Bucket other than
+   `SkipDryRunOnMissingResource=true`, which matters only for the dry run of a
+   missing CRD, and the CRD exists by now. kro replaces this annotation with its
+   own when it takes the object over, which is intended: from then on Argo CD
+   sees the Bucket as the instance's child (kro writes the instance's
+   `argocd.argoproj.io/tracking-id` on it), not as a resource of its own to
+   prune.
+3. **Upgrade and sync.**
+   - **Automatic prune** (`automated.prune: true`, this repo's `_defaults.yaml`):
+     the sync applies the `S3BucketApp` and skips the old Bucket because of
+     `Prune=false`. It also prunes the previous revision's
+     `IAMRoleSelector` `<langfuse-namespace>-langfuse-s3`, which kro's
+     `<langfuse-namespace>-langfuse-blob-store-s3app` replaces; ACK then routes the
+     Bucket through the new selector once kro has labelled it. Until then ACK
+     reconciles the Bucket with the capability role, whose S3 calls are denied;
+     the Bucket shows the denial and nothing changes in AWS.
+   - **Prune off** (an override to `false`): the same sync applies the instance
+     and prunes nothing. The old `IAMRoleSelector` stays until you prune it once
+     with `argocd app sync <langfuse-application> --prune`, which still leaves the
+     Bucket alone because of `Prune=false`. Run it after step 4, so the Bucket is
+     covered by the new selector before the old one goes.
+4. **Check that kro owns the Bucket** before treating the upgrade as done:
+
+   ```bash
+   kubectl -n <langfuse-namespace> get buckets.s3.services.k8s.aws <bucket-name> \
+     -o jsonpath='{.metadata.labels.s3bucketapp\.kro\.run/instance}{"\t"}{.metadata.ownerReferences[*].kind}{"\t"}{.metadata.annotations.services\.k8s\.aws/deletion-policy}{"\t"}{.status.conditions[?(@.type=="ACK.ResourceSynced")].status}{"\n"}'
+   ```
+
+   Expect `langfuse-blob-store	S3BucketApp	retain	True`, and the CR's
+   `creationTimestamp` unchanged from before the upgrade (a newer one means it was
+   deleted and recreated; check adoption as in "Reinstalling or adopting a
+   bucket"). Also check that the Langfuse Application no longer lists the Bucket
+   as requiring pruning.
+
+Only after step 4 is it safe to set `s3.retainOnDelete: false` again, if you want
+`delete` on removal. With this revision that also renders `create-only`, which
+changes nothing for a Bucket that already exists and is synced.
+
+`scripts/test-langfuse-bucket-handoff.sh` pins the offline half of this: that the
+two revisions render the same name, that step 1 yields `retain` on both sides
+for every values set, and that a `delete` policy at the handoff is reported as
+unsafe. It does not run Argo CD or kro.
+
 #### Removing Langfuse and tearing down the hub
 
 **Bucket encryption is reset on every create.** Right after `CreateBucket`, the
