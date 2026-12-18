@@ -437,10 +437,19 @@ the CR; do not run this procedure on such a hub without adapting step 4.
    2. Wait until the tracking-id check of step 4 passes: kro has applied its
       Bucket template onto the existing object, with its label
       `s3bucketapp.kro.run/instance` and the instance's tracking-id.
-   3. Prune the old selector:
-      `argocd app sync <langfuse-application> --prune`. Once the check above
-      passes, Argo CD no longer reads the Bucket as a resource of its own, so this
-      prune removes only the old `IAMRoleSelector`.
+   3. Prune the old selector, and only it:
+
+      ```bash
+      argocd app sync <langfuse-application> --prune \
+        --resource services.k8s.aws:IAMRoleSelector:<langfuse-namespace>-langfuse-s3
+      ```
+
+      `--resource` limits the sync, and its prune, to that one cluster-scoped
+      object. Do not drop it: on a hub that already ran with prune off, other
+      objects can be waiting for a prune, such as the former `langfuse-minio`
+      StatefulSet and Service and the `langfuse-secrets` Secret (see "Upgrading
+      an existing install"), and an application-wide prune would delete them
+      before their own steps are done.
 
    Between 2 and 3 two selectors match the Bucket (the old one by the
    `app.kubernetes.io/component` label, kro's
@@ -478,7 +487,21 @@ the CR; do not run this procedure on such a hub without adapting step 4.
    cluster: if the tracking-id stays the Bucket's own, the old CR is still Argo
    CD's, so keep prune off and do not run step 3.3.
 5. **Restore automatic prune** by removing the step 2 override, only after step 4
-   passes.
+   passes and once Argo CD's prune list holds nothing you still need. Read it
+   first:
+
+   ```bash
+   argocd app get <langfuse-application> --refresh -o json \
+     | jq -r '.status.resources[] | select(.requiresPruning) | "\(.group // ""):\(.kind):\(.namespace // "")/\(.name)"'
+   ```
+
+   With prune back on, the next sync deletes every object listed. It must list
+   neither the Bucket nor the `S3BucketApp`; if it lists the Bucket, kro does not
+   own it yet, so go back to step 4. If it lists the former `langfuse-minio`
+   StatefulSet or Service or `langfuse-secrets`, finish "Upgrading an existing
+   install" (the drain of "Events in flight at the switch" first) before
+   restoring prune, or delete them there by hand. Restore prune once the list is
+   empty or holds only objects you mean to delete.
 
 Only after step 5 is it safe to set `s3.retainOnDelete: false` again, if you want
 `delete` on removal. With this revision that also renders `create-only`, which
@@ -487,8 +510,12 @@ changes nothing for a Bucket that already exists and is synced.
 `scripts/test-langfuse-bucket-handoff.sh` pins the offline half of this: that the
 two revisions render the same name, that step 1 yields `retain` on both sides
 for every values set, and that a `delete` policy at the handoff is reported as
-unsafe. It does not run Argo CD, kro or ACK: steps 2 to 5 (the prune guard, the
-selector order and kro's takeover) are only checked as text in this section.
+unsafe. It also renders the MinIO-era revision, so the objects a prune-off hub
+can still hold pending (the old selector, the Bucket, `langfuse-minio`,
+`langfuse-secrets`) are known, and checks that the `--resource` of step 3.3
+matches the old selector and nothing else. It does not run Argo CD, kro or ACK:
+steps 2 to 5 (the prune guard, the selector order and kro's takeover) are
+otherwise only checked as text in this section.
 
 #### Removing Langfuse and tearing down the hub
 

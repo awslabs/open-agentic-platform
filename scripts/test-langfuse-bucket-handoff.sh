@@ -22,6 +22,10 @@
 #     costs no AWS call and the CR kro recreates adopts the bucket;
 #   - without step 1, a values set that renders delete is reported UNSAFE by
 #     the same predicate (so the predicate is not vacuous);
+#   - on a prune-off hub, the objects still pending after the upgrade (from the
+#     MinIO-era revision too: langfuse-minio, langfuse-secrets) are not hit by
+#     step 3.3: every documented prune carries an exact --resource that matches
+#     the old IAMRoleSelector and nothing else;
 #   - the documented procedure is still in DEPLOYMENT.md.
 # It does not run Argo CD, kro or ACK: the prune/takeover order, kro's
 # server-side apply onto an existing object and the ResourceAdoption gate are
@@ -185,10 +189,90 @@ fi
 # The procedure this test backs must stay documented.
 DOC="$ROOT/gitops/DEPLOYMENT.md"
 SEC=$(awk '/^#### Upgrading from the directly managed Bucket to the S3BucketApp/{f=1;next} /^#### /{f=0} f' "$DOC")
+
+# STEP 3.3 PRUNES ONE OBJECT. On a prune-off hub nothing the chart stopped
+# rendering has been deleted, so after step 3.1 everything the MinIO-era and the
+# directly managed revisions rendered, and this one does not, waits for a prune.
+# Build that set from the three renders and check that every documented
+# `argocd app sync ... --prune` in the section is scoped with --resource, and
+# that the scope matches the old IAMRoleSelector and no other pending object.
+MINIO_BASE="${MINIO_BASE_REF:-}"
+if [ -z "$MINIO_BASE" ]; then
+  for c in $(git -C "$ROOT" rev-list "$BASE" -- "$REL/templates"); do
+    if git -C "$ROOT" grep -q -e '^  name: langfuse-minio$' "$c" -- "$REL/templates" 2>/dev/null; then
+      MINIO_BASE=$c; break; fi
+  done
+fi
+if [ -z "$MINIO_BASE" ] || ! git -C "$ROOT" rev-parse --verify -q "$MINIO_BASE^{commit}" >/dev/null; then
+  fail "MinIO-era revision found" "none in the history of $BASE; set MINIO_BASE_REF"
+else
+  printf 'MinIO-era revision: %s\n' "$(git -C "$ROOT" rev-parse --short "$MINIO_BASE")"
+  mkdir -p "$WORK/minio"
+  git -C "$ROOT" archive "$MINIO_BASE" "$REL" | tar -x -C "$WORK/minio"
+  # Step 1 is in force from here on, so every render carries retainOnDelete.
+  if ! render "$WORK/minio/$REL" "$WORK/minio.yaml" --set s3.retainOnDelete=true; then
+    fail "MinIO-era revision renders" "$(tail -1 "$WORK/minio.yaml.err")"
+  else
+    printf '%s\n' "$SEC" >"$WORK/prune-section.md"
+    # shellcheck disable=SC2016  # Python source, nothing to expand
+    PRUNE_PY='
+import sys, re, yaml, fnmatch
+minio, old, new, sec, ns = sys.argv[1:6]
+CLUSTER = {"IAMRoleSelector", "ClusterRole", "ClusterRoleBinding", "Namespace",
+           "CustomResourceDefinition", "StorageClass", "PriorityClass"}
+HOOK = ("helm.sh/hook", "argocd.argoproj.io/hook")
+def keys(p):
+    out = set()
+    for d in yaml.safe_load_all(open(p)):
+        if not d: continue
+        ann = (d.get("metadata") or {}).get("annotations") or {}
+        if any(h in ann for h in HOOK): continue   # hooks are not pruned
+        g = d["apiVersion"].rpartition("/")[0]
+        k = d["kind"]
+        n = (d.get("metadata") or {}).get("namespace") or ("" if k in CLUSTER else ns)
+        out.add((g, k, n, d["metadata"]["name"]))
+    return out
+pending = (keys(minio) | keys(old)) - keys(new)
+def show(r): return "%s:%s:%s" % (r[0], r[1], (r[2] + "/" if r[2] else "") + r[3])
+print("PENDING " + " ".join(sorted(show(r) for r in pending)))
+text = open(sec).read().replace("\\\n", " ")
+cmds = [l.strip() for l in text.splitlines() if re.search(r"argocd app sync\b.*--prune", l)]
+print("CMDS %d" % len(cmds))
+for c in cmds:
+    rs = re.findall(r"--resource[ =](\S+)", c)
+    if not rs: print("UNSCOPED " + c); continue
+    for r in rs:
+        r = r.replace("<langfuse-namespace>", ns)
+        if "*" in r or r.startswith("!"): print("WILDCARD " + r); continue
+        g, k, rest = (r.split(":", 2) + ["", ""])[:3]
+        rn, _, rname = rest.rpartition("/")
+        hit = [show(p) for p in pending if p[0] == g and p[1] == k and p[3] == rname and (not rn or p[2] == rn)]
+        print("MATCH %s -> %s" % (r, ",".join(sorted(hit)) or "-"))
+'
+    out=$(python3 -c "$PRUNE_PY" "$WORK/minio.yaml" "$WORK/old-1-step1.yaml" "$WORK/new-1-step1.yaml" "$WORK/prune-section.md" lf-ns 2>&1)
+    pend=$(sed -n 's/^PENDING //p' <<<"$out")
+    sel=services.k8s.aws:IAMRoleSelector:lf-ns-langfuse-s3
+    for want in "$sel" apps:StatefulSet:lf-ns/langfuse-minio :Secret:lf-ns/langfuse-secrets; do
+      if grep -qwF -- "$want" <<<"${pend// /$'\n'}"; then pass "prune-off hub has pending after step 3.1: $want"
+      else fail "prune-off hub has pending after step 3.1: $want" "pending set: ${pend:-<empty>}"; fi
+    done
+    if [ "$(sed -n 's/^CMDS //p' <<<"$out")" -ge 1 ] 2>/dev/null; then pass "DEPLOYMENT.md handoff section documents a prune command"
+    else fail "DEPLOYMENT.md handoff section documents a prune command" "$out"; fi
+    bad=$(grep -E '^(UNSCOPED|WILDCARD) ' <<<"$out")
+    if [ -z "$bad" ]; then pass "every documented prune in the handoff section is scoped with an exact --resource"
+    else fail "every documented prune in the handoff section is scoped with an exact --resource" "$bad"; fi
+    matches=$(grep '^MATCH ' <<<"$out")
+    if [ -n "$matches" ] && ! grep -qvE " -> $sel\$" <<<"$matches"; then
+      pass "step 3.3 --resource prunes the old selector and no other pending object ($sel)"
+    else
+      fail "step 3.3 --resource prunes the old selector and no other pending object" "${matches:-no --resource found}"
+    fi
+  fi
+fi
 # Steps 2-5 are runtime ordering this test cannot run; it pins that the git
 # prune override (not a hand annotation, which self-heal reverts), the selector
 # prune and the tracking-id gate stay written down.
-for needle in 's3.retainOnDelete: true' 'prune: false' '.spec.syncPolicy.automated.prune // false' 'does not carry the step 2 override' 'argocd app sync <langfuse-application> --prune' 'get s3bucketapps.kro.run langfuse-blob-store' 'argocd\.argoproj\.io/tracking-id' 'Restore automatic prune' 'ResourceAdoption'; do
+for needle in 's3.retainOnDelete: true' 'prune: false' '.spec.syncPolicy.automated.prune // false' 'does not carry the step 2 override' 'argocd app sync <langfuse-application> --prune' 'get s3bucketapps.kro.run langfuse-blob-store' 'argocd\.argoproj\.io/tracking-id' 'Restore automatic prune' 'select(.requiresPruning)' '--resource services.k8s.aws:IAMRoleSelector:<langfuse-namespace>-langfuse-s3' 'ResourceAdoption'; do
   if grep -qF -- "$needle" <<<"$SEC"; then pass "DEPLOYMENT.md handoff section names: $needle"
   else fail "DEPLOYMENT.md handoff section names: $needle" "missing from the section"; fi
 done
