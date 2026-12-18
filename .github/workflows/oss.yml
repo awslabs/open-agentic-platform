@@ -1,0 +1,184 @@
+# Three jobs, in one workflow because they share the same tooling:
+#   - `test` runs the unit tests of oss/scan.py and oss/attribution/render.py, on
+#     every pull request that touches oss/ or the files a pilot document is
+#     generated from (see `paths` below).
+#   - `current` regenerates applications/browser-mcp/ATTRIBUTION.md on the same
+#     triggers and fails when it differs from the committed one.
+#   - `attribution` regenerates <component>/ATTRIBUTION.md with oss/run.sh and
+#     opens one pull request per component when the document changed. Manual only.
+# Modelled on .github/workflows/oss.yml in aws-containers/retail-store-sample-app.
+#
+# WHY THE TESTS RUN IN CI. The generated documents are what Amazon's open-source
+# distribution review reads, so a licence that scan.py resolves wrongly becomes a
+# wrong statement in a published artifact. That regression is invisible in a diff
+# of the generator and invisible in the document itself -- it still renders, with
+# a plausible SPDX identifier in the cell. Running the tests by hand catches it
+# only when someone remembers.
+#
+# WHAT THEY DO NOT COVER. The suite covers the Python metadata path (classifier
+# and License-Expression parsing, the declared-licence mapping), the npm tree
+# selection in scan_npm_tree (the dev filter, the link filter, the (name,
+# version) dedupe and the bundled-notice collection), applying curations, the
+# licence-file search, the package ordering and the OS-layer note, all on
+# fixtures. It does NOT run either script end to end: no uv or npm install, no
+# Dockerfile parsing, no extras from components.json, and no reading of
+# oss/ort/curations.yml (load_curations needs pyyaml, which this job does not
+# install). A regression there changes a document without failing this job;
+# the `current` job catches it for browser-mcp, not for strands-agent-base.
+name: OSS attribution
+
+on:
+  workflow_dispatch:
+  # The two lists are the same and must stay so. Besides oss/, they hold every
+  # file a pilot document is generated from, so that a base-image or dependency
+  # bump (dependabot included) runs test_committed_attribution_names_the_current_base_image
+  # and the `current` job. A new component in oss/components.json needs its
+  # Dockerfile and manifest added here.
+  pull_request:
+    paths:
+      - 'oss/**'
+      - '.github/workflows/oss.yml'
+      - 'applications/*/ATTRIBUTION.md'
+      - 'applications/strands-agent-base/Dockerfile'
+      - 'applications/strands-agent-base/pyproject.toml'
+      - 'applications/browser-mcp/Dockerfile'
+      - 'applications/browser-mcp/package.json'
+      - 'applications/browser-mcp/package-lock.json'
+  push:
+    branches: [main]
+    paths:
+      - 'oss/**'
+      - '.github/workflows/oss.yml'
+      - 'applications/*/ATTRIBUTION.md'
+      - 'applications/strands-agent-base/Dockerfile'
+      - 'applications/strands-agent-base/pyproject.toml'
+      - 'applications/browser-mcp/Dockerfile'
+      - 'applications/browser-mcp/package.json'
+      - 'applications/browser-mcp/package-lock.json'
+
+permissions:
+  contents: read
+
+# One run per ref, for the reason documented at length in
+# .github/workflows/isolation-matrix.yml: awslabs shares a GitHub-hosted runner
+# pool across a very large org, so without this every push while a run is queued
+# ADDS a run rather than replacing it, and the obsolete ones compete for the same
+# scarce runner.
+#
+# cancel-in-progress is deliberately NOT applied to a manual run. On main the
+# dispatch run and a push run share the group `OSS attribution-refs/heads/main`,
+# so an unconditional `true` lets a merge touching oss/** cancel a regeneration
+# that is already running -- possibly inside create-pull-request, which would
+# leave the attribution-updates-<component> branch pushed with no pull request
+# against it. A superseded test run is cheap to throw away; a half-finished
+# regeneration is not.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      # Action at its major tag, tool version pinned -- the convention
+      # isolation-matrix.yml uses for azure/setup-helm. Unpinned, uv also decides
+      # which interpreter `--no-project` picks; the pin keeps that selection rule
+      # stable, though not the interpreters ubuntu-latest provides, which change
+      # with the runner image.
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.17"
+
+      # The same command oss/README.md documents, with pytest pinned. It is
+      # written out in three places that nothing compares -- here,
+      # oss/README.md and oss/tests/test_attribution.py -- so change all three
+      # together. The pin is deliberate here and absent in the README: CI has to
+      # be reproducible, a developer running it by hand does not.
+      #
+      # --no-project: oss/ is not a uv project and must not pick up a
+      # pyproject.toml from the repository root (there is none at this commit).
+      - name: Unit tests
+        run: uv run --no-project --with pytest==9.2.0 pytest oss/tests
+
+  current:
+    # Fails when applications/browser-mcp/ATTRIBUTION.md is not what run.sh
+    # generates from the committed files, so the document cannot go stale with a
+    # lockfile or base-image bump. Only browser-mcp is checked: its tree comes from
+    # package-lock.json and its chrome-devtools-mcp extra is pinned by a Dockerfile
+    # ARG and has no dependencies, so regeneration is deterministic.
+    # strands-agent-base installs from pyproject.toml with no lockfile, so its tree
+    # changes whenever PyPI publishes a matching release and a byte comparison
+    # would fail on unrelated pull requests; it is regenerated by the manual
+    # `attribution` job instead.
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.17"
+
+      # Same Node major as the attribution job and the browser-mcp base image.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+
+      - name: Regenerate ATTRIBUTION.md
+        run: bash oss/run.sh -s browser-mcp
+
+      - name: Compare with the committed document
+        run: |
+          if ! git diff --exit-code --stat -- applications/browser-mcp/ATTRIBUTION.md; then
+            echo "::error file=applications/browser-mcp/ATTRIBUTION.md::out of date; run 'bash oss/run.sh -s browser-mcp' with Node 26 and commit the result"
+            exit 1
+          fi
+
+  attribution:
+    # Manual runs only. This job OPENS pull requests, which must not happen on
+    # every pull request that touches oss/.
+    if: github.event_name == 'workflow_dispatch'
+    # A generator whose unit tests fail must not write a document that the
+    # distribution review would then read as authoritative.
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        component:
+          - strands-agent-base
+          - browser-mcp
+    steps:
+      - uses: actions/checkout@v4
+
+      # Pinned like the test job: run.sh runs uv run --no-project and uv pip install.
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.17"
+
+      # Same Node major as the browser-mcp base image, so npm install -g resolves
+      # its extra with the npm major the image ships.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+
+      - name: Generate ATTRIBUTION.md
+        run: bash oss/run.sh -s "${{ matrix.component }}"
+
+      - name: Open pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: attribution-updates-${{ matrix.component }}
+          title: "docs(oss): update ATTRIBUTION.md for ${{ matrix.component }}"
+          commit-message: "docs(oss): update ATTRIBUTION.md for ${{ matrix.component }}"
+          body: Generated by the OSS attribution workflow with `bash oss/run.sh -s ${{ matrix.component }}`.
+          add-paths: applications/*/ATTRIBUTION.md
+          delete-branch: true

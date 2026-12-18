@@ -15,10 +15,30 @@
 #   - the PUPPETEER_SKIP_DOWNLOAD guards that stop a local Chromium from being bundled.
 #
 # Pinned base by digest for supply-chain immutability. Same digest browser-mcp uses.
-FROM node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293
+#
+# Debian bookworm from the ECR Public mirror, same base and same reasons as
+# browser-mcp: Debian carries the per-package notice texts that this published
+# image redistributes, and the mirror is not subject to Docker Hub's anonymous
+# pull limit.
+#
+# Node 26 (Active LTS from 2026-10-28, security support to 2029-04-30) rather
+# than 20, which left Maintenance LTS on 2026-04-30: the digest that pin
+# resolved to was built 2026-04-22 and upstream no longer rebuilds the tag, so
+# it only accumulates unpatched advisories, in the Debian packages and in the
+# JavaScript libraries npm bundles alike. OpenSSL is linked into the Node
+# binary, so it is not visible to an image scanner either way. Pinning is what
+# makes the base reproducible; it is not what keeps it patched, so the major
+# still has to be one upstream maintains.
+FROM public.ecr.aws/docker/library/node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
 
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false \
     NODE_ENV=production
+
+# Patch CVEs in base image system packages, as the Python images do: the digest
+# pin freezes them at the date it was built.
+RUN apt-get update && \
+    apt-get upgrade -y && \
+    rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
@@ -29,8 +49,12 @@ RUN npm ci --omit=dev --no-audit --no-fund \
 
 COPY src ./src
 
-# Non-root.
-RUN addgroup -g 10001 -S app && adduser -u 10001 -S -G app app
+# Non-root. groupadd/useradd rather than busybox addgroup/adduser; -r is the
+# system-account equivalent of busybox -S. -m recreates the home directory
+# busybox adduser made: useradd -r never creates it on its own, whatever
+# login.defs says.
+RUN groupadd -r -g 10001 app \
+    && useradd -r -m -u 10001 -g app -s /usr/sbin/nologin app
 USER 10001
 
 ENV MCP_PORT=8000 \
