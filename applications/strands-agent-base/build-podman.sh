@@ -48,6 +48,79 @@ if ! command -v podman &> /dev/null; then
     exit 1
 fi
 
+# Publish a release image: multi-arch, never overwritten.
+#
+#   IMAGE_REPO=public.ecr.aws/<alias>/strands-agent RC=rc.1 ./build-podman.sh release
+#       builds linux/amd64 + linux/arm64 from a clean checkout and pushes v<version>-rc.1
+#   IMAGE_REPO=... RC=rc.1 ./build-podman.sh promote
+#       after the rc passed the live tests: copies it, same digest, to v<version> and latest
+#
+# Without RC, release pushes v<version> directly. Either command stops with an error if
+# the target tag already exists, so a published tag is never replaced. PLATFORMS
+# overrides the platform list.
+if [ "$COMMAND" = "release" ] || [ "$COMMAND" = "promote" ]; then
+    if [ -z "$IMAGE_REPO" ]; then
+        echo "ERROR: set IMAGE_REPO, for example public.ecr.aws/<alias>/strands-agent" >&2
+        exit 1
+    fi
+    for tool in podman skopeo; do
+        command -v "$tool" >/dev/null || { echo "ERROR: $tool is not installed" >&2; exit 1; }
+    done
+    RELEASE_TAG="v${VERSION}${RC:+-${RC}}"
+    tag_exists() { skopeo inspect --raw "docker://${IMAGE_REPO}:$1" >/dev/null 2>&1; }
+    REGISTRY="${IMAGE_REPO%%/*}"
+    if [ "$REGISTRY" = "public.ecr.aws" ]; then
+        aws ecr-public get-login-password --region us-east-1 | \
+            podman login --username AWS --password-stdin public.ecr.aws
+    fi
+fi
+
+if [ "$COMMAND" = "release" ]; then
+    SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    if [ -n "$(git -C "$SRC_DIR" status --porcelain -- .)" ]; then
+        echo "ERROR: uncommitted changes under $SRC_DIR; a release is built from a commit" >&2
+        exit 1
+    fi
+    if tag_exists "$RELEASE_TAG"; then
+        echo "ERROR: ${IMAGE_REPO}:${RELEASE_TAG} already exists; published tags are never overwritten" >&2
+        exit 1
+    fi
+    REVISION="$(git -C "$SRC_DIR" rev-parse HEAD)"
+    PLATFORMS="${PLATFORMS:-linux/amd64,linux/arm64}"
+    # A unique local name: a short name can resolve to a pulled remote image.
+    LOCAL="localhost/strands-agent-release:${RELEASE_TAG}"
+    echo "Releasing ${IMAGE_REPO}:${RELEASE_TAG} for ${PLATFORMS} from ${REVISION}"
+    podman manifest rm "$LOCAL" >/dev/null 2>&1 || true
+    # --format docker keeps the Dockerfile HEALTHCHECK, which the OCI format drops.
+    podman build ${NO_CACHE} --format docker --platform "$PLATFORMS" --manifest "$LOCAL" \
+        --label "org.opencontainers.image.revision=${REVISION}" \
+        --label "org.opencontainers.image.version=${RELEASE_TAG}" \
+        -f Dockerfile "$SRC_DIR"
+    podman manifest push --all --format v2s2 "$LOCAL" "docker://${IMAGE_REPO}:${RELEASE_TAG}"
+    echo "Pushed ${IMAGE_REPO}:${RELEASE_TAG}:"
+    skopeo inspect --raw "docker://${IMAGE_REPO}:${RELEASE_TAG}" | \
+        python3 -c 'import json,sys; [print(" ", m["platform"]["os"]+"/"+m["platform"]["architecture"], m["digest"]) for m in json.load(sys.stdin)["manifests"]]'
+    exit 0
+fi
+
+if [ "$COMMAND" = "promote" ]; then
+    if [ -z "$RC" ]; then
+        echo "ERROR: set RC to the tested candidate, for example RC=rc.1" >&2
+        exit 1
+    fi
+    FINAL_TAG="v${VERSION}"
+    tag_exists "$RELEASE_TAG" || { echo "ERROR: ${IMAGE_REPO}:${RELEASE_TAG} does not exist" >&2; exit 1; }
+    if tag_exists "$FINAL_TAG"; then
+        echo "ERROR: ${IMAGE_REPO}:${FINAL_TAG} already exists; published tags are never overwritten" >&2
+        exit 1
+    fi
+    skopeo copy --all "docker://${IMAGE_REPO}:${RELEASE_TAG}" "docker://${IMAGE_REPO}:${FINAL_TAG}"
+    skopeo copy --all "docker://${IMAGE_REPO}:${FINAL_TAG}" "docker://${IMAGE_REPO}:latest"
+    echo "Promoted ${IMAGE_REPO}:${RELEASE_TAG} to ${FINAL_TAG} and latest."
+    echo "Next: set global.agentImage in gitops/addons/charts/oam-agent-components/values.yaml to ${IMAGE_REPO}:${FINAL_TAG}."
+    exit 0
+fi
+
 # Build the image
 if [ "$COMMAND" = "build" ] || [ "$COMMAND" = "push" ]; then
     # Check podman version

@@ -152,6 +152,37 @@ docker tag strands-agent:latest \
 docker push ${AWS_ACCOUNT_ID}.dkr.ecr.us-west-2.amazonaws.com/strands-agent:latest
 ```
 
+### Publishing a release image
+
+The default agent image is `global.agentImage` in
+`gitops/addons/charts/oam-agent-components/values.yaml`. Its tag is `v<version>` from
+`pyproject.toml`, and a published tag is never overwritten. Agents with
+`guardrails.enabled` need v1.8.0 or later: they send their ServiceAccount token on model
+calls, and an older image does not, so guarded model calls get 401.
+
+`build-podman.sh` has two release commands. Both build or copy every platform
+(`linux/amd64` and `linux/arm64` by default) and stop with an error if the target tag
+already exists.
+
+```bash
+REPO=public.ecr.aws/<alias>/strands-agent
+
+# 1. Build from a clean checkout of main and push a release candidate.
+IMAGE_REPO=$REPO RC=rc.1 ./build-podman.sh release      # pushes v<version>-rc.1
+
+# 2. Test the candidate: on a branch, set global.agentImage to $REPO:v<version>-rc.1,
+#    let Argo CD roll the agents, and run the live suite (tests/live):
+#    test_identity.py, test_delegation.py, and test_guardrails.py where guardrails are on.
+
+# 3. Promote the tested candidate. Same digest, no rebuild.
+IMAGE_REPO=$REPO RC=rc.1 ./build-podman.sh promote      # v<version> and latest
+
+# 4. Set global.agentImage to $REPO:v<version> in a pull request.
+```
+
+`IMAGE_REPO=$REPO ./build-podman.sh release` without `RC` pushes `v<version>` directly.
+`./build-podman.sh push` still builds one platform for a private ECR, for development.
+
 ## Container Image
 
 **Base:** `python:3.11-slim-bookworm`  

@@ -1,0 +1,116 @@
+# Recording rules for the oap_agent_guardrail_* family (docs/architecture/agent-guardrails.md,
+# D8). Single source: templates/guardrail-prometheusrule.yaml embeds this file, and the rule
+# tests run it with promtool.
+#
+# Inputs, scraped once from the gateway proxy pods (their prometheus.io annotations, job kubernetes-pods) into the same AMP
+# workspace with a `cluster` label:
+#   agentgateway_requests_total{route,status,reason,agent}
+#       one count per request. `route` is <namespace>/llm-<profile> on the model routes. `agent` is
+#       the label added by templates/guardrail-metrics-attributes.yaml (guardrails.metrics.agentLabel,
+#       "agent"): the caller's jwt.sub when it is a ServiceAccount subject, otherwise "other".
+#       These rules read the label as `agent`; a test pins the value.
+#   agentgateway_guardrail_checks_total{phase,action}
+#       the guard's own counter. It has no route or agent label, so it is cluster-wide.
+#   agentgateway_request_duration_seconds_*, from the same proxy.
+#
+# Per-agent outcomes come only from agentgateway_requests_total on the llm routes:
+#   allowed        status below 400
+#   blocked        status 403 with reason Guardrail (the chart sets statusCode 403 on the guard)
+#   error_blocked  status 503 with reason Internal
+# Mask and Audit requests continue to the model and are ordinary 200 rows, so they cannot be told
+# apart per agent. The Mask, Audit and FailOpen mix is cluster-wide only, from
+# agentgateway_guardrail_checks_total. Per-agent redacted and reported wait on an upstream label.
+#
+# Every output series carries hop="model", reserved so a later tool-hop denial can join the same
+# family with hop="tool". An idle agent is absent, not zero, and these rules add no `or vector(0)`.
+#
+# error_blocked: agentgateway v1.7.0 has no FailClosed metric action. A guard error is not
+# recorded by the guard at all; the request fails with 503 and reason Internal. A 503 Internal for
+# another cause on an llm route (for example a response parsing error) is counted the same way; the
+# gateway offers no finer signal at v1.7.0, and the alert text says so.
+#
+# findings_total has no category or severity label yet: the gateway does not expose them as
+# metadata. The label set stays phase and action until it does.
+groups:
+  - name: oap-agent-guardrail
+    interval: 30s
+    rules:
+      # Outcome per request series, in the design's vocabulary. The three branches differ in
+      # status, so no request is counted twice. Callers that are not ServiceAccounts (agent
+      # "other", or no label) are left out: the rules are about agents.
+      - record: oap_guardrail_gateway:outcome
+        expr: |
+          label_replace(agentgateway_requests_total{route=~"(.*/)?llm-.+", agent!~"other|unknown|", status=~"[123].."}, "outcome", "allowed", "", "")
+          or label_replace(agentgateway_requests_total{route=~"(.*/)?llm-.+", agent!~"other|unknown|", status="403", reason="Guardrail"}, "outcome", "blocked", "", "")
+          or label_replace(agentgateway_requests_total{route=~"(.*/)?llm-.+", agent!~"other|unknown|", status="503", reason="Internal"}, "outcome", "error_blocked", "", "")
+      - record: oap_agent_guardrail_requests_total
+        expr: |
+          sum by (cluster, hop, namespace, agent, profile, direction, outcome) (
+            label_replace(label_replace(label_replace(label_replace(label_replace(
+              oap_guardrail_gateway:outcome,
+              "namespace", "$1", "agent", "system:serviceaccount:([^:]+):.+"),
+              "agent", "$1", "agent", "system:serviceaccount:[^:]+:(.+)"),
+              "profile", "$1", "route", "(?:.*/)?llm-(.+)"),
+              "hop", "model", "", ""),
+              "direction", "request", "", "")
+          )
+      # The cluster-wide mix of guard actions. No agent or profile, because the guard's counter
+      # has neither.
+      - record: oap_agent_guardrail_findings_total
+        expr: |
+          sum by (cluster, hop, phase, action) (
+            label_replace(agentgateway_guardrail_checks_total{action=~"Audit|Mask|Reject"}, "hop", "model", "", "")
+          )
+      # Requests let through unchecked because the guard errored and the profile is FailOpen.
+      # Cluster-wide, from the guard's counter.
+      - record: oap_agent_guardrail_failopen_total
+        expr: |
+          sum by (cluster, hop) (
+            label_replace(agentgateway_guardrail_checks_total{action="FailOpen"}, "hop", "model", "", "")
+          )
+      # The gateway's request duration on the /llm routes. It includes the model call, so it is
+      # an upper bound on the guard's own cost, not the guard alone.
+      - record: oap_agent_guardrail_latency_seconds_bucket
+        expr: |
+          sum by (cluster, hop, profile, direction, le) (
+            label_replace(label_replace(label_replace(
+              agentgateway_request_duration_seconds_bucket{route=~"(.*/)?llm-.+"},
+              "profile", "$1", "route", "(?:.*/)?llm-(.+)"),
+              "hop", "model", "", ""),
+              "direction", "request", "", "")
+          )
+      - record: oap_agent_guardrail_latency_seconds_sum
+        expr: |
+          sum by (cluster, hop, profile, direction) (
+            label_replace(label_replace(label_replace(
+              agentgateway_request_duration_seconds_sum{route=~"(.*/)?llm-.+"},
+              "profile", "$1", "route", "(?:.*/)?llm-(.+)"),
+              "hop", "model", "", ""),
+              "direction", "request", "", "")
+          )
+      - record: oap_agent_guardrail_latency_seconds_count
+        expr: |
+          sum by (cluster, hop, profile, direction) (
+            label_replace(label_replace(label_replace(
+              agentgateway_request_duration_seconds_count{route=~"(.*/)?llm-.+"},
+              "profile", "$1", "route", "(?:.*/)?llm-(.+)"),
+              "hop", "model", "", ""),
+              "direction", "request", "", "")
+          )
+      # Guard failures that refused a request, kept apart from violations. loop names the guard
+      # phase, like the evaluation family's loop label. Fail-open is not here: it let the request
+      # through and is counted by oap_agent_guardrail_failopen_total.
+      - record: oap_agent_guardrail_errors_total
+        expr: |
+          sum by (cluster, hop, loop) (
+            label_replace(oap_agent_guardrail_requests_total{outcome="error_blocked"}, "loop", "request_guard", "", "")
+          )
+      # Time of the last evaluation in which a model-route request succeeded, which means the
+      # guard let it through.
+      - record: oap_agent_guardrail_last_success_timestamp_seconds
+        expr: |
+          max by (cluster, hop) (
+            label_replace(
+              timestamp(increase(agentgateway_requests_total{route=~"(.*/)?llm-.+", status="200"}[2m]) > 0),
+              "hop", "model", "", "")
+          )

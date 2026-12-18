@@ -131,6 +131,10 @@ class Settings:
     # before a create so the reconciler reports the limit rather than letting
     # Langfuse 409 mid-pass (D4).
     max_active_rules: int
+    # Bytes one evaluation-rule request body may use. A group whose rule would
+    # be larger is split across sibling rules. The measurement behind the
+    # default is next to split_tags in cluster_loop.
+    rule_body_budget_bytes: int = 524_288
 
     @property
     def is_hub(self) -> bool:
@@ -226,7 +230,26 @@ def load_settings() -> Settings:
         catalog_path=_env("CATALOG_PATH", "/etc/agent-evaluation/catalog.yaml"),
         langfuse_timeout=float(_env("LANGFUSE_TIMEOUT_SECONDS", "30")),
         max_active_rules=_env_int("MAX_ACTIVE_RULES", 50),
+        rule_body_budget_bytes=_rule_body_budget(),
     )
+
+
+# Langfuse 4.72.0 answers 413 "Body exceeded 1mb limit" to an evaluation-rule
+# POST or PATCH over this many bytes (measured; see cluster_loop).
+LANGFUSE_MAX_BODY_BYTES = 1_048_576
+# Half of it. Settings.rule_body_budget_bytes carries the same literal, because a
+# dataclass default cannot refer to a name defined below the class.
+DEFAULT_RULE_BODY_BUDGET_BYTES = 524_288
+
+
+def _rule_body_budget() -> int:
+    budget = _env_int("RULE_BODY_BUDGET_BYTES", DEFAULT_RULE_BODY_BUDGET_BYTES)
+    if not 0 < budget <= LANGFUSE_MAX_BODY_BYTES:
+        raise ConfigError(
+            f"RULE_BODY_BUDGET_BYTES must be between 1 and {LANGFUSE_MAX_BODY_BYTES} "
+            f"(Langfuse's request-body limit), got {budget}"
+        )
+    return budget
 
 
 def _require(obj: dict, key: str, where: str):

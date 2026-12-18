@@ -18,6 +18,7 @@ spec:
         	"encoding/json"
         	"list"
         	"regexp"
+        	"encoding/base64"
         )
 
         // PLATFORM-OWNED isolation runtime. NOT a parameter: the leading underscore
@@ -282,6 +283,95 @@ spec:
         if _harnessEnabled && _harnessMode == "gate" && _harnessPlatform != "true" {
         	_harnessPlatformRequired: "set" & "harness.mode: gate needs the agent harness on this cluster: agent_evaluation: true and agent_harness: true in the environment enabled-addons.yaml (the enable_agent_evaluation and enable_agent_harness cluster-secret labels, which set global.agentEvaluation.harnessEnabled). Without it every revision of this agent aborts after a few polls. Use mode: report, or enable the harness on this cluster."
         }
+
+        // GUARDRAILS (optional). Declared here, not next to the parameter, because the
+        // Rollout env and the checks below both read it. An absent block behaves like
+        // enabled: false outside a required namespace, so an Application that never
+        // mentions guardrails renders what it rendered before. In a required namespace an
+        // absent block means on, at the namespace minimum profile (_gMinimum below). Only
+        // an explicit enabled: false is rejected there.
+        _gEnabled: bool
+        if parameter.guardrails != _|_ {
+        	_gEnabled: parameter.guardrails.enabled
+        }
+        if parameter.guardrails == _|_ {
+        	_gEnabled: len(_gRequiredHere) > 0
+        }
+
+        // The profile in use: the block's own, else the minimum for the namespace.
+        _gProfile: string
+        if parameter.guardrails != _|_ {
+        	_gProfile: parameter.guardrails.profile
+        }
+        if parameter.guardrails == _|_ {
+        	_gProfile: _gMinimum
+        }
+
+        // Platform policy, substituted as text like the harness switch above. The order
+        // and the required namespaces arrive as comma separated strings and are split here,
+        // the same way extraIngressNamespaces is below. A Helm string "false" is truthy, so
+        // the platform switch is compared as a string.
+        _gPlatform: "{{ .Values.global.guardrails.enabled }}"
+        _gOrder: [for p in strings.Split("{{ .Values.global.guardrails.order }}", ",") if strings.TrimSpace(p) != "" {strings.TrimSpace(p)}]
+        _gDefault: "{{ .Values.global.guardrails.defaultProfile }}"
+        // The text the gateway returns on a refusal (agent-gateway guardrails.rejectMessage,
+        // the same registry value). The agent matches it to tag the trace. It is free text,
+        // so Helm base64-encodes it before it is substituted here and CUE decodes it: a
+        // quote, backslash or newline in the message cannot end the CUE string or add fields.
+        _gRejectMessage: "\(base64.Decode(null, "{{ .Values.global.guardrails.rejectMessage | b64enc }}"))"
+        _gRequired: [for pair in strings.Split("{{ .Values.global.guardrails.requiredNamespaces }}", ",") if strings.TrimSpace(pair) != "" {
+        	let kv = strings.Split(strings.TrimSpace(pair), "=")
+        	{ns: strings.TrimSpace(kv[0]), profile: strings.TrimSpace(kv[1])}
+        }]
+        _gRequiredHere: [for r in _gRequired if r.ns == context.namespace {r.profile}]
+        // The minimum profile for this namespace: its own entry, else the platform default.
+        _gMinimum: list.Concat([_gRequiredHere, [_gDefault]])[0]
+        // FAIL CLOSED, like the harness check: guardrails on a cluster without the
+        // guardrail routes would send every model call to a route that does not exist.
+        if _gEnabled && _gPlatform != "true" {
+        	_guardrailsPlatformRequired: "set" & "guardrails.enabled: true needs agent guardrails on this cluster: agent_guardrails: true in the environment enabled-addons.yaml, with agent_gateway and agent_core (the enable_agent_guardrails, enable_agent_gateway and enable_agent_core cluster-secret labels, which set global.guardrails.enabled). Without it the agent's model calls have no route. Remove the guardrails block or enable guardrails on this cluster."
+        }
+
+        // In a required namespace an absent block is on at the minimum profile. An
+        // explicit enabled: false is rejected.
+        if parameter.guardrails != _|_ && !_gEnabled && len(_gRequiredHere) > 0 {
+        	_guardrailsRequired: "set" & "namespace \(context.namespace) requires guardrails (minimum profile \(_gRequiredHere[0])): guardrails.enabled: false is rejected here. Remove the guardrails block to get the minimum profile, or set guardrails: {enabled: true, profile: \(_gRequiredHere[0])} or a stronger profile."
+        }
+        if _gEnabled {
+        	// The guarded route and its token are platform env. parameter.env renders after
+        	// them and Kubernetes keeps the last entry of a name, so a developer entry of
+        	// the same name would take the agent off the guard. Rejected, not dropped, so
+        	// the developer learns why their value is not used.
+        	_gReservedEnv: ["LLM_GATEWAY_URL", "LLM_GATEWAY_AUTH_MODE", "WORKLOAD_TOKEN_PATH", "GUARDRAIL_REJECT_MESSAGE"]
+        	_gEnvOverrides: [for e in parameter.env if list.Contains(_gReservedEnv, e.name) {e.name}]
+        	if len(_gEnvOverrides) > 0 {
+        		_guardrailsReservedEnv: "set" & "env \(strings.Join(_gEnvOverrides, ", ")) is set by the platform when guardrails are on (it routes model calls through the guardrail route and its token, and GUARDRAIL_REJECT_MESSAGE is how the agent recognises a refusal to tag the trace) and cannot be set in env. Remove \(strings.Join(_gEnvOverrides, ", ")) from env."
+        	}
+        	if !list.Contains(_gOrder, _gProfile) {
+        		_guardrailsUnknownProfile: "set" & "guardrails.profile \(_gProfile) is not a profile on this platform. Known profiles, weakest first: \(strings.Join(_gOrder, ", "))."
+        	}
+        	if !list.Contains(_gOrder, _gMinimum) {
+        		_guardrailsMinimumUnknown: "set" & "the platform minimum profile \(_gMinimum) for namespace \(context.namespace) is not in the profile order \(strings.Join(_gOrder, ", ")): fix global.guardrails.defaultProfile and requiredNamespaces."
+        	}
+        	if list.Contains(_gOrder, _gProfile) && list.Contains(_gOrder, _gMinimum) {
+        		// Profile position in the order: weakest is 0.
+        		_gRank: {for i, p in _gOrder {"\(p)": i}}
+        		if _gRank[_gProfile] < _gRank[_gMinimum] {
+        			_guardrailsBelowMinimum: "set" & "guardrails.profile \(_gProfile) is below the minimum \(_gMinimum) for namespace \(context.namespace). A profile can be raised, not lowered: use \(_gMinimum) or stronger (order: \(strings.Join(_gOrder, " < ")))."
+        		}
+        	}
+        }
+
+        // The model endpoint. With guardrails on it is the profile's route on the agent
+        // gateway and modelConfig.llmGatewayUrl is ignored: the URL is not a developer
+        // override, because it is what routes the call through the guard. Off, it is the
+        // developer's modelConfig value, as before.
+        _llmUrl: [
+        		if _gEnabled {
+        		"http://agentgateway-proxy.{{ .Values.global.agentGateway.namespace }}.svc.cluster.local:8080/llm/" + _gProfile + "/v1"
+        	},
+        	parameter.modelConfig.llmGatewayUrl,
+        ][0]
         _harnessAnalysis: {
         	templates: [{templateName: context.name + "-harness"}]
         	analysisRunMetadata: labels: "harness.oap.io/agent": context.name
@@ -449,8 +539,25 @@ spec:
         						},
         						{name: "SYSTEM_PROMPT", value: parameter.systemMessage},
         						{name: "PORT", value: "8083"},
-        						{name: "LLM_GATEWAY_URL", value: parameter.modelConfig.llmGatewayUrl},
+        						{name: "LLM_GATEWAY_URL", value: _llmUrl},
         						{name: "LLM_GATEWAY_API_KEY", value: parameter.modelConfig.llmGatewayApiKey},
+        						// With guardrails on the model route is behind the gateway's JWT policy, so
+        						// the image sends its projected agentgateway token as the bearer
+        						// (LLM_GATEWAY_AUTH_MODE) and re-reads the file as the kubelet rotates it.
+        						// Same names, path and value as the gateway-identity trait, so an
+        						// Application that also carries the trait merges to one entry each.
+        						if _gEnabled {
+        							{name: "WORKLOAD_TOKEN_PATH", value: "/var/run/secrets/agentgateway/token"}
+        						},
+        						if _gEnabled {
+        							{name: "LLM_GATEWAY_AUTH_MODE", value: "workload-token"}
+        						},
+        						// The gateway's reject text, so the agent can tell a guardrail refusal from
+        						// any other 403 and keep the violation tag. One platform value feeds the
+        						// gateway and this env, so they cannot differ.
+        						if _gEnabled {
+        							{name: "GUARDRAIL_REJECT_MESSAGE", value: _gRejectMessage}
+        						},
         						// The agent gateway the image calls for MCP servers and sub-agents. From the
         						// same platform value as the NetworkPolicy below, so moving the gateway moves both.
         						{name: "GATEWAY_URL", value: "http://agentgateway-proxy.{{ .Values.global.agentGateway.namespace }}.svc.cluster.local:8080"},
@@ -550,6 +657,13 @@ spec:
         						},
         						for e in parameter.env {e},
         					]])
+        					if _gEnabled {
+        						volumeMounts: [{
+        							name:      "agentgateway-token"
+        							mountPath: "/var/run/secrets/agentgateway"
+        							readOnly:  true
+        						}]
+        					}
         					livenessProbe: {
         						httpGet: {
         							path: "/health"
@@ -613,6 +727,23 @@ spec:
         						}
         					}
         				}]
+        				// The projected ServiceAccount token the agent sends to the agent gateway.
+        				// Identical to the gateway-identity trait's volume (name, audience, expiry,
+        				// path), so the trait and this block never produce two volumes.
+        				// The audience here (global.agentIdentity.workloadAudience) and the trait's
+        				// default audience (agentgateway) must stay equal, or the two volumes differ.
+        				if _gEnabled {
+        					volumes: [{
+        						name: "agentgateway-token"
+        						projected: sources: [{
+        							serviceAccountToken: {
+        								audience:          "{{ .Values.global.agentIdentity.workloadAudience }}"
+        								expirationSeconds: 3600
+        								path:              "token"
+        							}
+        						}]
+        					}]
+        				}
 
         				// Pod-level mirror of the container hardening above. Both levels
         				// are set because they are enforced by different things:
@@ -1280,6 +1411,13 @@ spec:
         		mode: *"report" | "gate"
         	}
 
+        	// +usage=Send this agent's model calls through the agent gateway's guardrail route for a profile. The profile is checked against the platform's order: it cannot be lower than the minimum for the namespace, an absent block in a namespace the platform requires guardrails for is on at that namespace's minimum profile, and an explicit enabled: false is rejected there. Needs agent_guardrails on the cluster. With guardrails on, modelConfig.llmGatewayUrl is ignored. There is no threshold or tools key: the profile owns what is detected.
+        	guardrails?: {
+        		// +usage=Turn guardrails on for this agent.
+        		enabled: *false | bool
+        		// +usage=Profile name from the platform order (weakest to strongest, for example observe, standard, strict).
+        		profile: *"standard" | =~"^[a-z0-9]([a-z0-9]|-[a-z0-9])*$"
+        	}
         	// Same shape as #EvaluatorName, and a valid ConfigMap value and label value.
         	#DatasetName:  =~"^[a-z0-9]([a-z0-9]|-[a-z0-9])*$" & strings.MaxRunes(63)
         	#HarnessCheck: "expected-answer"

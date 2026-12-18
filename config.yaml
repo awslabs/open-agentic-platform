@@ -53,6 +53,10 @@ agenticRepo:
 # .../kro-clusters/clusters/<resourcePrefix>/*.json and fleet/members/<resourcePrefix>/.
 # Without it, one hub can pick up another hub's spokes.
 # fleetScopeByPrefix: true
+#
+# Optional: build only these fleet spokes (kind-kro-ack). Empty or omitted builds
+# every spoke the fleet repo defines (this repo: oap-dev and oap-prod).
+# fleetSpokes: [oap-dev]
 
 # Agent sandbox (hardware isolation for agents and per-session sandboxes)
 #

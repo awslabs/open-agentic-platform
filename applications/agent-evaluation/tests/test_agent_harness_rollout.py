@@ -48,11 +48,19 @@ def _renderer(tmp: Path, *helm_args: str):
     )
     env = {**os.environ, "KUBECONFIG": str(kubeconfig)}
 
+    def _cmd(app: dict, path: Path) -> list[str]:
+        # -n with the Application's own namespace: vela 1.10.3 (the version CI pins)
+        # evaluates `context.namespace` as "default" in an offline dry-run and ignores
+        # metadata.namespace; 1.10.8 honours it. Per-namespace rules need the real one.
+        ns = (app.get("metadata") or {}).get("namespace") or "default"
+        return ["vela", "dry-run", "--offline", "-n", ns,
+                "-d", str(defs / "oam-agent-components/templates"), "-f", str(path)]
+
     def _render(app: dict) -> dict:
         path = tmp / f"app-{id(app)}.yaml"
         path.write_text(yaml.safe_dump(app), encoding="utf-8")
         out = subprocess.run(
-            ["vela", "dry-run", "--offline", "-d", str(defs / "oam-agent-components/templates"), "-f", str(path)],
+            _cmd(app, path),
             check=True, capture_output=True, text=True, env=env,
         ).stdout
         docs = [d for d in yaml.safe_load_all(out) if isinstance(d, dict)]
@@ -66,7 +74,7 @@ def _renderer(tmp: Path, *helm_args: str):
         path = tmp / f"bad-{id(app)}.yaml"
         path.write_text(yaml.safe_dump(app), encoding="utf-8")
         return subprocess.run(
-            ["vela", "dry-run", "--offline", "-d", str(defs / "oam-agent-components/templates"), "-f", str(path)],
+            _cmd(app, path),
             capture_output=True, text=True, env=env,
         )
 

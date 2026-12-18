@@ -1,0 +1,28 @@
+{{- /*
+Recording rules and alerts for the oap_agent_guardrail_* family
+(docs/architecture/agent-guardrails.md, D8). The recording rules are files/guardrail-rules.yaml,
+embedded unchanged so the promtool tests and the cluster run the same text. This template adds
+two things that need values: oap_agent_guardrail_info (profile constants) and the alerts.
+Per-agent series come from agentgateway_requests_total with the agent label
+(guardrail-metrics-attributes.yaml). The guard's own counter has no agent label, so fail-open is
+alerted per cluster.
+Gated like agent-evaluation's templates/61-prometheus-rule.yaml: guardrails on, alerts on, and
+the prometheus-operator CRD present (monitoring.coreos.com/v1). Without the CRD the kind would
+make Argo CD reject the whole sync of this chart, which also carries the gateway routes.
+Alerts are about the platform, not about agent behaviour. A rising blocked rate is a signal for
+the agent's owner, so there is no alert on it, only on refusals caused by a guard failure
+(error_blocked), on a profile failing open, and on stale data.
+*/ -}}
+{{- if and (eq (toString .Values.guardrails.enabled) "true") .Values.guardrails.alerts.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PrometheusRule") }}
+{{- include "agent-gateway.guardrailsValidate" . }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: agent-guardrails
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/managed-by: agent-gateway
+spec:
+  groups:
+    {{- include "agent-gateway.guardrailRuleGroups" . | trim | nindent 4 }}
+{{- end }}
