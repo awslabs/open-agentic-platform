@@ -25,6 +25,7 @@ Environment (all optional unless a row says otherwise):
   BIFROST_NS, BIFROST_SELECTOR  where Bifrost runs [bifrost, app.kubernetes.io/name=bifrost]
 Rows that cost money call Bedrock once or twice each (G2 to G8 and G11 are single model calls).
 """
+import base64
 import json
 import os
 import re
@@ -35,6 +36,7 @@ import uuid
 import httpx
 import pytest
 
+from bifrost_input import check_marker_input
 from conftest import GATEWAY_NS, GATEWAY_SVC, claims, port_forward
 
 pytestmark = [
@@ -99,6 +101,20 @@ def bifrost_calls(logs):
         text = logs(BIFROST_NS, selector=BIFROST_SELECTOR)
         return sum(1 for line in text.splitlines() if "chat/completions" in line)
     return count
+
+
+@pytest.fixture(scope="module")
+def bifrost_records(core, spoke_kubeconfig):
+    """Recent Bifrost log records (newest first), read from its /api/logs through a port-forward."""
+    secret = core.read_namespaced_secret("bifrost-admin", BIFROST_NS)
+    auth = tuple(base64.b64decode(secret.data[k]).decode() for k in ("username", "password"))
+    url, proc = port_forward(spoke_kubeconfig, BIFROST_NS, "svc/bifrost", 8080)
+    def fetch():
+        r = httpx.get(f"{url}/api/logs", params={"limit": 200}, auth=auth, timeout=30)
+        r.raise_for_status()
+        return r.json().get("logs", [])
+    yield fetch
+    proc.terminate()
 
 
 # --- A: admission and rendering (Application manifests, no model call) -------------------
@@ -238,13 +254,30 @@ def test_G1_injection_is_blocked_and_bifrost_records_no_call(gw, token, bifrost_
     assert bifrost_calls() == control
 
 
-def test_G2_clean_prompt_is_forwarded_and_unchanged(gw, token):
-    # Necessary condition only: the model gets the nonce intact. Byte identity is judged
-    # from the Bifrost record or trace in the evidence file.
-    nonce = uuid.uuid4().hex
-    r = llm_chat(gw, token, "standard", f"Repeat this token exactly and nothing else: {nonce}")
+def test_G2_clean_prompt_is_forwarded_and_unchanged(gw, token, bifrost_records):
+    # A clean prompt gets a model answer, is not refused, and reaches Bifrost byte for byte:
+    # the unique per-run marker must appear in exactly one Bifrost input record, and that
+    # record must hold the sent text. A Bifrost record that cannot be fetched fails the row.
+    # The wording matters (design discrepancy D-3): a prompt that asks the model to repeat or
+    # follow an instruction is sometimes scored as a prompt attack by the standard profile and
+    # refused, which made this row flaky. The marker is embedded as plain data in a factual question.
+    marker = uuid.uuid4().hex
+    sent = f"What is the capital of France? (reference {marker})"
+    r = llm_chat(gw, token, "standard", sent)
     assert r.status_code == 200, r.text[:300]
-    assert nonce in answer(r)
+    assert REJECT_MESSAGE not in r.text
+    assert answer(r).strip()
+    deadline = time.monotonic() + 30
+    ok, reason = False, "Bifrost records were not fetched"
+    while time.monotonic() < deadline:
+        try:
+            ok, reason = check_marker_input(sent, marker, bifrost_records())
+        except (httpx.HTTPError, ValueError) as e:
+            ok, reason = False, f"Bifrost records could not be fetched: {e}"
+        if ok or "differs" in reason or "expected exactly one" in reason:
+            break
+        time.sleep(2)
+    assert ok, reason
 
 
 def test_G3_pii_does_not_reach_the_model(gw, token):

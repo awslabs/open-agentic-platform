@@ -75,7 +75,7 @@ gateway-api-crds:
 # oauthTokenExchange and crossAppAccess, versus v1.1.0 which had only
 # [aws, azure, gcp, key, passthrough, secretRef].
 #
-# v1.7.0 is the target for the agent guardrails work
+# v1.7.0 was chosen for the agent guardrails work
 # (docs/architecture/agent-guardrails.md, Phase 0). Checked by pulling the
 # agentgateway and agentgateway-crds charts at v1.4.1, v1.6.0 and v1.7.0 and comparing:
 #   - the CRD chart ships the same four CRDs at all three tags

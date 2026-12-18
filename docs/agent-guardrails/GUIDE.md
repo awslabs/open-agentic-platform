@@ -159,7 +159,7 @@ Before you turn the flag on, check these on the cluster:
 
 | Prerequisite | How to check |
 |---|---|
-| `agent_gateway` and `agent_core` are enabled, and the gateway runs agentgateway v1.6.0 or later (v1.7.0 is the tested version). The registry upgrade to v1.7.0 is a separate pull request (branch `feat/agentgateway-v1.7.0`) that lands before guardrails | the `agent-gateway` and `crossplane-agentcore` Applications are Synced and Healthy |
+| `agent_gateway` and `agent_core` are enabled, and the gateway runs agentgateway v1.6.0 or later (v1.7.0 is the tested version and the registry default) | the `agent-gateway` and `crossplane-agentcore` Applications are Synced and Healthy |
 | Bedrock Guardrails is available in the account and Region, and the Standard tier is acceptable (section 3.5) | `aws bedrock list-guardrails --region <region>` returns without an error |
 | The model Bifrost serves is enabled for the account | `aws bedrock list-foundation-models --region <region>` lists it |
 | The agent image is v1.8.0 or later and the cluster pulls it (section 3.3) | a guarded agent does not get 401 |
