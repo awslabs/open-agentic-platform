@@ -177,6 +177,8 @@ agent-gateway:
         - /spec/backend/ai/promptGuard/request
   annotationsAppSet:
     argocd.argoproj.io/sync-wave: '9'
+  annotationsApp:
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
   selector:
     matchExpressions:
       - key: enable_agent_gateway
