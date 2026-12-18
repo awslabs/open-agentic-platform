@@ -188,10 +188,31 @@ SEC=$(awk '/^#### Upgrading from the directly managed Bucket to the S3BucketApp/
 # Steps 2-5 are runtime ordering this test cannot run; it pins that the git
 # prune override (not a hand annotation, which self-heal reverts), the selector
 # prune and the tracking-id gate stay written down.
-for needle in 's3.retainOnDelete: true' 'prune: false' '{.spec.syncPolicy.automated.prune}' 'argocd app sync <langfuse-application> --prune' 'get s3bucketapps.kro.run langfuse-blob-store' 'argocd\.argoproj\.io/tracking-id' 'Restore automatic prune' 'ResourceAdoption'; do
+for needle in 's3.retainOnDelete: true' 'prune: false' '.spec.syncPolicy.automated.prune // false' 'does not carry the step 2 override' 'argocd app sync <langfuse-application> --prune' 'get s3bucketapps.kro.run langfuse-blob-store' 'argocd\.argoproj\.io/tracking-id' 'Restore automatic prune' 'ResourceAdoption'; do
   if grep -qF -- "$needle" <<<"$SEC"; then pass "DEPLOYMENT.md handoff section names: $needle"
   else fail "DEPLOYMENT.md handoff section names: $needle" "missing from the section"; fi
 done
+# The appset-chart replaces the whole syncPolicy, so the documented override
+# must be the _defaults.yaml one with only automated.prune flipped to false; a
+# dropped default (selfHeal, retry, syncOptions) would silently change the
+# Application for the duration of the handoff.
+# shellcheck disable=SC2016  # Python source, nothing to expand
+OVR_PY='
+import sys, re, yaml
+sec, defaults = sys.argv[1], sys.argv[2]
+blocks = re.findall(r"```yaml\n(.*?)```", open(sec).read(), re.S)
+ovr = [b for b in (yaml.safe_load(x) or {} for x in blocks)
+       if isinstance(b, dict) and isinstance(b.get("langfuse"), dict) and "syncPolicy" in b["langfuse"]]
+if len(ovr) != 1: print("found %d override blocks" % len(ovr)); sys.exit(1)
+want = yaml.safe_load(open(defaults))["syncPolicy"]
+want["automated"]["prune"] = False
+got = ovr[0]["langfuse"]["syncPolicy"]
+if got != want: print("override %r != defaults with prune=false %r" % (got, want)); sys.exit(1)
+'
+printf '%s\n' "$SEC" >"$WORK/handoff-section.md"
+if msg=$(python3 -c "$OVR_PY" "$WORK/handoff-section.md" "$ROOT/gitops/addons/registry/_defaults.yaml" 2>&1); then
+  pass "DEPLOYMENT.md prune override equals _defaults.yaml syncPolicy with prune: false"
+else fail "DEPLOYMENT.md prune override equals _defaults.yaml syncPolicy with prune: false" "$msg"; fi
 # A hand `kubectl annotate` of the Bucket is reverted by self-heal: the section
 # must not prescribe one as the prune guard.
 if grep -qE 'kubectl .*annotate' <<<"$SEC"; then

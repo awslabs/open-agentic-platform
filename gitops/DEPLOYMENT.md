@@ -392,7 +392,7 @@ the CR; do not run this procedure on such a hub without adapting step 4.
 
    ```yaml
    langfuse:
-     # Temporary, for the Bucket handoff: remove after step 4.
+     # Temporary, for the Bucket handoff: remove after step 4 passes.
      syncPolicy:
        automated:
          selfHeal: true
@@ -414,19 +414,26 @@ the CR; do not run this procedure on such a hub without adapting step 4.
    before going on:
 
    ```bash
-   kubectl -n argocd get applications.argoproj.io <langfuse-application> \
-     -o jsonpath='{.spec.syncPolicy.automated.prune}{"\n"}'
+   kubectl -n argocd get applications.argoproj.io <langfuse-application> -o json \
+     | jq -r '.spec.syncPolicy.automated.prune // false'
    ```
 
-   Expect `false`. A hub that already runs with prune off needs no change here.
+   Expect `false`. Argo CD up to 3.3 omits a false `prune` from the
+   Application, which the `// false` reads as `false`; `true` means the override
+   has not reached the Application yet. A hub that already runs with prune off needs no change here.
    Annotating the Bucket with `argocd.argoproj.io/sync-options=Prune=false` is no
    substitute: it holds only where self-heal is off.
 3. **Upgrade, then prune the old selector once kro owns the Bucket.** Three
    operations, in this order:
-   1. Move the hub to this revision and let it sync. With prune off the sync
-      applies the `S3BucketApp` and prunes nothing: the old Bucket and the
-      previous revision's `IAMRoleSelector` `<langfuse-namespace>-langfuse-s3`
-      stay.
+   1. Move the hub to this revision and let it sync.
+      This revision does not carry the step 2 override: move to a commit that
+      contains both this revision and the override (merge this revision into the
+      branch that holds it), not to the upstream ref itself. Both coordinates move to that commit:
+      `OAP_REVISION`, from which the registry files are read, and
+      `addons_repo_revision`, from which the chart is read. Rerun the step 2
+      check before the sync. With prune off the sync applies the `S3BucketApp`
+      and prunes nothing: the old Bucket and the previous revision's
+      `IAMRoleSelector` `<langfuse-namespace>-langfuse-s3` stay.
    2. Wait until the tracking-id check of step 4 passes: kro has applied its
       Bucket template onto the existing object, with its label
       `s3bucketapp.kro.run/instance` and the instance's tracking-id.
@@ -438,7 +445,7 @@ the CR; do not run this procedure on such a hub without adapting step 4.
    Between 2 and 3 two selectors match the Bucket (the old one by the
    `app.kubernetes.io/component` label, kro's
    `<langfuse-namespace>-langfuse-blob-store-s3app` by its instance label), and
-   ACK does not reconcile a resource two selectors claim (appmod #813). The Bucket
+   ACK is expected not to reconcile a resource two selectors claim (appmod #813). The Bucket
    then shows no sync until the old selector is gone; nothing changes in AWS.
    After the prune ACK routes it through kro's selector. If it briefly falls back
    to the capability role, whose S3 calls are denied, the Bucket shows the denial
