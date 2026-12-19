@@ -2,7 +2,8 @@
 # multi-acct addon as an overlay values file.
 #
 # WHY THIS IS REQUIRED FOR SPOKES
-# The multi-acct chart is the sole owner of IAMRoleSelector. ACK cannot reconcile any
+# The multi-acct chart owns the IAMRoleSelectors for these namespaces (a chart may ship
+# its own for its own namespace, as langfuse does). ACK cannot reconcile any
 # resource in a namespace that no selector covers, and it fails in one of two quiet
 # ways: either it creates the CR and never reconciles it at all, or it falls back to
 # the hub's own capability role and gets AccessDenied. Observed here as

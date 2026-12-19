@@ -1,0 +1,226 @@
+{{- $bucket := include "langfuse.s3Bucket" . -}}
+{{- $role := include "langfuse.s3RoleName" . -}}
+{{- /* An explicit s3.bucket can name a bucket that already exists, which ACK
+adopts; never let this chart delete one it did not create. */ -}}
+{{- $retain := or (ne (toString .Values.s3.retainOnDelete) "false") (ne (toString .Values.s3.bucket) "") -}}
+{{- /* s3.manageBucket: false uses a bucket that already exists WITHOUT handing it
+to ACK. No S3BucketApp is rendered, so no Bucket CR and no IAMRoleSelector
+exist, and ACK never adopts the bucket and never reconciles away its policy, encryption, lifecycle, tags or
+CORS. Only its name is used, by the ConfigMap and the pod role below. Compared
+as a string, and any value other than true/false fails the render, so a typo
+never selects the managed mode. */ -}}
+{{- $mb := toString .Values.s3.manageBucket -}}
+{{- if not (has $mb (list "true" "false")) -}}
+{{- fail (printf "langfuse: s3.manageBucket must be true or false, got %q" $mb) -}}
+{{- end -}}
+{{- $manage := eq $mb "true" -}}
+# ─── S3 blob store for Langfuse event upload (#186) ───────────────────────
+#
+# Replaces the in-cluster MinIO StatefulSet that used to live in langfuse.yaml.
+#
+# WHY ACK AND NOT CROSSPLANE, since every other managed resource in this chart
+# is Crossplane. The platform does not install provider-aws-s3: appmod's
+# crossplane-base registry entry enables family, iam, ec2, eks, rds, dynamodb,
+# amp, grafana and kubernetes, and renders a provider only when its version is
+# set, which s3 never is. A Crossplane Bucket here would have no CRD, and Argo CD
+# dry-runs every manifest before applying any wave, so the whole sync would fail.
+#
+# WHO SERVES THE BUCKET. On the hubs this runs on, ACK is the EKS managed
+# capability (appmod rg-eks.yaml, `kind: Capability`, `type: ACK`), which serves
+# the GA services, S3 included, so buckets.s3.services.k8s.aws exists without
+# any addon. Leave `ack_s3` false: enabling it would stack a second, self-managed
+# controller that holds no AWS identity.
+#
+# THROUGH appmod's S3BucketApp RGD (s3bucketapp.kro.run, appmod
+# gitops/addons/charts/kro/resource-groups/manifests/rg-s3-bucket-app.yaml).
+# The chart renders one S3BucketApp instance. kro then renders, in this
+# namespace, the ACK Bucket, and the cluster-scoped IAMRoleSelector
+# <namespace>-<instance>-s3app, which maps only that Bucket (by the label
+# s3bucketapp.kro.run/instance) to <resourcePrefix>-cluster-mgmt-s3. ACK needs
+# the selector: the capability role holds no S3 permission, and ACK assumes a
+# cluster-mgmt role only in a namespace a selector covers, so without one
+# CreateBucket is denied. The chart therefore renders neither a Bucket nor a
+# selector itself. The RGD places the bucket from the services.k8s.aws/region
+# annotation (no createBucketConfiguration, so us-east-1 needs no special case),
+# sets the four public-access flags and the deletion-policy annotation from the
+# spec below, and deletes the selector after the Bucket.
+#
+# The RGD must be installed on the hub (appmod's kro resource-groups, from
+# appmod-blueprints #1383 on). This is a hard prerequisite on the hub's appmod
+# revision, not only a merge order. Without the RGD the s3bucketapps.kro.run CRD
+# does not exist. SkipDryRunOnMissingResource only stops the dry run from
+# failing the whole sync; the apply of this instance at wave -4 still fails, and
+# Argo CD stops the sync at that wave. Nothing in a later wave is applied: the
+# langfuse and langfuse-worker Deployments are not created on a fresh install,
+# and an existing install gets no update to them. Sync retries until the CRD
+# appears, so a fresh hub converges once kro has processed the RGD; a hub whose
+# appmod revision lacks the RGD never does.
+#
+# SCOPE. The selector narrows which Bucket CRs ACK routes to that role; the role
+# itself is the provider's account-level S3 management role, not a per-bucket
+# one. Least privilege for this namespace therefore also rests on Kubernetes
+# RBAC: create/update on s3bucketapps.kro.run and buckets.s3.services.k8s.aws
+# here, and on the cluster-scoped IAMRoleSelector kind, should stay with Argo CD
+# and platform operators. gitops/DEPLOYMENT.md records this boundary.
+#
+# HEALTH. Argo CD has health checks for *.services.k8s.aws, but none for kro
+# instances, so the S3BucketApp reads Healthy once applied, before kro has
+# created the bucket, and the Deployments' waves are not held by it. Their
+# uploads fail until the bucket exists. Confirm with
+# `kubectl -n <ns> get s3bucketapp` and `kubectl -n <ns> describe bucket`.
+#
+# UNMANAGED BUCKET (s3.manageBucket: false). No S3BucketApp is rendered, so kro
+# renders no Bucket and no selector, and ACK never touches the bucket. The pod
+# role and its Pod Identity associations further down are rendered either way:
+# they name the bucket and grant object access to it, and never touch its
+# configuration.
+{{- if $manage }}
+{{- $partition := .Values.global.awsPartition | default "aws" }}
+{{- if ne $partition "aws" }}
+{{- fail (printf "langfuse: s3.manageBucket=true needs global.awsPartition=aws, got %q: the S3BucketApp RGD writes arn:aws: into its IAMRoleSelector. Use s3.manageBucket=false with a bucket created out of band" $partition) }}
+{{- end }}
+---
+apiVersion: kro.run/v1alpha1
+kind: S3BucketApp
+metadata:
+  # The instance name, not the bucket name. kro puts it on the Bucket as the
+  # label s3bucketapp.kro.run/instance, which is how the selector and
+  # `task langfuse:empty-blob-store` find this bucket: an adopted bucket
+  # (explicit s3.bucket) need not follow the derived name pattern.
+  #
+  # UPGRADE HANDOFF. The previous revision rendered the Bucket directly, under
+  # the same name and namespace as the Bucket kro renders from spec.name below.
+  # Pruning that old CR deletes the bucket unless retain is live on it, so make
+  # it retain on the previous revision first and turn automatic prune off in
+  # git (self-heal reverts a hand annotation) until kro owns the Bucket:
+  # gitops/DEPLOYMENT.md "Upgrading from the directly managed Bucket to the
+  # S3BucketApp"; scripts/test-langfuse-bucket-handoff.sh pins it.
+  name: langfuse-blob-store
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  name: {{ $bucket }}
+  region: {{ required "langfuse: global.awsRegion must be set for the S3 bucket" .Values.global.awsRegion }}
+  accountId: {{ include "langfuse.accountId" . | quote }}
+  resourcePrefix: {{ include "langfuse.resourcePrefix" . | quote }}
+  {{- if $retain }}
+  # retain, not delete: S3's DeleteBucket is not recursive and fails while any
+  # object or non-current version remains, which leaves this Application stuck
+  # in Deleting. The ACK S3 controller has no forceDestroy, so emptying is a
+  # deliberate operator step (`task langfuse:empty-blob-store`). Traces are also
+  # the one thing here someone may still want after an event.
+  deletionPolicy: retain
+  # Adopt instead of going ACK.Terminal ("already exists") when the bucket is
+  # already there: a reinstall after retain, or an explicit s3.bucket. The RGD
+  # then also renders adoption-fields {"name":"<bucket>"} and forces retain. The
+  # derived name carries the account id and Region, so it can only match this
+  # install's own earlier bucket. Honoured only where the controller runs with
+  # the ResourceAdoption feature gate; gitops/DEPLOYMENT.md has the check.
+  adoptionPolicy: adopt-or-create
+  {{- else }}
+  # delete: ACK calls DeleteBucket, which FAILS unless the bucket is already
+  # empty, so the Bucket waits in Deleting after the Application is removed;
+  # then run `task langfuse:empty-blob-store CONFIRM=yes`. create-only, because
+  # the RGD forces retain under any adoption policy: an existing bucket of this
+  # name makes the Bucket go ACK.Terminal instead of being adopted.
+  deletionPolicy: delete
+  adoptionPolicy: create-only
+  {{- end }}
+  # ACK spelling (blockPublicACLs / ignorePublicACLs). These equal the RGD
+  # defaults and are stated so the chart does not depend on them.
+  publicAccessBlock:
+    blockPublicACLs: true
+    blockPublicPolicy: true
+    ignorePublicACLs: true
+    restrictPublicBuckets: true
+{{- end }}
+---
+# One role for both pods: they are the same application reading and writing the
+# same prefix, so splitting it would add a role and no isolation.
+apiVersion: iam.aws.upbound.io/v1beta1
+kind: Role
+metadata:
+  name: {{ $role }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    crossplane.io/external-name: {{ $role }}
+spec:
+  forProvider:
+    assumeRolePolicy: |
+      {
+        "Version": "2012-10-17",
+        "Statement": [{
+          "Effect": "Allow",
+          "Principal": {"Service": "pods.eks.amazonaws.com"},
+          "Action": ["sts:AssumeRole", "sts:TagSession"]
+        }]
+      }
+    inlinePolicy:
+      - name: langfuse-event-upload
+        # Scoped to this one bucket, and to what Langfuse actually calls. Checked
+        # against langfuse 4.72.0 packages/shared/src/server/services/StorageService.ts,
+        # which uses PutObject (direct and lib-storage multipart), GetObject
+        # (get, head and presign), ListObjectsV2, DeleteObjects and the
+        # lib-storage multipart abort. It does no tagging, no ACL and no
+        # HeadBucket. ListBucket is here because ListObjectsV2 needs it and
+        # because without it a HEAD on a missing key returns 403 instead of 404.
+        #
+        # Deliberately absent: any s3:Delete*Bucket or s3:PutBucket*, so these
+        # pods cannot destroy or reconfigure the bucket they write to. Also
+        # dropped as unused: GetBucketLocation, ListBucketMultipartUploads and
+        # ListMultipartUploadParts.
+        policy: |
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": "s3:ListBucket",
+                "Resource": "arn:{{ $.Values.global.awsPartition | default "aws" }}:s3:::{{ $bucket }}"
+              },
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "s3:PutObject",
+                  "s3:GetObject",
+                  "s3:DeleteObject",
+                  "s3:AbortMultipartUpload"
+                ],
+                "Resource": "arn:{{ $.Values.global.awsPartition | default "aws" }}:s3:::{{ $bucket }}/*"
+              }
+            ]
+          }
+{{- range $sa := list "langfuse" "langfuse-worker" }}
+---
+# {{ $sa }} ran as the namespace's `default` ServiceAccount before this change.
+# A Pod Identity association can name any ServiceAccount, `default` included, so
+# this is not a technical requirement -- it is least privilege. `default` is
+# shared by every pod in the namespace, so binding an S3 role to it would hand
+# that role to anything else scheduled here.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $sa }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+---
+apiVersion: eks.aws.upbound.io/v1beta1
+kind: PodIdentityAssociation
+metadata:
+  name: {{ $sa }}-s3
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  forProvider:
+    clusterName: {{ required "langfuse: clusterName must be set for the Pod Identity association" $.Values.clusterName }}
+    namespace: {{ $.Release.Namespace }}
+    region: {{ required "langfuse: global.awsRegion must be set for the Pod Identity association" $.Values.global.awsRegion }}
+    roleArnRef:
+      name: {{ $role }}
+    serviceAccount: {{ $sa }}
+{{- end }}
