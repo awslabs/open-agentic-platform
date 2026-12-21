@@ -62,8 +62,9 @@ vars:
   # Optional fleet-wide default source-IP allowlist for every SPOKE's own "platform" ALB (each
   # spoke runs its own internet-facing ALB fronting the participant apps). Same list-or-comma-string
   # normalisation as ALB_INBOUND_CIDRS; forwarded into the generated appmod config.local.yaml ONLY
-  # when non-empty. The appmod provider stamps it onto every spoke cluster secret (a spoke's own
-  # fleet entry can override it). See docs/platform/alb-ip-allowlist.md.
+  # when non-empty. The appmod provider stamps it onto the cluster secret of each kro spoke created
+  # after it is set (a spoke's own fleet entry can override it); platform:configure refuses the
+  # combinations it would ignore. See docs/platform/alb-ip-allowlist.md.
   SPOKE_ALB_INBOUND_CIDRS:
     sh: yq -r '[.spokeAlbInboundCidrs] | flatten | map(select(. != null)) | join(",")' {{.CONFIG_FILE}}
   INGRESS_NAME:
@@ -186,6 +187,40 @@ tasks:
     desc: Generate platform config.local.yaml from agentic config
     deps: [platform:clone]
     cmds:
+      # A source-IP allowlist is a security setting, so it must never be silently ignored.
+      # Refuse, before anything is written or created, every combination in which the
+      # platform would leave an ALB open, or in which spokes could not reach the hub
+      # without a manual step. No-op when neither key is set.
+      - |
+        set -e
+        HUB_CIDRS='{{.ALB_INBOUND_CIDRS}}'
+        SPOKE_CIDRS='{{.SPOKE_ALB_INBOUND_CIDRS}}'
+        [ -z "$HUB_CIDRS$SPOKE_CIDRS" ] && exit 0
+        fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+        DOC='See docs/platform/alb-ip-allowlist.md in the platform repo.'
+        case "{{.CLUSTER_PROVIDER}}" in
+          kind-kro-ack|kind-crossplane) ;;
+          *) fail "albInboundCidrs and spokeAlbInboundCidrs are applied only by clusterProvider kind-kro-ack or kind-crossplane (got \"{{.CLUSTER_PROVIDER}}\"), so the ALB would stay open to any source IP. Unset them, and restrict the ALB with the fleet overlay inboundCidrs after install. $DOC" ;;
+        esac
+        # The cloned platform must know the key; an older platform.ref would drop it.
+        for KEY in albInboundCidrs spokeAlbInboundCidrs; do
+          if [ "$KEY" = albInboundCidrs ]; then VAL="$HUB_CIDRS"; else VAL="$SPOKE_CIDRS"; fi
+          [ -z "$VAL" ] && continue
+          yq -p json -e ".properties.$KEY" "{{.PLATFORM_DIR}}/config.schema.json" >/dev/null 2>&1 \
+            || fail "$KEY is set, but the platform at ref \"{{.PLATFORM_REF}}\" does not support it (no $KEY in {{.PLATFORM_DIR}}/config.schema.json), so it would be ignored. Use a platform.ref that has it, or unset it."
+        done
+        if [ -n "$HUB_CIDRS" ] && [ "{{.INSECURE}}" = "true" ]; then
+          fail "albInboundCidrs cannot be used with insecure: true. The hub ALB is then internal behind an upstream edge (such as CloudFront) and sees the edge's addresses, not the clients'. Unset one of them. $DOC"
+        fi
+        # spokes: entries are Crossplane PlatformCluster claims (kind-crossplane only). The
+        # platform gives such a spoke neither the spoke allowlist nor NAT discovery.
+        SPOKE_COUNT=$(yq '(.spokes // {}) | length' {{.CONFIG_FILE}})
+        if [ "{{.CLUSTER_PROVIDER}}" = kind-crossplane ] && [ "$SPOKE_COUNT" != 0 ]; then
+          if [ -n "$SPOKE_CIDRS" ]; then
+            fail "spokeAlbInboundCidrs is not applied to the spokes: entries (Crossplane PlatformCluster claims), so their ALBs would stay open to any source IP. Unset spokeAlbInboundCidrs, or empty spokes: and declare the spokes in the fleet repo. $DOC"
+          fi
+          fail "albInboundCidrs with spokes: entries on kind-crossplane is not supported: the NAT egress IPs of those spokes are not discovered and do not exist before install, so the spokes could not reach the hub (SSO, traces). Unset albInboundCidrs, or empty spokes: and declare the spokes in the fleet repo. $DOC"
+        fi
       - |
         cat > {{.PLATFORM_DIR}}/config.local.yaml <<EOF
         clusterProvider: "{{.CLUSTER_PROVIDER}}"
@@ -211,7 +246,7 @@ tasks:
         {{- end }}
         {{- if .SPOKE_ALB_INBOUND_CIDRS }}
         # Fleet-wide default source-IP allowlist for every spoke's own platform ALB, forwarded from
-        # the OAP config. Comma-separated; the appmod provider stamps it onto each spoke cluster
+        # the OAP config. Comma-separated; the appmod provider stamps it onto each kro spoke cluster
         # secret (a spoke's own fleet entry can override it). A spoke ALB is participant-facing, so
         # only set this when the participant source ranges are known. See docs/platform/alb-ip-allowlist.md.
         spokeAlbInboundCidrs: "{{.SPOKE_ALB_INBOUND_CIDRS}}"

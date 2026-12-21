@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# albInboundCidrs / spokeAlbInboundCidrs: fail fast. PASS/FAIL
+# per case; exit code = number of failed cases.
+#
+# A source-IP allowlist is a security setting, so platform:configure must stop
+# with an error, before it writes the platform config, on every combination the
+# platform would ignore.
+#
+# Each case copies the Taskfile.yml next to this folder (scripts/..) into a
+# fresh temp folder with its own config.local.yaml, points platform.repo at a
+# local bare repo built here, and runs the real task targets. The fake platform
+# has a config.schema.json (branch main has both keys, branch old has neither).
+# Fully offline. Never touches the repo's own .platform/.
+#
+# usage: scripts/test-alb-inbound-cidrs.sh
+# Requires: task, yq, git.
+set -uo pipefail
+
+for t in task yq git; do
+  command -v "$t" >/dev/null || { echo "missing: $t" >&2; exit 1; }
+done
+
+TASKFILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/Taskfile.yml"
+[ -f "$TASKFILE" ] || { echo "missing: $TASKFILE" >&2; exit 1; }
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/test-alb-inbound-cidrs.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+FAILS=0
+
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_ADVICE=0
+export GIT_AUTHOR_NAME="test" GIT_AUTHOR_EMAIL="test@example.invalid"
+export GIT_COMMITTER_NAME="test" GIT_COMMITTER_EMAIL="test@example.invalid"
+
+pass() { printf 'PASS  %-3s %s\n' "$1" "$2"; }
+fail() { # fail <id> <description> <reason> [log]
+  printf 'FAIL  %-3s %s: %s\n' "$1" "$2" "$3"
+  if [ -n "${4:-}" ] && [ -f "$4" ]; then
+    echo "      --- task output ---"
+    sed 's/^/      /' "$4"
+  fi
+  FAILS=$((FAILS + 1))
+}
+
+# ------------------------------------------------------------ fake platform
+UPSTREAM="$WORK/platform.git"
+SRC="$WORK/platform-src"
+git init --quiet --bare "$UPSTREAM"
+git init --quiet -b old "$SRC"
+cat > "$SRC/Taskfile.yml" <<'EOF'
+version: '3'
+tasks:
+  install:
+    cmds:
+      - echo platform installed
+EOF
+echo '{"properties":{"domain":{"type":"string"}}}' > "$SRC/config.schema.json"
+git -C "$SRC" add -A && git -C "$SRC" commit --quiet -m old
+git -C "$SRC" checkout --quiet -b main
+echo '{"properties":{"domain":{"type":"string"},"albInboundCidrs":{},"spokeAlbInboundCidrs":{}}}' \
+  > "$SRC/config.schema.json"
+git -C "$SRC" commit --quiet -am main
+git -C "$SRC" push --quiet "$UPSTREAM" old main
+
+# ------------------------------------------------------------------ helpers
+# mkcase <provider> <ref> <yaml lines...> -> prints a fresh case folder. It runs in
+# a $(...) subshell, so the folder name comes from mktemp, not from a counter.
+mkcase() {
+  local d provider="$1" ref="$2"
+  shift 2
+  d="$(mktemp -d "$WORK/case.XXXXXX")"
+  cp "$TASKFILE" "$d/Taskfile.yml"
+  {
+    echo "platform:"
+    echo "  repo: \"$UPSTREAM\""
+    echo "  ref: \"$ref\""
+    echo "  clusterProvider: \"$provider\""
+    echo "aws: {region: us-west-2, accountId: \"000000000000\", profile: default}"
+    echo "hub: {clusterName: hub}"
+    for l in "$@"; do echo "$l"; done
+  } > "$d/config.local.yaml"
+  echo "$d"
+}
+run() { # run <dir> <task...> -> rc; output in <dir>/out.log
+  local d="$1"
+  shift
+  (cd "$d" && task "$@") > "$d/out.log" 2>&1
+}
+
+# expect_refused <id> <desc> <dir> <message fragment>
+expect_refused() {
+  local id="$1" desc="$2" d="$3" msg="$4"
+  if run "$d" platform:configure; then
+    fail "$id" "$desc" "rc 0, expected an error" "$d/out.log"
+  # Only the ERROR line: task also echoes the command text, which holds every message.
+  elif ! grep '^ERROR: ' "$d/out.log" | grep -qF -- "$msg"; then
+    fail "$id" "$desc" "no ERROR line with \"$msg\"" "$d/out.log"
+  elif [ -f "$d/.platform/config.local.yaml" ]; then
+    fail "$id" "$desc" "platform config written despite the error" "$d/out.log"
+  else
+    pass "$id" "$desc"
+  fi
+}
+# expect_written <id> <desc> <dir> <yq expr> <expected value>
+expect_written() {
+  local id="$1" desc="$2" d="$3" expr="$4" want="$5" got
+  if ! run "$d" platform:configure; then
+    fail "$id" "$desc" "rc != 0" "$d/out.log"
+    return
+  fi
+  got="$(yq -r "$expr" "$d/.platform/config.local.yaml")"
+  if [ "$got" = "$want" ]; then
+    pass "$id" "$desc"
+  else
+    fail "$id" "$desc" "$expr is \"$got\", expected \"$want\"" "$d/out.log"
+  fi
+}
+
+SPOKES='spokes: {spoke-a: {region: us-west-2}}'
+
+# ------------------------------------------------------------ configure cases
+expect_written 1 "no key, terraform: configured as before" \
+  "$(mkcase terraform main)" '[has("albInboundCidrs"), has("spokeAlbInboundCidrs")] | join(",")' "false,false"
+expect_refused 2 "albInboundCidrs on terraform is refused" \
+  "$(mkcase terraform main 'albInboundCidrs: "203.0.113.0/24"')" "applied only by clusterProvider kind-kro-ack or kind-crossplane"
+expect_refused 3 "spokeAlbInboundCidrs on byoc is refused" \
+  "$(mkcase byoc main 'spokeAlbInboundCidrs: ["203.0.113.0/24"]')" "applied only by clusterProvider kind-kro-ack or kind-crossplane"
+expect_written 4 "albInboundCidrs list on kind-kro-ack is forwarded" \
+  "$(mkcase kind-kro-ack main 'albInboundCidrs: ["203.0.113.0/24", "198.51.100.0/24"]')" '.albInboundCidrs' "203.0.113.0/24,198.51.100.0/24"
+expect_refused 5 "albInboundCidrs with a platform ref that lacks the key is refused" \
+  "$(mkcase kind-kro-ack old 'albInboundCidrs: "203.0.113.0/24"')" "does not support it"
+expect_refused 6 "spokeAlbInboundCidrs with a platform ref that lacks the key is refused" \
+  "$(mkcase kind-kro-ack old 'spokeAlbInboundCidrs: "203.0.113.0/24"')" "does not support it"
+expect_refused 7 "spokeAlbInboundCidrs, kind-crossplane, spokes: set is refused" \
+  "$(mkcase kind-crossplane main 'spokeAlbInboundCidrs: "203.0.113.0/24"' "$SPOKES")" "spokeAlbInboundCidrs is not applied to the spokes: entries"
+expect_written 8 "spokeAlbInboundCidrs, kind-crossplane, spokes: {} is forwarded" \
+  "$(mkcase kind-crossplane main 'spokeAlbInboundCidrs: "203.0.113.0/24"' 'spokes: {}')" '.spokeAlbInboundCidrs' "203.0.113.0/24"
+expect_refused 9 "albInboundCidrs, kind-crossplane, spokes: set is refused" \
+  "$(mkcase kind-crossplane main 'albInboundCidrs: "203.0.113.0/24"' "$SPOKES")" "albInboundCidrs with spokes: entries on kind-crossplane"
+expect_written 10 "spokes: set on kind-kro-ack does not block albInboundCidrs" \
+  "$(mkcase kind-kro-ack main 'albInboundCidrs: "203.0.113.0/24"' "$SPOKES")" '.albInboundCidrs' "203.0.113.0/24"
+expect_refused 11 "albInboundCidrs with insecure: true is refused" \
+  "$(mkcase kind-kro-ack main 'albInboundCidrs: "203.0.113.0/24"' 'insecure: true')" "cannot be used with insecure: true"
+expect_written 12 "spokeAlbInboundCidrs with insecure: true is forwarded" \
+  "$(mkcase kind-kro-ack main 'spokeAlbInboundCidrs: "203.0.113.0/24"' 'insecure: true')" '.spokeAlbInboundCidrs' "203.0.113.0/24"
+expect_written 13 "no key, kind-crossplane with spokes: configured as before" \
+  "$(mkcase kind-crossplane main "$SPOKES")" 'has("albInboundCidrs")' "false"
+expect_written 13b "no key, platform ref without the keys: configured as before" \
+  "$(mkcase kind-kro-ack old)" 'has("albInboundCidrs")' "false"
+
+echo
+[ "$FAILS" -eq 0 ] && echo "all cases passed" || echo "$FAILS case(s) failed"
+exit "$FAILS"
