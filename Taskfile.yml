@@ -195,11 +195,23 @@ tasks:
       # without a manual step. No-op when neither key is set.
       - |
         set -e
-        HUB_CIDRS='{{.ALB_INBOUND_CIDRS}}'
-        SPOKE_CIDRS='{{.SPOKE_ALB_INBOUND_CIDRS}}'
+        # Read the values again here rather than pasting them into the script text, so a
+        # quote in a value cannot change the script.
+        HUB_CIDRS=$(yq -r '[.albInboundCidrs] | flatten | map(select(. != null)) | join(",")' {{.CONFIG_FILE}})
+        SPOKE_CIDRS=$(yq -r '[.spokeAlbInboundCidrs] | flatten | map(select(. != null)) | join(",")' {{.CONFIG_FILE}})
         [ -z "$HUB_CIDRS$SPOKE_CIDRS" ] && exit 0
         fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
         DOC='See docs/platform/alb-ip-allowlist.md in the platform repo.'
+        # Shape only (a.b.c.d/n), so nothing that could break the generated YAML is written.
+        # The platform does the full check (octet and mask ranges, host bits) in hub:seed.
+        for KEY in albInboundCidrs spokeAlbInboundCidrs; do
+          if [ "$KEY" = albInboundCidrs ]; then VAL="$HUB_CIDRS"; else VAL="$SPOKE_CIDRS"; fi
+          [ -z "$VAL" ] && continue
+          if printf '%s\n' "$VAL" | tr ',' '\n' | sed 's/^ *//; s/ *$//' \
+              | grep -qvE '^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$'; then
+            fail "$KEY must be IPv4 CIDRs such as 203.0.113.0/24, as a YAML list or a comma-separated string (got \"$VAL\")."
+          fi
+        done
         case "{{.CLUSTER_PROVIDER}}" in
           kind-kro-ack|kind-crossplane) ;;
           *) fail "albInboundCidrs and spokeAlbInboundCidrs are applied only by clusterProvider kind-kro-ack or kind-crossplane (got \"{{.CLUSTER_PROVIDER}}\"), so the ALB would stay open to any source IP. Unset them, and restrict the ALB with the fleet overlay inboundCidrs after install. $DOC" ;;
@@ -307,7 +319,7 @@ tasks:
       # command to re-run and the install goes on. A kro spoke whose Elastic IP does not
       # exist yet is skipped by the platform; re-run this task once it is up.
       - |
-        if [ -z '{{.ALB_INBOUND_CIDRS}}' ]; then
+        if [ -z "$(yq -r '[.albInboundCidrs] | flatten | map(select(. != null)) | join(",")' {{.CONFIG_FILE}})" ]; then
           printf '✓ albInboundCidrs is not set: no spoke NAT to add to the hub allowlist.\n'
           exit 0
         fi
@@ -315,12 +327,23 @@ tasks:
           kind-kro-ack|kind-crossplane) ;;
           *) printf '✓ clusterProvider is "%s": no spoke NAT discovery, skipping.\n' "{{.CLUSTER_PROVIDER}}"; exit 0 ;;
         esac
-        if (cd {{.PLATFORM_DIR}} && task {{.CLUSTER_PROVIDER}}:secrets-manager:seed-fleet-nat-egress); then
-          printf '✓ Spoke NAT egress IPs added to the hub ALB allowlist.\n'
+        set -o pipefail
+        OUT=$(mktemp)
+        if (cd {{.PLATFORM_DIR}} && task {{.CLUSTER_PROVIDER}}:secrets-manager:seed-fleet-nat-egress) 2>&1 | tee "$OUT"; then
+          # The platform task also succeeds when it finds no spoke NAT, for example when the
+          # kro spokes are still provisioning. Say what is known, not that NATs were added.
+          if grep -q 'fleet_nat_egress_cidrs=<none>' "$OUT"; then
+            printf '⚠ The platform found no spoke NAT egress IP. A kro spoke still provisioning is not included.\n'
+            printf '  Re-run once the spokes are up: task platform:seed-fleet-nat-egress\n'
+          else
+            printf '✓ Platform spoke NAT seed ran (fleet_nat_egress_cidrs above). A kro spoke still provisioning is not included:\n'
+            printf '  re-run task platform:seed-fleet-nat-egress once it is up.\n'
+          fi
         else
           printf '⚠ Could not add the spoke NAT egress IPs to the hub ALB allowlist; spokes may not reach the hub.\n'
           printf '  Re-run: task platform:seed-fleet-nat-egress\n'
         fi
+        rm -f "$OUT"
 
   # ─── Spokes ──────────────────────────────────────────────────────────────────
 

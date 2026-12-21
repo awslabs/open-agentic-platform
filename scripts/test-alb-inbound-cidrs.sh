@@ -12,8 +12,9 @@
 # fresh temp folder with its own config.local.yaml, points platform.repo at a
 # local bare repo built here, and runs the real task targets. The fake platform
 # has a config.schema.json (branch main has both keys, branch old has neither)
-# and a Taskfile whose seed task prints a marker, or fails when the case's
-# folder holds a file named seed-fails. Fully offline. Never touches the repo's
+# and a Taskfile whose seed task prints a marker and a fleet_nat_egress_cidrs
+# line like the real one (<none> when the case's folder holds seed-none), or
+# fails when the folder holds seed-fails. Fully offline. Never touches the repo's
 # own .platform/.
 #
 # usage: scripts/test-alb-inbound-cidrs.sh
@@ -62,6 +63,7 @@ tasks:
     cmds:
       - '[ ! -f ../seed-fails ] || exit 3'
       - echo SEED-RAN kind-kro-ack
+      - V=203.0.113.9/32; [ ! -f ../seed-none ] || V='<none>'; echo "[seed-fleet-nat-egress] fleet_nat_egress_cidrs=$V"
   kind-crossplane:secrets-manager:seed-fleet-nat-egress:
     cmds:
       - '[ ! -f ../seed-fails ] || exit 3'
@@ -136,6 +138,17 @@ expect_written 1 "no key, terraform: configured as before" \
   "$(mkcase terraform main)" '[has("albInboundCidrs"), has("spokeAlbInboundCidrs")] | join(",")' "false,false"
 expect_refused 2 "albInboundCidrs on terraform is refused" \
   "$(mkcase terraform main 'albInboundCidrs: "203.0.113.0/24"')" "applied only by clusterProvider kind-kro-ack or kind-crossplane"
+expect_refused 2b "an entry without a mask is refused" \
+  "$(mkcase kind-kro-ack main 'albInboundCidrs: "203.0.113.5"')" "albInboundCidrs must be IPv4 CIDRs"
+expect_refused 2c "a blank entry in spokeAlbInboundCidrs is refused" \
+  "$(mkcase kind-kro-ack main 'spokeAlbInboundCidrs: "203.0.113.0/24,,198.51.100.0/24"')" "spokeAlbInboundCidrs must be IPv4 CIDRs"
+D="$(mkcase kind-kro-ack main "albInboundCidrs: \"203.0.113.0/24'; echo INJECTED; '\"")"
+expect_refused 2d "a quote in a value is refused and does not run" "$D" "albInboundCidrs must be IPv4 CIDRs"
+if grep -qx 'INJECTED' "$D/out.log"; then fail 2d "a quote in a value does not run" "INJECTED printed" "$D/out.log"; fi
+expect_refused 2e "a double quote in a value is refused before the YAML is written" \
+  "$(mkcase kind-kro-ack main 'albInboundCidrs: "203.0.113.0/24\" x: \"y"')" "albInboundCidrs must be IPv4 CIDRs"
+expect_written 2f "a comma string with spaces is accepted" \
+  "$(mkcase kind-kro-ack main 'albInboundCidrs: "203.0.113.0/24, 198.51.100.0/24"')" '.albInboundCidrs' "203.0.113.0/24, 198.51.100.0/24"
 expect_refused 3 "spokeAlbInboundCidrs on byoc is refused" \
   "$(mkcase byoc main 'spokeAlbInboundCidrs: ["203.0.113.0/24"]')" "applied only by clusterProvider kind-kro-ack or kind-crossplane"
 expect_written 4 "albInboundCidrs list on kind-kro-ack is forwarded" \
@@ -165,7 +178,7 @@ expect_written 13b "no key, platform ref without the keys: configured as before"
 # seed_case <id> <desc> <dir> <want: ran|skipped> [seed-fails]
 seed_case() {
   local id="$1" desc="$2" d="$3" want="$4"
-  [ "${5:-}" = seed-fails ] && touch "$d/seed-fails"
+  case "${5:-}" in seed-fails|seed-none) touch "$d/$5" ;; esac
   if ! run "$d" platform:clone >/dev/null; then
     fail "$id" "$desc" "platform:clone failed" "$d/out.log"
     return
@@ -174,6 +187,10 @@ seed_case() {
     fail "$id" "$desc" "rc != 0 (must never stop the install)" "$d/out.log"
   elif [ "$want" = ran ] && ! grep -q '^SEED-RAN' "$d/out.log"; then
     fail "$id" "$desc" "platform seed not called" "$d/out.log"
+  elif [ "$want" = ran ] && ! grep -q "^${6:-✓ Platform spoke NAT seed ran}" "$d/out.log"; then
+    fail "$id" "$desc" "no line \"${6:-✓ Platform spoke NAT seed ran}\"" "$d/out.log"
+  elif [ "$want" = ran ] && [ -z "${6:-}" ] && grep -q '^⚠' "$d/out.log"; then
+    fail "$id" "$desc" "warning printed after a seed that found a NAT" "$d/out.log"
   elif [ "$want" = skipped ] && grep -q 'SEED-RAN\|exit status 3' "$d/out.log"; then
     fail "$id" "$desc" "platform seed called" "$d/out.log"
   elif [ "${5:-}" = seed-fails ] && ! grep -q 'exit status 3' "$d/out.log"; then
@@ -192,13 +209,24 @@ seed_case 16 "seed is skipped without albInboundCidrs" \
   "$(mkcase kind-kro-ack main 'spokeAlbInboundCidrs: "203.0.113.0/24"')" skipped
 seed_case 17 "a failing seed warns and does not stop the install" \
   "$(mkcase kind-kro-ack main 'albInboundCidrs: "203.0.113.0/24"')" failed seed-fails
+seed_case 17b "a seed that finds no spoke NAT says so instead of 'added'" \
+  "$(mkcase kind-kro-ack main 'albInboundCidrs: "203.0.113.0/24"')" ran seed-none "⚠ The platform found no spoke NAT egress IP"
+D="$(mkcase kind-kro-ack main "albInboundCidrs: \"203.0.113.0/24'; echo INJECTED; '\"")"
+if run "$D" platform:seed-fleet-nat-egress && grep -qx 'INJECTED' "$D/out.log"; then
+  fail 17c "a quote in a value does not run in the seed task" "INJECTED printed" "$D/out.log"
+elif grep -qx 'INJECTED' "$D/out.log"; then
+  fail 17c "a quote in a value does not run in the seed task" "INJECTED printed" "$D/out.log"
+else
+  pass 17c "a quote in a value does not run in the seed task"
+fi
 
 # ------------------------------------------------------------ install wiring
 for T in install upgrade; do
-  if (cd "$(mkcase kind-kro-ack main)" && task --summary "$T") | grep -q 'platform:seed-fleet-nat-egress'; then
-    pass "$T" "$T runs platform:seed-fleet-nat-egress"
+  LAST="$( (cd "$(mkcase kind-kro-ack main)" && task --summary "$T") | grep '^ - ' | tail -1)"
+  if [ "$LAST" = " - Task: platform:seed-fleet-nat-egress" ]; then
+    pass "$T" "$T runs platform:seed-fleet-nat-egress last"
   else
-    fail "$T" "$T runs platform:seed-fleet-nat-egress" "not in its commands"
+    fail "$T" "$T runs platform:seed-fleet-nat-egress last" "last command is \"$LAST\""
   fi
 done
 
