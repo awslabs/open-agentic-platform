@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
-# albInboundCidrs / spokeAlbInboundCidrs: fail fast. PASS/FAIL
+# albInboundCidrs / spokeAlbInboundCidrs: fail fast and spoke NAT seed. PASS/FAIL
 # per case; exit code = number of failed cases.
 #
 # A source-IP allowlist is a security setting, so platform:configure must stop
 # with an error, before it writes the platform config, on every combination the
-# platform would ignore.
+# platform would ignore. platform:seed-fleet-nat-egress (run at the end of
+# install and upgrade) must call the platform's seed only when albInboundCidrs is
+# set, and must not stop the install when that seed fails.
 #
 # Each case copies the Taskfile.yml next to this folder (scripts/..) into a
 # fresh temp folder with its own config.local.yaml, points platform.repo at a
 # local bare repo built here, and runs the real task targets. The fake platform
-# has a config.schema.json (branch main has both keys, branch old has neither).
-# Fully offline. Never touches the repo's own .platform/.
+# has a config.schema.json (branch main has both keys, branch old has neither)
+# and a Taskfile whose seed task prints a marker, or fails when the case's
+# folder holds a file named seed-fails. Fully offline. Never touches the repo's
+# own .platform/.
 #
 # usage: scripts/test-alb-inbound-cidrs.sh
 # Requires: task, yq, git.
@@ -54,6 +58,14 @@ tasks:
   install:
     cmds:
       - echo platform installed
+  kind-kro-ack:secrets-manager:seed-fleet-nat-egress:
+    cmds:
+      - '[ ! -f ../seed-fails ] || exit 3'
+      - echo SEED-RAN kind-kro-ack
+  kind-crossplane:secrets-manager:seed-fleet-nat-egress:
+    cmds:
+      - '[ ! -f ../seed-fails ] || exit 3'
+      - echo SEED-RAN kind-crossplane
 EOF
 echo '{"properties":{"domain":{"type":"string"}}}' > "$SRC/config.schema.json"
 git -C "$SRC" add -A && git -C "$SRC" commit --quiet -m old
@@ -148,6 +160,47 @@ expect_written 13 "no key, kind-crossplane with spokes: configured as before" \
   "$(mkcase kind-crossplane main "$SPOKES")" 'has("albInboundCidrs")' "false"
 expect_written 13b "no key, platform ref without the keys: configured as before" \
   "$(mkcase kind-kro-ack old)" 'has("albInboundCidrs")' "false"
+
+# ------------------------------------------------------------ seed cases
+# seed_case <id> <desc> <dir> <want: ran|skipped> [seed-fails]
+seed_case() {
+  local id="$1" desc="$2" d="$3" want="$4"
+  [ "${5:-}" = seed-fails ] && touch "$d/seed-fails"
+  if ! run "$d" platform:clone >/dev/null; then
+    fail "$id" "$desc" "platform:clone failed" "$d/out.log"
+    return
+  fi
+  if ! run "$d" platform:seed-fleet-nat-egress; then
+    fail "$id" "$desc" "rc != 0 (must never stop the install)" "$d/out.log"
+  elif [ "$want" = ran ] && ! grep -q '^SEED-RAN' "$d/out.log"; then
+    fail "$id" "$desc" "platform seed not called" "$d/out.log"
+  elif [ "$want" = skipped ] && grep -q 'SEED-RAN\|exit status 3' "$d/out.log"; then
+    fail "$id" "$desc" "platform seed called" "$d/out.log"
+  elif [ "${5:-}" = seed-fails ] && ! grep -q 'exit status 3' "$d/out.log"; then
+    fail "$id" "$desc" "platform seed not called" "$d/out.log"
+  elif [ "${5:-}" = seed-fails ] && ! grep -qx '  Re-run: task platform:seed-fleet-nat-egress' "$d/out.log"; then
+    fail "$id" "$desc" "no re-run hint after a failed seed" "$d/out.log"
+  else
+    pass "$id" "$desc"
+  fi
+}
+seed_case 14 "seed runs on kind-kro-ack with albInboundCidrs" \
+  "$(mkcase kind-kro-ack main 'albInboundCidrs: "203.0.113.0/24"')" ran
+seed_case 15 "seed runs on kind-crossplane with albInboundCidrs" \
+  "$(mkcase kind-crossplane main 'albInboundCidrs: "203.0.113.0/24"')" ran
+seed_case 16 "seed is skipped without albInboundCidrs" \
+  "$(mkcase kind-kro-ack main 'spokeAlbInboundCidrs: "203.0.113.0/24"')" skipped
+seed_case 17 "a failing seed warns and does not stop the install" \
+  "$(mkcase kind-kro-ack main 'albInboundCidrs: "203.0.113.0/24"')" failed seed-fails
+
+# ------------------------------------------------------------ install wiring
+for T in install upgrade; do
+  if (cd "$(mkcase kind-kro-ack main)" && task --summary "$T") | grep -q 'platform:seed-fleet-nat-egress'; then
+    pass "$T" "$T runs platform:seed-fleet-nat-egress"
+  else
+    fail "$T" "$T runs platform:seed-fleet-nat-egress" "not in its commands"
+  fi
+done
 
 echo
 [ "$FAILS" -eq 0 ] && echo "all cases passed" || echo "$FAILS case(s) failed"

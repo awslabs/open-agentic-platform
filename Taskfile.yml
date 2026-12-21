@@ -141,6 +141,7 @@ tasks:
       - task: spokes:install
       - task: agentic:install
       - task: agentic:seed-observability
+      - task: platform:seed-fleet-nat-egress
 
   upgrade:
     desc: Upgrade the platform, spokes, and agentic components
@@ -148,6 +149,7 @@ tasks:
       - task: platform:upgrade
       - task: spokes:install
       - task: agentic:upgrade
+      - task: platform:seed-fleet-nat-egress
 
   # ─── Platform (appmod-blueprints) ───────────────────────────────────────────
 
@@ -294,6 +296,31 @@ tasks:
       - task: platform:clone
       - task: platform:configure
       - cd {{.PLATFORM_DIR}} && task install
+
+  platform:seed-fleet-nat-egress:
+    desc: Add the NAT egress IPs of the kro spokes to the hub ALB allowlist (only when albInboundCidrs is set; re-run after adding or removing a spoke)
+    cmds:
+      # OAP spokes call the hub's public ALB (traces, Keycloak token checks), so with
+      # albInboundCidrs set their NAT egress IPs must be on the hub allowlist. Those
+      # addresses do not exist before install, so the platform discovers them from the
+      # kro spokes on the hub. Not fatal, like the workshop install: a failure prints the
+      # command to re-run and the install goes on. A kro spoke whose Elastic IP does not
+      # exist yet is skipped by the platform; re-run this task once it is up.
+      - |
+        if [ -z '{{.ALB_INBOUND_CIDRS}}' ]; then
+          printf '✓ albInboundCidrs is not set: no spoke NAT to add to the hub allowlist.\n'
+          exit 0
+        fi
+        case "{{.CLUSTER_PROVIDER}}" in
+          kind-kro-ack|kind-crossplane) ;;
+          *) printf '✓ clusterProvider is "%s": no spoke NAT discovery, skipping.\n' "{{.CLUSTER_PROVIDER}}"; exit 0 ;;
+        esac
+        if (cd {{.PLATFORM_DIR}} && task {{.CLUSTER_PROVIDER}}:secrets-manager:seed-fleet-nat-egress); then
+          printf '✓ Spoke NAT egress IPs added to the hub ALB allowlist.\n'
+        else
+          printf '⚠ Could not add the spoke NAT egress IPs to the hub ALB allowlist; spokes may not reach the hub.\n'
+          printf '  Re-run: task platform:seed-fleet-nat-egress\n'
+        fi
 
   # ─── Spokes ──────────────────────────────────────────────────────────────────
 
