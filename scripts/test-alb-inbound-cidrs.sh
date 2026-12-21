@@ -6,16 +6,23 @@
 # with an error, before it writes the platform config, on every combination the
 # platform would ignore. platform:seed-fleet-nat-egress (run at the end of
 # install and upgrade) must call the platform's seed only when albInboundCidrs is
-# set, and must not stop the install when that seed fails.
+# set, wait (bounded) until every kro spoke on the hub has a NAT address that the
+# platform's result holds, and fail with a re-run hint when that does not happen.
 #
 # Each case copies the Taskfile.yml next to this folder (scripts/..) into a
 # fresh temp folder with its own config.local.yaml, points platform.repo at a
 # local bare repo built here, and runs the real task targets. The fake platform
 # has a config.schema.json (branch main has both keys, branch old has neither)
 # and a Taskfile whose seed task prints a marker and a fleet_nat_egress_cidrs
-# line like the real one (<none> when the case's folder holds seed-none), or
-# fails when the folder holds seed-fails. Fully offline. Never touches the repo's
-# own .platform/.
+# line like the real one, or fails when the case's folder holds seed-fails.
+# Fake kubectl and aws on PATH stand for the hub: the case folder's file kro lists
+# the kro spoke instances ("<ns>" or "<ns> deleting"), and eip-<ns> holds
+# "<ip> <check> [deleting]": the spoke's NAT address, visible from that check on (a check is
+# one listing of the kro spokes, counted in the file checks). The fake platform
+# result is every visible address (<none> when there is none), less one with
+# seed-drops. kro-fails makes the listing fail, no-kro-type makes the type absent,
+# eip-fails makes the address read fail.
+# Fully offline. Never touches the repo's own .platform/.
 #
 # usage: scripts/test-alb-inbound-cidrs.sh
 # Requires: task, yq, git.
@@ -63,13 +70,14 @@ tasks:
     cmds:
       - '[ ! -f ../seed-fails ] || exit 3'
       - echo SEED-RAN kind-kro-ack
-      - V=203.0.113.9/32; [ ! -f ../seed-none ] || V='<none>'; echo "[seed-fleet-nat-egress] fleet_nat_egress_cidrs=$V"
+      - sh ../../fake-result.sh
       # echoed as command text (this fake is not silent): only the result line may count
       - "true 'fleet_nat_egress_cidrs=<none>'"
   kind-crossplane:secrets-manager:seed-fleet-nat-egress:
     cmds:
       - '[ ! -f ../seed-fails ] || exit 3'
       - echo SEED-RAN kind-crossplane
+      - sh ../../fake-result.sh
 EOF
 echo '{"properties":{"domain":{"type":"string"}}}' > "$SRC/config.schema.json"
 git -C "$SRC" add -A && git -C "$SRC" commit --quiet -m old
@@ -78,6 +86,56 @@ echo '{"properties":{"domain":{"type":"string"},"albInboundCidrs":{},"spokeAlbIn
   > "$SRC/config.schema.json"
 git -C "$SRC" commit --quiet -am main
 git -C "$SRC" push --quiet "$UPSTREAM" old main
+
+# --------------------------------------------------------------- fake hub
+# Run from a case's .platform/ (fake platform) or the case folder (kubectl).
+cat > "$WORK/fake-result.sh" <<'EOF'
+V=$(cat ../eip-* 2>/dev/null | while read -r IP AT STATE; do
+  [ "$(cat ../checks 2>/dev/null || echo 0)" -ge "$AT" ] && echo "$IP/32"; done | sort -u)
+[ ! -f ../seed-drops ] || V=$(echo "$V" | sed 1d)
+V=$(echo "$V" | awk 'NF' | paste -sd, -)
+echo "[seed-fleet-nat-egress] fleet_nat_egress_cidrs=${V:-<none>}"
+EOF
+mkdir -p "$WORK/bin"
+cat > "$WORK/bin/aws" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+cat > "$WORK/bin/kubectl" <<'EOF'
+#!/bin/sh
+# kubectl --context <hub> get <type> (-A | -n <ns>) -o json
+echo "kubectl $*" >> kubectl.log
+case "$*" in
+  *eksclusterwithvpcs*)
+    echo $(( $(cat checks 2>/dev/null || echo 0) + 1 )) > checks
+    [ ! -f kro-fails ] || { echo 'error: the server is unavailable' >&2; exit 1; }
+    [ ! -f no-kro-type ] || { echo 'error: the server doesn'"'"'t have a resource type "eksclusterwithvpcs"' >&2; exit 1; }
+    printf '{"items":['
+    SEP=""
+    [ -f kro ] && while read -r NS STATE; do
+      DEL=""; [ "$STATE" = deleting ] && DEL=',"deletionTimestamp":"2026-01-01T00:00:00Z"'
+      printf '%s{"metadata":{"name":"%s","namespace":"%s"%s}}' "$SEP" "$NS" "$NS" "$DEL"; SEP=,
+    done < kro
+    printf ']}\n' ;;
+  *elasticipaddresses*)
+    NS=$(echo "$*" | sed -n 's/.* -n \([^ ]*\).*/\1/p')
+    printf '{"items":['
+    [ ! -f eip-fails ] || { echo 'error: the server is unavailable' >&2; exit 1; }
+    if [ -f "eip-$NS" ]; then
+      read -r IP AT STATE < "eip-$NS"
+      DEL=""; [ "$STATE" = deleting ] && DEL=',"deletionTimestamp":"2026-01-01T00:00:00Z"'
+      if [ "$(cat checks)" -ge "$AT" ]; then
+        printf '{"metadata":{"name":"eip","namespace":"%s"%s},"status":{"publicIP":"%s"}}' "$NS" "$DEL" "$IP"
+      else
+        printf '{"metadata":{"name":"eip","namespace":"%s"},"status":{}}' "$NS"
+      fi
+    fi
+    printf ']}\n' ;;
+  *) echo "fake kubectl: unexpected: $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$WORK/bin/aws" "$WORK/bin/kubectl"
+export PATH="$WORK/bin:$PATH"
 
 # ------------------------------------------------------------------ helpers
 # mkcase <provider> <ref> <yaml lines...> -> prints a fresh case folder. It runs in
@@ -185,46 +243,94 @@ expect_written 13b "no key, platform ref without the keys: configured as before"
   "$(mkcase kind-kro-ack old)" 'has("albInboundCidrs")' "false"
 
 # ------------------------------------------------------------ seed cases
-# seed_case <id> <desc> <dir> <want: ran|skipped> [seed-fails]
+# seed_run <dir> [task args...] -> rc of platform:seed-fleet-nat-egress (after a clone),
+# with a short bounded wait: 4 checks, no sleep.
+seed_run() {
+  local d="$1"
+  shift
+  run "$d" platform:clone >/dev/null || { echo "platform:clone failed" >> "$d/out.log"; return 99; }
+  run "$d" platform:seed-fleet-nat-egress FLEET_NAT_ATTEMPTS=4 FLEET_NAT_INTERVAL=0 "$@"
+}
+# seed_case <id> <desc> <dir> <want rc: 0|fail> <seed runs> <line fragment> [task args...]
+#   seed runs: how many times the platform seed must have been called (0, 1, ...).
 seed_case() {
-  local id="$1" desc="$2" d="$3" want="$4"
-  case "${5:-}" in seed-fails|seed-none) touch "$d/$5" ;; esac
-  if ! run "$d" platform:clone >/dev/null; then
+  local id="$1" desc="$2" d="$3" want="$4" runs="$5" line="$6" rc got
+  shift 6
+  seed_run "$d" "$@"; rc=$?
+  got=$(grep -c '^SEED-RAN' "$d/out.log")
+  if [ "$rc" = 99 ]; then
     fail "$id" "$desc" "platform:clone failed" "$d/out.log"
-    return
-  fi
-  if ! run "$d" platform:seed-fleet-nat-egress; then
-    fail "$id" "$desc" "rc != 0 (must never stop the install)" "$d/out.log"
-  elif [ "$want" = ran ] && ! grep -q '^SEED-RAN' "$d/out.log"; then
-    fail "$id" "$desc" "platform seed not called" "$d/out.log"
-  elif [ "$want" = ran ] && ! grep -q "^${6:-✓ Platform spoke NAT seed ran}" "$d/out.log"; then
-    fail "$id" "$desc" "no line \"${6:-✓ Platform spoke NAT seed ran}\"" "$d/out.log"
-  elif [ "$want" = ran ] && [ -z "${6:-}" ] && grep -q '^⚠' "$d/out.log"; then
-    fail "$id" "$desc" "warning printed after a seed that found a NAT" "$d/out.log"
-  elif [ "$want" = skipped ] && grep -q 'SEED-RAN\|exit status 3' "$d/out.log"; then
-    fail "$id" "$desc" "platform seed called" "$d/out.log"
-  elif [ "${5:-}" = seed-fails ] && ! grep -q 'exit status 3' "$d/out.log"; then
-    fail "$id" "$desc" "platform seed not called" "$d/out.log"
-  elif [ "${5:-}" = seed-fails ] && ! grep -qx '  Re-run: task platform:seed-fleet-nat-egress' "$d/out.log"; then
-    fail "$id" "$desc" "no re-run hint after a failed seed" "$d/out.log"
+  elif [ "$want" = 0 ] && [ "$rc" != 0 ]; then
+    fail "$id" "$desc" "rc $rc, expected 0" "$d/out.log"
+  elif [ "$want" = fail ] && [ "$rc" = 0 ]; then
+    fail "$id" "$desc" "rc 0, expected a failure" "$d/out.log"
+  elif [ "$got" != "$runs" ]; then
+    fail "$id" "$desc" "platform seed called $got time(s), expected $runs" "$d/out.log"
+  elif [ -n "$line" ] && ! grep -v '^task: \[\|printf \|MISSING=' "$d/out.log" | grep -qF -- "$line"; then
+    fail "$id" "$desc" "no line with \"$line\"" "$d/out.log"
+  elif [ "$want" = fail ] && [ "$runs" != 0 ] && ! grep -qx '  Re-run: task platform:seed-fleet-nat-egress' "$d/out.log"; then
+    fail "$id" "$desc" "no re-run hint" "$d/out.log"
   else
     pass "$id" "$desc"
   fi
 }
-seed_case 14 "seed runs on kind-kro-ack with albInboundCidrs" \
-  "$(mkcase kind-kro-ack main 'albInboundCidrs: "203.0.113.0/24"')" ran
-seed_case 15 "seed runs on kind-crossplane with albInboundCidrs" \
-  "$(mkcase kind-crossplane main 'albInboundCidrs: "203.0.113.0/24"')" ran
-seed_case 16 "seed is skipped without albInboundCidrs" \
-  "$(mkcase kind-kro-ack main 'spokeAlbInboundCidrs: "203.0.113.0/24"')" skipped
-seed_case 17 "a failing seed warns and does not stop the install" \
-  "$(mkcase kind-kro-ack main 'albInboundCidrs: "203.0.113.0/24"')" failed seed-fails
-seed_case 17b "a seed that finds no spoke NAT says so instead of 'added'" \
-  "$(mkcase kind-kro-ack main 'albInboundCidrs: "203.0.113.0/24"')" ran seed-none "⚠ The platform found no spoke NAT egress IP"
+HUB='albInboundCidrs: "203.0.113.0/24"'
+# with_spoke <dir> <ns> <ip> <check> -> the dir, with a live kro spoke whose NAT
+# address appears at that check.
+with_spoke() { echo "$2" >> "$1/kro"; echo "$3 $4" > "$1/eip-$2"; echo "$1"; }
+
+seed_case 14 "kind-kro-ack, no kro spoke on the hub: seed runs once, succeeds" \
+  "$(mkcase kind-kro-ack main "$HUB")" 0 1 "✓ No kro spoke on the hub"
+seed_case 14b "kind-kro-ack, kro spoke with its NAT: seed runs once, succeeds" \
+  "$(with_spoke "$(mkcase kind-kro-ack main "$HUB")" spoke-a 203.0.113.9 1)" 0 1 \
+  "✓ The hub ALB allowlist holds the NAT egress IPs of every kro spoke: spoke-a"
+seed_case 15 "kind-crossplane, kro spoke with its NAT: same result" \
+  "$(with_spoke "$(mkcase kind-crossplane main "$HUB")" spoke-a 203.0.113.9 1)" 0 1 \
+  "✓ The hub ALB allowlist holds the NAT egress IPs of every kro spoke: spoke-a"
+D="$(mkcase kind-kro-ack main 'spokeAlbInboundCidrs: "203.0.113.0/24"')"
+seed_case 16 "seed is skipped without albInboundCidrs" "$D" 0 0 "albInboundCidrs is not set"
+if [ -f "$D/kubectl.log" ]; then fail 16b "no hub read without albInboundCidrs" "kubectl called" "$D/kubectl.log"; else pass 16b "no hub read without albInboundCidrs"; fi
+D="$(mkcase kind-kro-ack main "$HUB")"; touch "$D/seed-fails"
+seed_case 17 "a seed that keeps failing fails after the bounded wait, with a re-run hint" \
+  "$D" fail 0 "(platform seed failed)"
+if grep -q 'exit status 3' "$D/out.log"; then pass 17a "the failing platform seed was called"; else fail 17a "the failing platform seed was called" "no exit status 3" "$D/out.log"; fi
+# The review case: a configured kro spoke with no NAT address yet must not succeed.
+D="$(with_spoke "$(mkcase kind-kro-ack main "$HUB")" spoke-a 203.0.113.9 99)"
+seed_case 17b "a kro spoke whose NAT never appears: fails after 4 checks, names it" \
+  "$D" fail 1 "still lacks: spoke-a"
+W=$(grep -c '^… waiting for: spoke-a' "$D/out.log")
+if [ "$W" = 3 ]; then pass 17b2 "waited 3 times before the last check"; else fail 17b2 "waited 3 times before the last check" "$W waiting line(s)" "$D/out.log"; fi
+# A NAT address that becomes available later, with no manual re-run.
+for P in kind-kro-ack kind-crossplane; do
+  D="$(with_spoke "$(mkcase "$P" main "$HUB")" spoke-a 203.0.113.9 3)"
+  seed_case "17d-$P" "$P: a delayed NAT is waited for and added in the same run" "$D" 0 1 \
+    "✓ The hub ALB allowlist holds the NAT egress IPs of every kro spoke: spoke-a"
+  if grep -q '^\[seed-fleet-nat-egress\] fleet_nat_egress_cidrs=203.0.113.9/32$' "$D/out.log"; then
+    pass "17e-$P" "$P: the delayed NAT is in the platform result"
+  else
+    fail "17e-$P" "$P: the delayed NAT is in the platform result" "no result line with it" "$D/out.log"
+  fi
+done
+D="$(with_spoke "$(with_spoke "$(mkcase kind-kro-ack main "$HUB")" spoke-a 203.0.113.9 1)" spoke-b 198.51.100.7 2)"
+seed_case 17f "two kro spokes, the second NAT later: succeeds once both are in" "$D" 0 1 \
+  "every kro spoke: spoke-a spoke-b"
+D="$(with_spoke "$(mkcase kind-kro-ack main "$HUB")" spoke-a 203.0.113.9 1)"; touch "$D/seed-drops"
+seed_case 17g "a NAT missing from the platform result is not success" "$D" fail 4 "203.0.113.9/32(not-in-result)"
+D="$(mkcase kind-kro-ack main "$HUB")"; touch "$D/kro-fails"
+seed_case 17h "a failed listing of the kro spokes is not 'no spoke'" "$D" fail 1 "could not list the kro spokes"
+D="$(mkcase kind-crossplane main "$HUB")"; touch "$D/no-kro-type"
+seed_case 17i "a hub without the kro type (kind-crossplane hub-only) succeeds" "$D" 0 1 "✓ No kro spoke on the hub"
+D="$(mkcase kind-kro-ack main "$HUB")"; echo 'spoke-old deleting' > "$D/kro"
+seed_case 17j "a kro spoke being deleted is not waited for" "$D" 0 1 "✓ No kro spoke on the hub"
+seed_case 17k "a non-numeric FLEET_NAT_ATTEMPTS is refused" \
+  "$(mkcase kind-kro-ack main "$HUB")" fail 0 "FLEET_NAT_ATTEMPTS must be a whole number" FLEET_NAT_ATTEMPTS=abc
+D="$(with_spoke "$(mkcase kind-kro-ack main "$HUB")" spoke-a 203.0.113.9 1)"; touch "$D/eip-fails"
+seed_case 17l "a failed read of a spoke's NAT is not success" "$D" fail 1 "spoke-a(read-failed)"
+D="$(mkcase kind-kro-ack main "$HUB")"; echo spoke-a > "$D/kro"; echo '203.0.113.9 1 deleting' > "$D/eip-spoke-a"
+seed_case 17m "a NAT address being released does not count" "$D" fail 1 "still lacks: spoke-a"
 D="$(mkcase kind-kro-ack main "albInboundCidrs: \"203.0.113.0/24'; echo INJECTED; '\"")"
-if run "$D" platform:seed-fleet-nat-egress && grep -qx 'INJECTED' "$D/out.log"; then
-  fail 17c "a quote in a value does not run in the seed task" "INJECTED printed" "$D/out.log"
-elif grep -qx 'INJECTED' "$D/out.log"; then
+seed_run "$D" >/dev/null
+if grep -qx 'INJECTED' "$D/out.log"; then
   fail 17c "a quote in a value does not run in the seed task" "INJECTED printed" "$D/out.log"
 else
   pass 17c "a quote in a value does not run in the seed task"

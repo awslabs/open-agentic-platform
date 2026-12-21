@@ -30,15 +30,17 @@ resourcePrefix: ""
 # source IP. Forwarded unchanged into the platform (appmod-blueprints) config by
 # `task install`. A YAML list or a comma-separated string of IPv4 CIDRs; usually just your
 # corporate / VPN ranges. The hub NAT egress IP is added for you, and `task install` adds the
-# NAT egress IPs of the kro spokes (fleet repo) at its end. Re-run
-# `task platform:seed-fleet-nat-egress` once a spoke still provisioning at that point is up,
-# after adding a spoke, and after removing one: until then the removed spoke's released NAT
-# IP, which AWS can hand to someone else, stays on the allowlist.
+# NAT egress IPs of the kro spokes (fleet repo) at its end, on kind-kro-ack and kind-crossplane
+# alike. It waits up to 30 minutes for a kro spoke still provisioning and fails, naming the
+# spoke, if its NAT IP is still missing then. Re-run `task platform:seed-fleet-nat-egress`
+# after that, after adding a spoke, and after removing one: until then the removed spoke's
+# released NAT IP, which AWS can hand to someone else, stays on the allowlist.
 # `task install` stops with an error, before creating anything, when the setting would be
 # ignored or would cut spokes off the hub: a clusterProvider other than kind-kro-ack /
 # kind-crossplane, a platform.ref that does not support the key, insecure: true (internal
-# ALB behind CloudFront), or kind-crossplane with spokes: entries below (their NAT IPs are
-# not discovered). Empty/omitted => ALB open, unchanged.
+# ALB behind CloudFront), or kind-crossplane with spokes: entries below (the NAT IP of a
+# Crossplane-composed spoke is not discovered yet; declare kro spokes instead).
+# Empty/omitted => ALB open, unchanged.
 # See the platform's docs/platform/alb-ip-allowlist.md.
 # albInboundCidrs:
 #   - 203.0.113.0/24      # corporate / VPN egress range (example)
