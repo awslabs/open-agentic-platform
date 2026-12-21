@@ -46,7 +46,7 @@ ENV PUPPETEER_SKIP_DOWNLOAD=1 \
 #
 # apt-get upgrade patches CVEs in the base image's Debian packages, as the
 # Python images do: the digest pin freezes them at the date it was built.
-RUN apt-get update \
+RUN apt-get -o APT::Update::Error-Mode=any update \
     && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends tini \
     && rm -rf /var/lib/apt/lists/*

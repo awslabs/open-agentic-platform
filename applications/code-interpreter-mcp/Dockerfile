@@ -36,7 +36,7 @@ ENV NPM_CONFIG_UPDATE_NOTIFIER=false \
 
 # Patch CVEs in base image system packages, as the Python images do: the digest
 # pin freezes them at the date it was built.
-RUN apt-get update && \
+RUN apt-get -o APT::Update::Error-Mode=any update && \
     apt-get upgrade -y && \
     rm -rf /var/lib/apt/lists/*
 
