@@ -64,6 +64,8 @@ tasks:
       - '[ ! -f ../seed-fails ] || exit 3'
       - echo SEED-RAN kind-kro-ack
       - V=203.0.113.9/32; [ ! -f ../seed-none ] || V='<none>'; echo "[seed-fleet-nat-egress] fleet_nat_egress_cidrs=$V"
+      # echoed as command text (this fake is not silent): only the result line may count
+      - "true 'fleet_nat_egress_cidrs=<none>'"
   kind-crossplane:secrets-manager:seed-fleet-nat-egress:
     cmds:
       - '[ ! -f ../seed-fails ] || exit 3'
@@ -149,6 +151,14 @@ expect_refused 2e "a double quote in a value is refused before the YAML is writt
   "$(mkcase kind-kro-ack main 'albInboundCidrs: "203.0.113.0/24\" x: \"y"')" "albInboundCidrs must be IPv4 CIDRs"
 expect_written 2f "a comma string with spaces is accepted" \
   "$(mkcase kind-kro-ack main 'albInboundCidrs: "203.0.113.0/24, 198.51.100.0/24"')" '.albInboundCidrs' "203.0.113.0/24, 198.51.100.0/24"
+expect_refused 2g "a map value is refused, not dropped" \
+  "$(mkcase kind-kro-ack main 'albInboundCidrs: {corp: 203.0.113.0/24}')" "albInboundCidrs must be a YAML list or a comma-separated string"
+expect_refused 2h "a list of maps in spokeAlbInboundCidrs is refused, not dropped" \
+  "$(mkcase kind-kro-ack main 'spokeAlbInboundCidrs: [{corp: 203.0.113.0/24}]')" "spokeAlbInboundCidrs must be a YAML list or a comma-separated string"
+expect_refused 2i "a number is refused" \
+  "$(mkcase kind-kro-ack main 'albInboundCidrs: 10')" "albInboundCidrs must be a YAML list or a comma-separated string"
+expect_refused 2j "a newline inside a value is refused" \
+  "$(mkcase kind-kro-ack main 'albInboundCidrs: "203.0.113.0/24\n198.51.100.0/24"')" "albInboundCidrs must be IPv4 CIDRs"
 expect_refused 3 "spokeAlbInboundCidrs on byoc is refused" \
   "$(mkcase byoc main 'spokeAlbInboundCidrs: ["203.0.113.0/24"]')" "applied only by clusterProvider kind-kro-ack or kind-crossplane"
 expect_written 4 "albInboundCidrs list on kind-kro-ack is forwarded" \

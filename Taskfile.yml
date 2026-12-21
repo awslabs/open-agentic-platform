@@ -195,19 +195,31 @@ tasks:
       # without a manual step. No-op when neither key is set.
       - |
         set -e
+        fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+        DOC='See docs/platform/alb-ip-allowlist.md in the platform repo.'
+        # Only a string or a list of strings is read; any other shape (a map, a number, a
+        # list of maps) would be dropped by the normalisation below and leave the ALB open.
+        for KEY in albInboundCidrs spokeAlbInboundCidrs; do
+          SHAPE="must be a YAML list or a comma-separated string of IPv4 CIDRs such as 203.0.113.0/24"
+          case "$(yq -r ".$KEY | type" {{.CONFIG_FILE}})" in
+            '!!null'|'!!str') ;;
+            '!!seq') [ "$(yq -r "[.$KEY[] | select(type != \"!!str\")] | length" {{.CONFIG_FILE}})" = 0 ] || fail "$KEY $SHAPE." ;;
+            *) fail "$KEY $SHAPE." ;;
+          esac
+        done
         # Read the values again here rather than pasting them into the script text, so a
         # quote in a value cannot change the script.
         HUB_CIDRS=$(yq -r '[.albInboundCidrs] | flatten | map(select(. != null)) | join(",")' {{.CONFIG_FILE}})
         SPOKE_CIDRS=$(yq -r '[.spokeAlbInboundCidrs] | flatten | map(select(. != null)) | join(",")' {{.CONFIG_FILE}})
         [ -z "$HUB_CIDRS$SPOKE_CIDRS" ] && exit 0
-        fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
-        DOC='See docs/platform/alb-ip-allowlist.md in the platform repo.'
         # Shape only (a.b.c.d/n), so nothing that could break the generated YAML is written.
         # The platform does the full check (octet and mask ranges, host bits) in hub:seed.
         for KEY in albInboundCidrs spokeAlbInboundCidrs; do
           if [ "$KEY" = albInboundCidrs ]; then VAL="$HUB_CIDRS"; else VAL="$SPOKE_CIDRS"; fi
           [ -z "$VAL" ] && continue
-          if printf '%s\n' "$VAL" | tr ',' '\n' | sed 's/^ *//; s/ *$//' \
+          # A newline inside a value would also pass the per-line check below and then be
+          # written as a multi-line YAML scalar.
+          if [ "$(printf '%s' "$VAL" | wc -l)" -ne 0 ] || printf '%s\n' "$VAL" | tr ',' '\n' | sed 's/^ *//; s/ *$//' \
               | grep -qvE '^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$'; then
             fail "$KEY must be IPv4 CIDRs such as 203.0.113.0/24, as a YAML list or a comma-separated string (got \"$VAL\")."
           fi
@@ -332,12 +344,12 @@ tasks:
         if (cd {{.PLATFORM_DIR}} && task {{.CLUSTER_PROVIDER}}:secrets-manager:seed-fleet-nat-egress) 2>&1 | tee "$OUT"; then
           # The platform task also succeeds when it finds no spoke NAT, for example when the
           # kro spokes are still provisioning. Say what is known, not that NATs were added.
-          if grep -q 'fleet_nat_egress_cidrs=<none>' "$OUT"; then
-            printf '⚠ The platform found no spoke NAT egress IP. A kro spoke still provisioning is not included.\n'
-            printf '  Re-run once the spokes are up: task platform:seed-fleet-nat-egress\n'
+          if grep -qx '\[seed-fleet-nat-egress\] fleet_nat_egress_cidrs=<none>' "$OUT"; then
+            printf '⚠ The platform found no spoke NAT egress IP. If a kro spoke is still provisioning,\n'
+            printf '  re-run once it is up: task platform:seed-fleet-nat-egress\n'
           else
-            printf '✓ Platform spoke NAT seed ran (fleet_nat_egress_cidrs above). A kro spoke still provisioning is not included:\n'
-            printf '  re-run task platform:seed-fleet-nat-egress once it is up.\n'
+            printf '✓ Platform spoke NAT seed ran (fleet_nat_egress_cidrs above). A kro spoke still provisioning may\n'
+            printf '  not be included: re-run task platform:seed-fleet-nat-egress once it is up.\n'
           fi
         else
           printf '⚠ Could not add the spoke NAT egress IPs to the hub ALB allowlist; spokes may not reach the hub.\n'
