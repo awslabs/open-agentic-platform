@@ -30,8 +30,10 @@ resourcePrefix: ""
 # source IP. Forwarded unchanged into the platform (appmod-blueprints) config by
 # `task install`. A YAML list or a comma-separated string of IPv4 CIDRs; usually just your
 # corporate / VPN ranges. The hub NAT egress IP is added for you, and `task install` adds the
-# NAT egress IPs of the kro spokes (fleet repo) at its end; re-run
-# `task platform:seed-fleet-nat-egress` after adding or removing a spoke.
+# NAT egress IPs of the kro spokes (fleet repo) at its end. Re-run
+# `task platform:seed-fleet-nat-egress` once a spoke still provisioning at that point is up,
+# after adding a spoke, and after removing one: until then the removed spoke's released NAT
+# IP, which AWS can hand to someone else, stays on the allowlist.
 # `task install` stops with an error, before creating anything, when the setting would be
 # ignored or would cut spokes off the hub: a clusterProvider other than kind-kro-ack /
 # kind-crossplane, a platform.ref that does not support the key, insecure: true (internal
