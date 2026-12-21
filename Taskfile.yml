@@ -365,14 +365,17 @@ tasks:
           || printf '⚠ Could not refresh the kubeconfig of hub %s; using the current one.\n' "$CTX"
         OUT=$(mktemp); ERR=$(mktemp); trap 'rm -f "$OUT" "$ERR"' EXIT
         # The expected kro spokes, one per line. Returns 1 on a read error, so a failed read
-        # is never taken for "no spoke". A hub without the type has no kro spoke.
+        # is never taken for "no spoke". A hub without the type has no kro spoke. A pivoted
+        # hub's own instance (fleetMember control-plane) is not a spoke: the platform seed
+        # leaves the hub's NAT out of fleet_nat_egress_cidrs (it is in nat_egress_cidrs), so
+        # it is not waited for here either.
         kro_spokes() {
           local json
           if ! json=$(kubectl --context "$CTX" get eksclusterwithvpcs.kro.run -A -o json 2>"$ERR"); then
             grep -q "doesn't have a resource type" "$ERR" && return 0
             return 1
           fi
-          printf '%s' "$json" | yq -p json -r '.items[] | select(.metadata.deletionTimestamp == null) | .metadata.namespace' | sort -u
+          printf '%s' "$json" | yq -p json -r '.items[] | select(.metadata.deletionTimestamp == null) | select((.spec.fleetMember // "") != "control-plane") | .metadata.namespace' | sort -u
         }
         # The public NAT addresses (a.b.c.d/32) of one kro spoke. Returns 1 on a read error.
         spoke_nats() {
@@ -380,7 +383,7 @@ tasks:
           json=$(kubectl --context "$CTX" get elasticipaddresses.ec2.services.k8s.aws -n "$1" -o json 2>/dev/null) || return 1
           printf '%s' "$json" | yq -p json -r '.items[] | select(.metadata.deletionTimestamp == null) | .status.publicIP // "" | select(. != "") | . + "/32"' | sort -u
         }
-        N=0
+        N=0; LAST_NATS=""; LAST_MISSING=""
         while :; do
           N=$((N + 1))
           MISSING=""; NATS=""; SPOKES=""
@@ -397,8 +400,13 @@ tasks:
             MISSING=" (could not list the kro spokes on hub $CTX)"
           fi
           # Run the platform seed once every expected spoke has an address, and on the last
-          # check in any case, so whatever exists is added.
-          if [ -z "$MISSING" ] || [ "$N" -ge "$ATTEMPTS" ]; then
+          # check in any case, so whatever exists is added. When the last seed left an address
+          # out and the addresses have not changed since, wait for a change (or the last
+          # check) instead of running the seed (a Secrets Manager write and an ESO refresh)
+          # again with the same input.
+          if [ -z "$MISSING" ] && [ -n "$LAST_MISSING" ] && [ "$NATS" = "$LAST_NATS" ] && [ "$N" -lt "$ATTEMPTS" ]; then
+            MISSING="$LAST_MISSING"
+          elif [ -z "$MISSING" ] || [ "$N" -ge "$ATTEMPTS" ]; then
             if (cd {{.PLATFORM_DIR}} && task {{.CLUSTER_PROVIDER}}:secrets-manager:seed-fleet-nat-egress) 2>&1 | tee "$OUT"; then
               SEEDED=$(sed -n 's/^\[seed-fleet-nat-egress\] fleet_nat_egress_cidrs=//p' "$OUT" | tail -1)
               # Every expected address must be in the platform's result.
@@ -413,6 +421,7 @@ tasks:
                 fi
                 exit 0
               fi
+              LAST_NATS="$NATS"; LAST_MISSING="$MISSING"
             else
               MISSING="$MISSING (platform seed failed)"
             fi

@@ -16,11 +16,14 @@
 # and a Taskfile whose seed task prints a marker and a fleet_nat_egress_cidrs
 # line like the real one, or fails when the case's folder holds seed-fails.
 # Fake kubectl and aws on PATH stand for the hub: the case folder's file kro lists
-# the kro spoke instances ("<ns>" or "<ns> deleting"), and eip-<ns> holds
+# the kro spoke instances ("<ns>", "<ns> deleting", or "<ns> control-plane" for a
+# pivoted hub's own instance, spec.fleetMember control-plane, or "<ns> from<N>" for an
+# instance listed from check N on), and eip-<ns> holds
 # "<ip> <check> [deleting]": the spoke's NAT address, visible from that check on (a check is
 # one listing of the kro spokes, counted in the file checks). The fake platform
-# result is every visible address (<none> when there is none), less one with
-# seed-drops. kro-fails makes the listing fail, no-kro-type makes the type absent,
+# result applies the platform's own rule, not OAP's reads: every visible address
+# except a control-plane instance's (<none> when there is none), less the first one
+# with seed-drops. kro-fails makes the listing fail, no-kro-type makes the type absent,
 # eip-fails makes the address read fail.
 # Fully offline. Never touches the repo's own .platform/.
 #
@@ -90,7 +93,13 @@ git -C "$SRC" push --quiet "$UPSTREAM" old main
 # --------------------------------------------------------------- fake hub
 # Run from a case's .platform/ (fake platform) or the case folder (kubectl).
 cat > "$WORK/fake-result.sh" <<'EOF'
-V=$(cat ../eip-* 2>/dev/null | while read -r IP AT STATE; do
+# Like the platform seed, leave out the NAT of a control-plane instance (a pivoted
+# hub, "<ns> control-plane" in kro): the hub's NAT is not a fleet NAT.
+V=$(for F in ../eip-*; do
+  [ -f "$F" ] || continue
+  NS=${F#../eip-}
+  grep -qx "$NS control-plane" ../kro 2>/dev/null && continue
+  read -r IP AT STATE < "$F"
   [ "$(cat ../checks 2>/dev/null || echo 0)" -ge "$AT" ] && echo "$IP/32"; done | sort -u)
 [ ! -f ../seed-drops ] || V=$(echo "$V" | sed 1d)
 V=$(echo "$V" | awk 'NF' | paste -sd, -)
@@ -113,8 +122,10 @@ case "$*" in
     printf '{"items":['
     SEP=""
     [ -f kro ] && while read -r NS STATE; do
+      case "$STATE" in from*) [ "$(cat checks)" -ge "${STATE#from}" ] || continue ;; esac
       DEL=""; [ "$STATE" = deleting ] && DEL=',"deletionTimestamp":"2026-01-01T00:00:00Z"'
-      printf '%s{"metadata":{"name":"%s","namespace":"%s"%s}}' "$SEP" "$NS" "$NS" "$DEL"; SEP=,
+      FM=spoke; [ "$STATE" = control-plane ] && FM=control-plane
+      printf '%s{"metadata":{"name":"%s","namespace":"%s"%s},"spec":{"fleetMember":"%s"}}' "$SEP" "$NS" "$NS" "$DEL" "$FM"; SEP=,
     done < kro
     printf ']}\n' ;;
   *elasticipaddresses*)
@@ -315,7 +326,22 @@ D="$(with_spoke "$(with_spoke "$(mkcase kind-kro-ack main "$HUB")" spoke-a 203.0
 seed_case 17f "two kro spokes, the second NAT later: succeeds once both are in" "$D" 0 1 \
   "every kro spoke: spoke-a spoke-b"
 D="$(with_spoke "$(mkcase kind-kro-ack main "$HUB")" spoke-a 203.0.113.9 1)"; touch "$D/seed-drops"
-seed_case 17g "a NAT missing from the platform result is not success" "$D" fail 4 "203.0.113.9/32(not-in-result)"
+seed_case 17g "a NAT missing from the platform result is not success; the seed is not re-run on the same input" \
+  "$D" fail 2 "203.0.113.9/32(not-in-result)"
+D="$(with_spoke "$(mkcase kind-kro-ack main "$HUB")" spoke-a 203.0.113.9 1)"; touch "$D/seed-drops"
+echo 'spoke-b from2' >> "$D/kro"; echo '198.51.100.7 2' > "$D/eip-spoke-b"
+seed_case 17o "a new spoke address after a not-in-result re-runs the seed" "$D" fail 3 "198.51.100.7/32(not-in-result)"
+# A pivoted hub's own kro instance (fleetMember control-plane): the platform leaves its
+# NAT out of fleet_nat_egress_cidrs, so it must not be waited for.
+D="$(mkcase kind-kro-ack main "$HUB")"; echo 'hub control-plane' > "$D/kro"; echo '198.51.100.20 1' > "$D/eip-hub"
+with_spoke "$D" spoke-a 203.0.113.9 1 >/dev/null
+seed_case 17n "a pivoted hub's own instance (fleetMember control-plane) is not waited for" "$D" 0 1 \
+  "✓ The hub ALB allowlist holds the NAT egress IPs of every kro spoke: spoke-a"
+if grep -q '^\[seed-fleet-nat-egress\] fleet_nat_egress_cidrs=203.0.113.9/32$' "$D/out.log"; then
+  pass 17n2 "the hub NAT is absent from the platform result"
+else
+  fail 17n2 "the hub NAT is absent from the platform result" "unexpected result line" "$D/out.log"
+fi
 D="$(mkcase kind-kro-ack main "$HUB")"; touch "$D/kro-fails"
 seed_case 17h "a failed listing of the kro spokes is not 'no spoke'" "$D" fail 1 "could not list the kro spokes"
 D="$(mkcase kind-crossplane main "$HUB")"; touch "$D/no-kro-type"
