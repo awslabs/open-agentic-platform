@@ -38,6 +38,9 @@
 #      refused before any aws or kubectl call
 #   11 fresh folder, ref without the RGD: platform:upgrade is refused before
 #      the platform's own install
+#   12 appmod-style config: agentic:install refused on v0.1.0 (it clones that
+#      ref), then repo.revision set to main as the refusal says, and rerun:
+#      the checkout moves to main and the check passes
 #
 # usage: scripts/test-platform-clone.sh
 # Requires: task, yq, git.
@@ -366,6 +369,30 @@ elif grep -q 'platform installed' "$L"; then
   fail 11 "ref without the S3BucketApp RGD, platform:upgrade" "the platform install ran" "$L"
 else
   pass 11 "ref without the S3BucketApp RGD, platform:upgrade"
+fi
+
+# ------------------------------------------------------------ 12: fix the ref after a refusal
+# The refused run leaves a v0.1.0 checkout. After the config is changed to a
+# ref with the RGD, as the refusal says, the rerun must move the checkout and
+# not check the old one again.
+D12="$(appmod_consumer appmod-fix v0.1.0)"
+L="$WORK/12.log"
+name="appmod-style config, ref fixed after a refusal, rerun"
+run_stubbed "$D12" "$L" agentic:install; rc=$?
+if [ "$rc" -eq 0 ] || ! grep -q "repo.revision v0.1.0 has no $RGD" "$L"; then
+  fail 12 "$name" "first run (v0.1.0) was not refused (exit $rc)" "$L"
+else
+  yq -i '.repo.revision = "main"' "$D12/config.local.yaml"
+  run_stubbed "$D12" "$L" agentic:install
+  if grep -q 'has no ' "$L"; then
+    fail 12 "$name" "rerun on main refused (checkout still at $(head_of "$D12"))" "$L"
+  elif [ "$(head_of "$D12")" != "$(git -C "$UPSTREAM" rev-parse refs/heads/main)" ]; then
+    fail 12 "$name" "checkout not moved to main (HEAD=$(head_of "$D12"))" "$L"
+  elif ! grep -q '^aws eks update-kubeconfig' "$CALLS"; then
+    fail 12 "$name" "did not reach agentic:ensure-kubeconfig" "$L"
+  else
+    pass 12 "$name"
+  fi
 fi
 
 echo "failed: $FAILS"

@@ -245,15 +245,21 @@ platform and agentic addons.
 
 `task agentic:install` and `task agentic:upgrade` do not change the base platform, but they
 now read it. When no `.platform/` checkout exists, they clone the configured platform ref
-(`platform.ref`, or `repo.revision` in an appmod-style config). They leave an existing
-checkout where it is; `task platform:clone` or `task platform:upgrade` moves it. They then
+(`platform.ref`, or `repo.revision` in an appmod-style config). An existing checkout of the
+same ref is left where it is, so a branch such as `main` does not move under a running
+install; `task platform:clone` or `task platform:upgrade` moves it to the branch's newest
+commit. When the configured ref name changes (for example after a refusal), the next
+`agentic:install` or `agentic:upgrade` moves the checkout to the new ref by itself. They then
 refuse a platform ref older than appmod-blueprints `7417814b` (#1383), which has no
 S3BucketApp RGD for the langfuse addon. Today that is every appmod-blueprints tag. The
 check covers the whole agentic install, because it cannot see whether langfuse is enabled
 on the hub. A consumer whose hub does not run langfuse can pass
 `SKIP_PLATFORM_REVISION_CHECK=true` (for example
-`task agentic:install SKIP_PLATFORM_REVISION_CHECK=true`): nothing is cloned and nothing is
-checked, as before the check existed.
+`task agentic:install SKIP_PLATFORM_REVISION_CHECK=true`): `agentic:install` and
+`agentic:upgrade` then clone nothing and check nothing, as before the check existed.
+`platform:install` and `platform:upgrade` honour it too: they still clone, because they need
+the checkout, and skip the check. Only the exact value `true` counts; `1`, `TRUE` or `yes`
+leave the check on.
 
 ---
 

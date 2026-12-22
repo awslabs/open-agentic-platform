@@ -183,6 +183,10 @@ tasks:
         else
           git clone --quiet --branch {{.PLATFORM_REF}} --single-branch {{.PLATFORM_REPO}} {{.PLATFORM_DIR}}
         fi
+        # Record the ref name this checkout was made from. platform:ensure-clone
+        # compares it with PLATFORM_REF, so a changed platform.ref / repo.revision
+        # moves the checkout while the same name never does.
+        git -C "{{.ROOT_DIR}}/{{.PLATFORM_DIR}}" config oap.platformRef '{{.PLATFORM_REF}}'
         printf '✓ platform %s @ %s\n' "{{.PLATFORM_REF}}" "$(git -C "{{.ROOT_DIR}}/{{.PLATFORM_DIR}}" rev-parse --short HEAD 2>/dev/null || git rev-parse --short HEAD)"
 
   platform:configure:
@@ -273,18 +277,26 @@ tasks:
         fi
 
   platform:ensure-clone:
-    desc: Clone the base platform only when no checkout exists yet
+    desc: Clone the base platform unless a checkout of the configured ref exists
     internal: true
     # Used by agentic:install and agentic:upgrade, which only need a checkout to
-    # check. Re-cloning there would move a branch ref: inside `task install`,
-    # platform:install clones first, and a second clone roughly an hour later
-    # could jump .platform to a newer upstream commit than the one the platform
-    # was installed from, and agentic:seed-observability would then run that
-    # newer code. An existing checkout is left as it is (run platform:clone or
-    # platform:upgrade to move it). With SKIP_PLATFORM_REVISION_CHECK=true
-    # nothing is cloned, as before the check existed.
+    # check. Re-cloning a checkout of the same ref there would move a branch:
+    # inside `task install`, platform:install clones first, and a second clone
+    # roughly an hour later could jump .platform to a newer upstream commit than
+    # the one the platform was installed from, and agentic:seed-observability
+    # would then run that newer code. So a checkout whose recorded ref
+    # (oap.platformRef, written by platform:clone) equals PLATFORM_REF is left as
+    # it is; run platform:clone or platform:upgrade to move it to a newer commit
+    # of the same branch. A different ref name (for example after a refusal, once
+    # the config names a ref that has the RGD) or no recorded ref (a checkout made
+    # before this task existed) runs platform:clone, which moves the checkout.
+    # With SKIP_PLATFORM_REVISION_CHECK=true nothing is cloned, as before the
+    # check existed.
     status:
-      - test -d "{{.PLATFORM_DIR}}/.git" || [ "{{.SKIP_PLATFORM_REVISION_CHECK | default "false"}}" = "true" ]
+      - >-
+        [ "{{.SKIP_PLATFORM_REVISION_CHECK | default "false"}}" = "true" ] ||
+        { test -d "{{.PLATFORM_DIR}}/.git" &&
+        [ "$(git -C "{{.PLATFORM_DIR}}" config --get oap.platformRef)" = '{{.PLATFORM_REF}}' ]; }
     cmds:
       - task: platform:clone
 
