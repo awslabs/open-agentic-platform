@@ -20,9 +20,13 @@ RUN uv pip install --system --no-cache --prerelease=allow .
 #
 # The builder stage above still pulls from ghcr.io. Its layers do not ship, but
 # the COPY --from=builder lines below carry /usr/local/bin and site-packages
-# into this image, so uv, uvx and the builder's own Python interpreter do ship
-# with it. Narrowing that copy is a behaviour change and belongs in its own
-# commit.
+# into this image. From the builder, what ships is uv (about 50 MB), uvx, the
+# python3.13 launcher and the pip/pydoc/idle wrapper scripts, plus the
+# builder's site-packages (its pip included) laid over the base's. The Python
+# runtime itself does not come from the builder: the launcher loads
+# libpython3.13.so.1.0 from this base, so the interpreter version is the one
+# pinned here. Narrowing that copy is a behaviour change and belongs in its
+# own commit.
 FROM public.ecr.aws/docker/library/python:3.13-slim-bookworm@sha256:9d7f287598e1a5a978c015ee176d8216435aaf335ed69ac3c38dd1bbb10e8d64
 
 # Patch CVEs in base image system packages

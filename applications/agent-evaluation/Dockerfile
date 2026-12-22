@@ -6,7 +6,8 @@ COPY pyproject.toml ./
 RUN uv pip install --system --no-cache .
 
 # Same digest, ECR Public mirror instead of docker.io: provenance only, bits
-# unchanged. Rationale documented in strands-agent-base's Dockerfile.
+# unchanged. Rationale, and what the builder copies into this image, documented
+# in strands-agent-base's Dockerfile.
 FROM public.ecr.aws/docker/library/python:3.13-slim-bookworm@sha256:9d7f287598e1a5a978c015ee176d8216435aaf335ed69ac3c38dd1bbb10e8d64
 
 # Patch CVEs in base image system packages
