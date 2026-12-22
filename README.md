@@ -237,11 +237,23 @@ platform and agentic addons.
 | `task platform:install` | Provision base EKS platform only |
 | `task spokes:install` | Provision spoke clusters only (kind-crossplane) |
 | `task spokes:status` | Check spoke provisioning progress |
-| `task agentic:install` | Deploy agentic capabilities only |
+| `task agentic:install` | Deploy agentic capabilities only (clones the platform if `.platform/` is missing and checks its revision, see below) |
 | `task status` | Show ArgoCD application status |
 | `task upgrade` | Upgrade everything |
 | `task destroy` | Remove agentic capabilities (keeps base platform) |
 | `task spokes:destroy` | Delete spoke clusters |
+
+`task agentic:install` and `task agentic:upgrade` do not change the base platform, but they
+now read it. When no `.platform/` checkout exists, they clone the configured platform ref
+(`platform.ref`, or `repo.revision` in an appmod-style config). They leave an existing
+checkout where it is; `task platform:clone` or `task platform:upgrade` moves it. They then
+refuse a platform ref older than appmod-blueprints `7417814b` (#1383), which has no
+S3BucketApp RGD for the langfuse addon. Today that is every appmod-blueprints tag. The
+check covers the whole agentic install, because it cannot see whether langfuse is enabled
+on the hub. A consumer whose hub does not run langfuse can pass
+`SKIP_PLATFORM_REVISION_CHECK=true` (for example
+`task agentic:install SKIP_PLATFORM_REVISION_CHECK=true`): nothing is cloned and nothing is
+checked, as before the check existed.
 
 ---
 

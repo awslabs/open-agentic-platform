@@ -27,9 +27,11 @@ on:
       - 'gitops/addons/charts/langfuse/**'
       - 'gitops/DEPLOYMENT.md'
       - 'Taskfile.yml'
+      - 'config.yaml'
       - 'scripts/test-langfuse-*.sh'
       - 'scripts/test-empty-blob-store.sh'
       - 'scripts/test-platform-clone.sh'
+      - '.github/workflows/langfuse-tests.yml'
   workflow_dispatch:
 
 permissions:

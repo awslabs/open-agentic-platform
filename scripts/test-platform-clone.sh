@@ -24,8 +24,20 @@
 #   5  branch, first install, then upstream moves; re-run follows the new tip
 #   6  a ref without the S3BucketApp RGD: platform:install stops after the
 #      clone (platform:check-revision), before the platform's own install
-#   7  the same ref: agentic:install stops at the same check, before it calls
-#      aws or kubectl
+#   7  the same ref, fresh folder: agentic:install clones (no checkout yet),
+#      then stops at the same check, before it calls aws or kubectl
+#   8  branch, platform:install, then upstream moves: agentic:install does not
+#      re-clone, so .platform HEAD is unchanged
+#   8u the same folder, upstream moves again: agentic:upgrade does not re-clone
+#   9  appmod-style config (.repo.url / .repo.revision) on a ref without the
+#      RGD: agentic:install is refused, the message names repo.revision and
+#      the SKIP_PLATFORM_REVISION_CHECK override
+#   9b the same config with SKIP_PLATFORM_REVISION_CHECK=true (task var, then
+#      env var): no refusal, no clone, the install goes on to kubeconfig
+#   10 fresh folder, ref without the RGD: agentic:upgrade clones, then is
+#      refused before any aws or kubectl call
+#   11 fresh folder, ref without the RGD: platform:upgrade is refused before
+#      the platform's own install
 #
 # usage: scripts/test-platform-clone.sh
 # Requires: task, yq, git.
@@ -207,22 +219,153 @@ else
   pass 6 "ref without the S3BucketApp RGD, platform:install"
 fi
 
-# ------------------------------------------------------------ 7: agentic:install, same ref
-# PATH holds stubs that record any aws/kubectl call: the check must come first.
-STUBS="$WORK/stubs"; mkdir -p "$STUBS"; CALLS="$WORK/7.calls"; : >"$CALLS"
+# ------------------------------------------------------------ stubs
+# PATH holds stubs that record any aws/kubectl call and fail, so an agentic
+# task stops at agentic:ensure-kubeconfig at the latest.
+STUBS="$WORK/stubs"; mkdir -p "$STUBS"; CALLS="$WORK/calls"
 for t in aws kubectl; do
   printf '#!/bin/sh\necho "%s $*" >>"%s"\nexit 1\n' "$t" "$CALLS" >"$STUBS/$t"; chmod +x "$STUBS/$t"
 done
+run_stubbed() { # run_stubbed <dir> <log> <task args...>; resets the call log
+  local dir="$1" log="$2"; shift 2
+  : >"$CALLS"
+  (cd "$dir" && PATH="$STUBS:$PATH" task --silent "$@") >"$log" 2>&1
+}
+
+# ------------------------------------------------------------ 7: agentic:install, same ref
+# A fresh folder, so the clone has to come from agentic:install itself.
+D7="$(consumer norgd-agentic v0.1.0)"
 L="$WORK/7.log"
-(cd "$D6" && PATH="$STUBS:$PATH" task --silent agentic:install) >"$L" 2>&1; rc=$?
+run_stubbed "$D7" "$L" agentic:install; rc=$?
 if [ "$rc" -eq 0 ]; then
   fail 7 "ref without the S3BucketApp RGD, agentic:install" "exit 0, expected a refusal" "$L"
+elif [ "$(head_of "$D7")" != "$(git -C "$SRC" rev-parse v0.1.0)" ]; then
+  fail 7 "ref without the S3BucketApp RGD, agentic:install" "no checkout of v0.1.0 (HEAD=$(head_of "$D7"))" "$L"
 elif ! grep -q "platform.ref v0.1.0 has no $RGD" "$L"; then
   fail 7 "ref without the S3BucketApp RGD, agentic:install" "no refusal message" "$L"
 elif [ -s "$CALLS" ]; then
   fail 7 "ref without the S3BucketApp RGD, agentic:install" "called $(head -1 "$CALLS") before refusing" "$L"
 else
   pass 7 "ref without the S3BucketApp RGD, agentic:install"
+fi
+
+# ------------------------------------------------------------ 8: agentic:install keeps the checkout
+D8="$(consumer keep main)"
+L="$WORK/8.log"
+run_task "$D8" "$L" platform:install; rc=$?
+before="$(head_of "$D8")"
+if [ "$rc" -ne 0 ] || [ "$before" = none ]; then
+  fail 8 "agentic:install after platform:install keeps .platform" "platform:install exit $rc" "$L"
+else
+  moved="$(commit eight)"
+  git -C "$SRC" push --quiet "$UPSTREAM" refs/heads/main
+  run_stubbed "$D8" "$L" agentic:install
+  after="$(head_of "$D8")"
+  if [ "$after" != "$before" ]; then
+    fail 8 "agentic:install after platform:install keeps .platform" "HEAD moved $before -> $after (upstream $moved)" "$L"
+  elif grep -q 'has no ' "$L"; then
+    fail 8 "agentic:install after platform:install keeps .platform" "refused a ref with the RGD" "$L"
+  elif ! grep -q '^aws eks update-kubeconfig' "$CALLS"; then
+    fail 8 "agentic:install after platform:install keeps .platform" "did not reach agentic:ensure-kubeconfig" "$L"
+  else
+    pass 8 "agentic:install after platform:install keeps .platform"
+  fi
+  # 8u: agentic:upgrade, same rule.
+  L="$WORK/8u.log"
+  moved="$(commit eight-u)"
+  git -C "$SRC" push --quiet "$UPSTREAM" refs/heads/main
+  run_stubbed "$D8" "$L" agentic:upgrade
+  after="$(head_of "$D8")"
+  if [ "$after" != "$before" ]; then
+    fail 8u "agentic:upgrade keeps .platform" "HEAD moved $before -> $after (upstream $moved)" "$L"
+  elif ! grep -q '^aws eks update-kubeconfig' "$CALLS"; then
+    fail 8u "agentic:upgrade keeps .platform" "did not reach agentic:ensure-kubeconfig" "$L"
+  else
+    pass 8u "agentic:upgrade keeps .platform"
+  fi
+fi
+
+# ------------------------------------------------------------ 9: appmod-style config
+appmod_consumer() { # appmod_consumer <name> <ref>: config keys .repo.url / .repo.revision
+  local dir="$WORK/$1"
+  mkdir -p "$dir"
+  cp "$TASKFILE" "$dir/Taskfile.yml"
+  cat > "$dir/config.local.yaml" <<EOF
+clusterProvider: "kind-kro-ack"
+repo:
+  url: "file://$UPSTREAM"
+  revision: "$2"
+  basepath: "gitops/"
+EOF
+  echo "$dir"
+}
+D9="$(appmod_consumer appmod v0.1.0)"
+L="$WORK/9.log"
+run_stubbed "$D9" "$L" agentic:install; rc=$?
+if [ "$rc" -eq 0 ]; then
+  fail 9 "appmod-style config, agentic:install refused" "exit 0, expected a refusal" "$L"
+elif ! grep -q "repo.revision v0.1.0 has no $RGD" "$L"; then
+  fail 9 "appmod-style config, agentic:install refused" "refusal does not name repo.revision" "$L"
+elif grep -q 'platform\.ref' "$L"; then
+  fail 9 "appmod-style config, agentic:install refused" "message names platform.ref, which this config lacks" "$L"
+elif ! grep -q 'SKIP_PLATFORM_REVISION_CHECK=true' "$L"; then
+  fail 9 "appmod-style config, agentic:install refused" "refusal does not name the override" "$L"
+elif [ -s "$CALLS" ]; then
+  fail 9 "appmod-style config, agentic:install refused" "called $(head -1 "$CALLS") before refusing" "$L"
+else
+  pass 9 "appmod-style config, agentic:install refused"
+fi
+
+# 9b: the override, as a task variable and as an environment variable. A fresh
+# folder each time: with the override, agentic:install must not clone either.
+for form in var env; do
+  D="$(appmod_consumer "appmod-skip-$form" v0.1.0)"
+  L="$WORK/9b-$form.log"
+  if [ "$form" = var ]; then
+    run_stubbed "$D" "$L" agentic:install SKIP_PLATFORM_REVISION_CHECK=true
+  else
+    SKIP_PLATFORM_REVISION_CHECK=true run_stubbed "$D" "$L" agentic:install
+  fi
+  name="appmod-style config, SKIP_PLATFORM_REVISION_CHECK=true ($form)"
+  if grep -q 'has no ' "$L"; then
+    fail 9b "$name" "refused despite the override" "$L"
+  elif [ -e "$D/.platform" ]; then
+    fail 9b "$name" "cloned the platform despite the override" "$L"
+  elif ! grep -q '^aws eks update-kubeconfig' "$CALLS"; then
+    fail 9b "$name" "did not reach agentic:ensure-kubeconfig" "$L"
+  else
+    pass 9b "$name"
+  fi
+done
+
+# ------------------------------------------------------------ 10: agentic:upgrade, fresh
+D10="$(consumer norgd-agentic-upgrade v0.1.0)"
+L="$WORK/10.log"
+run_stubbed "$D10" "$L" agentic:upgrade; rc=$?
+if [ "$rc" -eq 0 ]; then
+  fail 10 "ref without the S3BucketApp RGD, agentic:upgrade" "exit 0, expected a refusal" "$L"
+elif [ "$(head_of "$D10")" != "$(git -C "$SRC" rev-parse v0.1.0)" ]; then
+  fail 10 "ref without the S3BucketApp RGD, agentic:upgrade" "no checkout of v0.1.0 (HEAD=$(head_of "$D10"))" "$L"
+elif ! grep -q "platform.ref v0.1.0 has no $RGD" "$L"; then
+  fail 10 "ref without the S3BucketApp RGD, agentic:upgrade" "no refusal message" "$L"
+elif [ -s "$CALLS" ]; then
+  fail 10 "ref without the S3BucketApp RGD, agentic:upgrade" "called $(head -1 "$CALLS") before refusing" "$L"
+else
+  pass 10 "ref without the S3BucketApp RGD, agentic:upgrade"
+fi
+
+# ------------------------------------------------------------ 11: platform:upgrade, fresh
+D11="$(consumer norgd-upgrade v0.1.0)"
+L="$WORK/11.log"
+run_task "$D11" "$L" platform:upgrade; rc=$?
+if [ "$rc" -eq 0 ]; then
+  fail 11 "ref without the S3BucketApp RGD, platform:upgrade" "exit 0, expected a refusal" "$L"
+elif ! grep -q "platform.ref v0.1.0 has no $RGD" "$L"; then
+  fail 11 "ref without the S3BucketApp RGD, platform:upgrade" "no refusal message" "$L"
+elif grep -q 'platform installed' "$L"; then
+  fail 11 "ref without the S3BucketApp RGD, platform:upgrade" "the platform install ran" "$L"
+else
+  pass 11 "ref without the S3BucketApp RGD, platform:upgrade"
 fi
 
 echo "failed: $FAILS"

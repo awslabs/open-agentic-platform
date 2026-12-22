@@ -255,7 +255,8 @@ bucket policy, lifecycle rules and tags. Set any of these out of band and they d
 not survive. In particular there is no lifecycle expiry, so blob storage grows
 until objects are deleted; the former MinIO volume capped it at 10Gi. If you
 need retention limits, an `aws:SecureTransport` policy or KMS encryption, they
-have to be added to the Bucket spec in the chart.
+have to become inputs of appmod's S3BucketApp RGD (`rg-s3-bucket-app.yaml`),
+which renders the Bucket. The chart has no way to set them today.
 
 #### Upgrading an existing install
 

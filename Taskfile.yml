@@ -242,18 +242,51 @@ tasks:
     cmds:
       # The langfuse chart renders an S3BucketApp (kro.run), whose RGD ships in
       # appmod-blueprints from commit 7417814b (#1383). The hub's Argo CD reads the
-      # RGD from the same platform.ref as this checkout, so a revision without the
+      # RGD from the same platform ref as this checkout, so a revision without the
       # file never gets the s3bucketapps.kro.run CRD: a fresh install never starts
       # Langfuse, and an existing MinIO install fails at sync wave -4 on every
       # retry, with no early error. Stop here instead.
+      #
+      # The check covers the whole install, not only langfuse: it cannot see whether
+      # the hub overlay enables langfuse. A consumer that knows its platform ref is
+      # older (for example one pinned to an appmod tag, with langfuse off) sets
+      # SKIP_PLATFORM_REVISION_CHECK=true; agentic:install and agentic:upgrade then
+      # do not clone the platform either. The message names the config key that
+      # was actually read (.platform.ref, else the appmod-style .repo.revision).
       - |
+        if [ "{{.SKIP_PLATFORM_REVISION_CHECK | default "false"}}" = "true" ]; then
+          printf '! SKIP_PLATFORM_REVISION_CHECK=true: platform revision not checked.\n' >&2
+          exit 0
+        fi
+        if [ "$(yq -r '.platform.ref != null and .platform.ref != false' "{{.CONFIG_FILE}}")" = "true" ]; then
+          key=platform.ref
+        else
+          key=repo.revision
+        fi
         rgd="{{.PLATFORM_DIR}}/gitops/addons/charts/kro/resource-groups/manifests/rg-s3-bucket-app.yaml"
         if [ ! -f "$rgd" ]; then
-          printf '✗ platform.ref %s has no %s.\n' "{{.PLATFORM_REF}}" "${rgd#{{.PLATFORM_DIR}}/}" >&2
+          printf '✗ %s %s has no %s.\n' "$key" "{{.PLATFORM_REF}}" "${rgd#{{.PLATFORM_DIR}}/}" >&2
           printf '  The langfuse addon needs the S3BucketApp RGD, in appmod-blueprints from commit 7417814b (#1383).\n' >&2
-          printf '  Set platform.ref to a branch or tag that contains it (see config.yaml).\n' >&2
+          printf '  Set %s in %s to a branch or tag that contains it (see config.yaml),\n' "$key" "{{.CONFIG_FILE}}" >&2
+          printf '  or, if langfuse is off on this hub, rerun with SKIP_PLATFORM_REVISION_CHECK=true.\n' >&2
           exit 1
         fi
+
+  platform:ensure-clone:
+    desc: Clone the base platform only when no checkout exists yet
+    internal: true
+    # Used by agentic:install and agentic:upgrade, which only need a checkout to
+    # check. Re-cloning there would move a branch ref: inside `task install`,
+    # platform:install clones first, and a second clone roughly an hour later
+    # could jump .platform to a newer upstream commit than the one the platform
+    # was installed from, and agentic:seed-observability would then run that
+    # newer code. An existing checkout is left as it is (run platform:clone or
+    # platform:upgrade to move it). With SKIP_PLATFORM_REVISION_CHECK=true
+    # nothing is cloned, as before the check existed.
+    status:
+      - test -d "{{.PLATFORM_DIR}}/.git" || [ "{{.SKIP_PLATFORM_REVISION_CHECK | default "false"}}" = "true" ]
+    cmds:
+      - task: platform:clone
 
   platform:install:
     desc: Provision the base EKS platform
@@ -375,7 +408,7 @@ tasks:
   agentic:install:
     desc: Deploy agentic platform components to the hub (and spokes via ArgoCD)
     cmds:
-      - task: platform:clone
+      - task: platform:ensure-clone
       - task: platform:check-revision
       - task: agentic:ensure-kubeconfig
       - task: agentic:enable-transaction-search
@@ -384,7 +417,7 @@ tasks:
   agentic:upgrade:
     desc: Sync agentic platform components (ArgoCD picks up changes automatically)
     cmds:
-      - task: platform:clone
+      - task: platform:ensure-clone
       - task: platform:check-revision
       - task: agentic:ensure-kubeconfig
       - task: agentic:bootstrap
