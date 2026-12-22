@@ -2,6 +2,9 @@
 # Copy to config.local.yaml and customize for your environment.
 
 # Platform base (appmod-blueprints)
+# platform.ref minimum: appmod-blueprints commit 7417814b (#1383, the S3BucketApp RGD
+# the langfuse addon needs). No tag contains it yet, so keep "main" until one does;
+# platform:check-revision refuses an older ref.
 platform:
   repo: "https://github.com/aws-samples/appmod-blueprints.git"
   ref: "main"                          # Branch or tag (e.g., "main" or "v1.0.0"). A moving branch like "main" tracks latest; pin a tag for reproducibility.

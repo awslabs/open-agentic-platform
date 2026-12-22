@@ -22,6 +22,10 @@
 #   4  a name that is both a branch and a tag; re-run keeps the commit that
 #      `git clone --branch` picked (the branch)
 #   5  branch, first install, then upstream moves; re-run follows the new tip
+#   6  a ref without the S3BucketApp RGD: platform:install stops after the
+#      clone (platform:check-revision), before the platform's own install
+#   7  the same ref: agentic:install stops at the same check, before it calls
+#      aws or kubectl
 #
 # usage: scripts/test-platform-clone.sh
 # Requires: task, yq, git.
@@ -73,6 +77,10 @@ commit() { # commit <label> -> prints the new commit id
   git -C "$SRC" commit --quiet -m "$1"
   git -C "$SRC" rev-parse HEAD
 }
+commit zero >/dev/null                               # C0: no RGD yet
+git -C "$SRC" tag v0.1.0                            # lightweight tag -> C0
+RGD=gitops/addons/charts/kro/resource-groups/manifests/rg-s3-bucket-app.yaml
+mkdir -p "$SRC/$(dirname "$RGD")" && echo "kind: ResourceGraphDefinition" > "$SRC/$RGD"
 C1="$(commit one)"
 git -C "$SRC" tag -a v0.9.0 -m "annotated v0.9.0"   # annotated tag -> C1
 git -C "$SRC" branch both                           # branch `both`  -> C1
@@ -81,7 +89,7 @@ git -C "$SRC" tag v1.0.0                            # lightweight tag -> C2
 git -C "$SRC" tag both                              # tag `both`     -> C2
 C3="$(commit three)"                                # main           -> C3
 git -C "$SRC" push --quiet "$UPSTREAM" refs/heads/main refs/heads/both \
-  refs/tags/v0.9.0 refs/tags/v1.0.0 refs/tags/both
+  refs/tags/v0.9.0 refs/tags/v1.0.0 refs/tags/both refs/tags/v0.1.0
 
 # ------------------------------------------------------------ helpers
 consumer() { # consumer <name> <ref> -> prints a fresh folder with Taskfile + config
@@ -183,6 +191,38 @@ else
   else
     pass 5 "branch main, re-run follows new upstream tip"
   fi
+fi
+
+# ------------------------------------------------------------ 6: ref without the RGD
+D6="$(consumer norgd v0.1.0)"
+L="$WORK/6.log"
+run_task "$D6" "$L" platform:install; rc=$?
+if [ "$rc" -eq 0 ]; then
+  fail 6 "ref without the S3BucketApp RGD, platform:install" "exit 0, expected a refusal" "$L"
+elif ! grep -q "platform.ref v0.1.0 has no $RGD" "$L"; then
+  fail 6 "ref without the S3BucketApp RGD, platform:install" "no refusal message" "$L"
+elif grep -q 'platform installed' "$L"; then
+  fail 6 "ref without the S3BucketApp RGD, platform:install" "the platform install ran" "$L"
+else
+  pass 6 "ref without the S3BucketApp RGD, platform:install"
+fi
+
+# ------------------------------------------------------------ 7: agentic:install, same ref
+# PATH holds stubs that record any aws/kubectl call: the check must come first.
+STUBS="$WORK/stubs"; mkdir -p "$STUBS"; CALLS="$WORK/7.calls"; : >"$CALLS"
+for t in aws kubectl; do
+  printf '#!/bin/sh\necho "%s $*" >>"%s"\nexit 1\n' "$t" "$CALLS" >"$STUBS/$t"; chmod +x "$STUBS/$t"
+done
+L="$WORK/7.log"
+(cd "$D6" && PATH="$STUBS:$PATH" task --silent agentic:install) >"$L" 2>&1; rc=$?
+if [ "$rc" -eq 0 ]; then
+  fail 7 "ref without the S3BucketApp RGD, agentic:install" "exit 0, expected a refusal" "$L"
+elif ! grep -q "platform.ref v0.1.0 has no $RGD" "$L"; then
+  fail 7 "ref without the S3BucketApp RGD, agentic:install" "no refusal message" "$L"
+elif [ -s "$CALLS" ]; then
+  fail 7 "ref without the S3BucketApp RGD, agentic:install" "called $(head -1 "$CALLS") before refusing" "$L"
+else
+  pass 7 "ref without the S3BucketApp RGD, agentic:install"
 fi
 
 echo "failed: $FAILS"

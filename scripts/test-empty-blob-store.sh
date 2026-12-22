@@ -78,7 +78,8 @@ case "$args" in
     [ "$n" -ge 2 ] && row other-ns other-hub-langfuse-events
     exit 0 ;;
   *" get pods "*)
-    [ "$ns" = "$depns" ] && for i in $(seq 1 "${K_PODS:-0}"); do printf 'langfuse-%s\n' "$i"; done
+    # No seq: BSD `seq 1 0` prints 1 and 0, so a zero pod count listed two pods on macOS.
+    i=1; [ "$ns" = "$depns" ] && while [ "$i" -le "${K_PODS:-0}" ]; do printf 'langfuse-%s\n' "$i"; i=$((i+1)); done
     exit 0 ;;
   *" get deployment "*)
     ignore=0; case "$args" in *" --ignore-not-found "*) ignore=1 ;; esac

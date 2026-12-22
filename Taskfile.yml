@@ -236,10 +236,30 @@ tasks:
           revision: "{{.AGENTIC_REPO_REVISION}}"
         EOF
 
+  platform:check-revision:
+    desc: Refuse a platform revision that lacks what the agentic addons need
+    internal: true
+    cmds:
+      # The langfuse chart renders an S3BucketApp (kro.run), whose RGD ships in
+      # appmod-blueprints from commit 7417814b (#1383). The hub's Argo CD reads the
+      # RGD from the same platform.ref as this checkout, so a revision without the
+      # file never gets the s3bucketapps.kro.run CRD: a fresh install never starts
+      # Langfuse, and an existing MinIO install fails at sync wave -4 on every
+      # retry, with no early error. Stop here instead.
+      - |
+        rgd="{{.PLATFORM_DIR}}/gitops/addons/charts/kro/resource-groups/manifests/rg-s3-bucket-app.yaml"
+        if [ ! -f "$rgd" ]; then
+          printf '✗ platform.ref %s has no %s.\n' "{{.PLATFORM_REF}}" "${rgd#{{.PLATFORM_DIR}}/}" >&2
+          printf '  The langfuse addon needs the S3BucketApp RGD, in appmod-blueprints from commit 7417814b (#1383).\n' >&2
+          printf '  Set platform.ref to a branch or tag that contains it (see config.yaml).\n' >&2
+          exit 1
+        fi
+
   platform:install:
     desc: Provision the base EKS platform
     cmds:
       - task: platform:clone
+      - task: platform:check-revision
       - task: platform:configure
       - cd {{.PLATFORM_DIR}} && task install
 
@@ -254,6 +274,7 @@ tasks:
       # revision: {{.PLATFORM_REF}} over it. platform:clone does the explicit-refspec
       # fetch + forced detached checkout that actually updates the working tree.
       - task: platform:clone
+      - task: platform:check-revision
       - task: platform:configure
       - cd {{.PLATFORM_DIR}} && task install
 
@@ -354,6 +375,8 @@ tasks:
   agentic:install:
     desc: Deploy agentic platform components to the hub (and spokes via ArgoCD)
     cmds:
+      - task: platform:clone
+      - task: platform:check-revision
       - task: agentic:ensure-kubeconfig
       - task: agentic:enable-transaction-search
       - task: agentic:bootstrap
@@ -361,6 +384,8 @@ tasks:
   agentic:upgrade:
     desc: Sync agentic platform components (ArgoCD picks up changes automatically)
     cmds:
+      - task: platform:clone
+      - task: platform:check-revision
       - task: agentic:ensure-kubeconfig
       - task: agentic:bootstrap
 
