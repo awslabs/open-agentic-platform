@@ -122,8 +122,7 @@ self-managed Argo CD without a kro health check behaves the other way: the
 instance reads Healthy once applied, the wave is not held, and the pods start
 and fail their uploads until the bucket exists. A
 `resource.customizations.health.kro.run_S3BucketApp` check shipped with the RGD
-would make both behave the same; it belongs in appmod. This hold has not yet
-been observed on a live hub. Confirm with
+would make both behave the same; it belongs in appmod. Confirm with
 `kubectl -n <langfuse-namespace> get s3bucketapp` and
 `kubectl -n <langfuse-namespace> describe bucket` rather than the Application's
 colour.
@@ -155,11 +154,13 @@ cases need adoption:
 The annotation is honoured only where the ACK controller runs with the
 `ResourceAdoption` feature gate. On the managed capability that gate is not
 yours to set (see `docs/dark-factory/FLOW-D-ENABLEMENT.md`), so check the result
-rather than assume it:
+rather than assume it. The managed capability records a successful adoption as
+the annotation `services.k8s.aws/adopted: "true"` on the Bucket, not as an
+`ACK.Adopted` condition, so read the annotation:
 
 ```bash
 kubectl -n <langfuse-namespace> get buckets.s3.services.k8s.aws \
-  -o custom-columns='NAME:.spec.name,ADOPTED:.status.conditions[?(@.type=="ACK.Adopted")].status,SYNCED:.status.conditions[?(@.type=="ACK.ResourceSynced")].status,TERMINAL:.status.conditions[?(@.type=="ACK.Terminal")].message'
+  -o custom-columns='NAME:.spec.name,ADOPTED:.metadata.annotations.services\.k8s\.aws/adopted,SYNCED:.status.conditions[?(@.type=="ACK.ResourceSynced")].status,TERMINAL:.status.conditions[?(@.type=="ACK.Terminal")].message'
 ```
 
 If the TERMINAL column reads `Resource already exists`, adoption is not
@@ -580,3 +581,18 @@ curl -N http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/sse
 | OAM Application stuck "no matches for kind ComponentDefinition" | KubeVela not installed | Install kubevela addon (platform side); verify `oam-agent-components` synced |
 | ArgoCD reverts manual changes | selfHeal enabled | Push changes to git instead of patching directly |
 | langfuse Application Progressing at wave -4; Postgres, ClickHouse, web and worker not applied | The `S3BucketApp` is not Ready because its Bucket is not `ACK.ResourceSynced` (managed Argo CD holds the wave on the kro health check) | `kubectl -n <langfuse-namespace> describe bucket`. `Resource already exists`: adoption unavailable, see "Reinstalling or adopting a bucket". `PermanentRedirect`: a bucket of that name in another Region. `AccessDenied`: no `IAMRoleSelector` for the namespace or no `<resourcePrefix>-cluster-mgmt-s3` role. No `s3bucketapps.kro.run` CRD: the platform revision lacks the RGD (`task agentic:install` refuses it) |
+
+**Removing or reconfiguring an install held at wave -4.** Terminate the running
+sync operation first. Otherwise the langfuse Application keeps its
+`deletionTimestamp` and its `Running` operation and does not finish deleting;
+on a live hub it stayed that way for about 8.5 minutes without resolving until
+the operation was terminated by hand. On a self-managed Argo CD use the UI
+"Terminate" button or `argocd app terminate-op <langfuse-application>`. On the
+managed Argo CD capability, which has neither, set
+`status.operationState.phase` to `Terminating` through the API:
+
+```bash
+kubectl get --raw /apis/argoproj.io/v1alpha1/namespaces/argocd/applications/<langfuse-application> \
+  | jq '.status.operationState.phase = "Terminating"' \
+  | kubectl replace --raw /apis/argoproj.io/v1alpha1/namespaces/argocd/applications/<langfuse-application> -f -
+```
