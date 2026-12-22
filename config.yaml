@@ -25,12 +25,14 @@ aws:
   # a NAMED profile whose account equals aws.accountId.
   # EC2 / Cloud Desktop (IMDS answers): the entrypoint regenerates AWS_CONFIG_FILE
   # to a '[default]' config that resolves through the HOST INSTANCE ROLE and SHADOWS
-  # ~/.aws/config, so a named SSO/role profile there is NOT picked up and the
-  # effective identity is the instance role (often a DIFFERENT account). The platform
-  # provider guards this: if the resolved identity is not on aws.accountId it STOPS
-  # rather than provisioning in the wrong account. So on such a host, run on an
-  # instance whose role is in aws.accountId. Both Taskfiles resolve aws.profile from
-  # config, so you don't export AWS_PROFILE by hand.
+  # ~/.aws/config. Use profile "default" there: that config has only '[default]', so
+  # a NAMED profile cannot be resolved and the install stops with an error.
+  # Set aws.accountId (12 digits). kind-kro-ack (the default) then stops if the
+  # identity it writes for ACK is in another account, instead of provisioning there.
+  # kind-crossplane does NOT check the account yet: on EC2 it always writes the
+  # instance role for Crossplane. So on such a host, run on an instance whose role is
+  # in aws.accountId. Both Taskfiles resolve aws.profile from config, so you don't
+  # export AWS_PROFILE by hand.
   profile: "default"
 
 # Hub cluster

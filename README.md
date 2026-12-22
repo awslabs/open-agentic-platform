@@ -117,12 +117,14 @@ in [`config.yaml`](config.yaml).
 - **`aws.profile` and the AWS account.** On a laptop, your configured profile in `~/.aws/config`
   is used as-is — set a **named** profile whose account equals `aws.accountId`. On an EC2 / Cloud
   Desktop host where IMDS answers, the entrypoint regenerates `AWS_CONFIG_FILE` to a `[default]`
-  instance-role config that **shadows** `~/.aws/config`, so a named SSO/role profile there is not
-  picked up and the effective identity is the **host instance role** (often a different account).
-  The platform provider guards this: it stops if the resolved identity is not on `aws.accountId`
-  rather than provisioning in the wrong account. On such a host, run on an instance whose role is
-  in `aws.accountId`. Both Taskfiles resolve `aws.profile` from config, so you don't export
-  `AWS_PROFILE` by hand.
+  instance-role config that **shadows** `~/.aws/config`. Use `profile: default` there, which
+  resolves to the **host instance role** (often a different account): that config has only
+  `[default]`, so a named profile cannot be resolved and the install stops with an error.
+  Set `aws.accountId` (12 digits): the default `kind-kro-ack` provider then stops if the identity
+  it writes for ACK is in another account, instead of provisioning there. `kind-crossplane` does
+  not check the account yet: on EC2 it always uses the instance role for Crossplane. On such a
+  host, run on an instance whose role is in `aws.accountId`. Both Taskfiles resolve `aws.profile`
+  from config, so you don't export `AWS_PROFILE` by hand.
 - **`identityCenter` is required, and may be cross-region.** Empty IdC → ack + kro come up but the
   ArgoCD capability is never created and the install fails later (the root ApplicationSet CRD never
   appears). `identityCenter.region` is where the **IdC instance** lives and may differ from
