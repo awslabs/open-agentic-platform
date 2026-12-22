@@ -52,6 +52,21 @@ vars:
     sh: yq -r '.insecure // false' {{.CONFIG_FILE}}
   RESOURCE_PREFIX:
     sh: yq -r '.resourcePrefix' {{.CONFIG_FILE}}
+  # Optional install-time source-IP allowlist for the shared hub "platform" ALB. Read as a
+  # YAML list OR a comma-separated string and normalised to a comma-separated string, then
+  # forwarded into the generated appmod config.local.yaml (platform:configure) ONLY when
+  # non-empty, so a config without it renders exactly as before. The appmod kind-kro-ack /
+  # kind-crossplane providers apply it; see docs/platform/alb-ip-allowlist.md.
+  ALB_INBOUND_CIDRS:
+    sh: yq -r '[.albInboundCidrs] | flatten | map(select(. != null)) | join(",")' {{.CONFIG_FILE}}
+  # Optional fleet-wide default source-IP allowlist for every SPOKE's own "platform" ALB (each
+  # spoke runs its own internet-facing ALB fronting the participant apps). Same list-or-comma-string
+  # normalisation as ALB_INBOUND_CIDRS; forwarded into the generated appmod config.local.yaml ONLY
+  # when non-empty. The appmod provider stamps it onto the cluster secret of each kro spoke created
+  # after it is set (a spoke's own fleet entry can override it); platform:configure refuses the
+  # combinations it would ignore. See docs/platform/alb-ip-allowlist.md.
+  SPOKE_ALB_INBOUND_CIDRS:
+    sh: yq -r '[.spokeAlbInboundCidrs] | flatten | map(select(. != null)) | join(",")' {{.CONFIG_FILE}}
   INGRESS_NAME:
     sh: yq -r '.ingressName // ""' {{.CONFIG_FILE}}
   IDC_INSTANCE_ARN:
@@ -130,6 +145,7 @@ tasks:
       - task: spokes:install
       - task: agentic:install
       - task: agentic:seed-observability
+      - task: platform:seed-fleet-nat-egress
 
   upgrade:
     desc: Upgrade the platform, spokes, and agentic components
@@ -137,6 +153,7 @@ tasks:
       - task: platform:upgrade
       - task: spokes:install
       - task: agentic:upgrade
+      - task: platform:seed-fleet-nat-egress
 
   # ─── Platform (appmod-blueprints) ───────────────────────────────────────────
 
@@ -193,6 +210,67 @@ tasks:
     desc: Generate platform config.local.yaml from agentic config
     deps: [platform:clone]
     cmds:
+      # A source-IP allowlist is a security setting, so it must never be silently ignored.
+      # Refuse, before anything is written or created, every combination in which the
+      # platform would leave an ALB open, or in which spokes could not reach the hub
+      # without a manual step. No-op when neither key is set.
+      - |
+        set -e
+        fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+        DOC='See docs/platform/alb-ip-allowlist.md in the platform repo.'
+        # Only a string or a list of strings is read; any other shape (a map, a number, a
+        # list of maps) would be dropped by the normalisation below and leave the ALB open.
+        for KEY in albInboundCidrs spokeAlbInboundCidrs; do
+          SHAPE="must be a YAML list or a comma-separated string of IPv4 CIDRs such as 203.0.113.0/24"
+          case "$(yq -r ".$KEY | type" {{.CONFIG_FILE}})" in
+            '!!null'|'!!str') ;;
+            '!!seq') [ "$(yq -r "[.$KEY[] | select(type != \"!!str\")] | length" {{.CONFIG_FILE}})" = 0 ] || fail "$KEY $SHAPE." ;;
+            *) fail "$KEY $SHAPE." ;;
+          esac
+        done
+        # Read the values again here rather than pasting them into the script text, so a
+        # quote in a value cannot change the script.
+        HUB_CIDRS=$(yq -r '[.albInboundCidrs] | flatten | map(select(. != null)) | join(",")' {{.CONFIG_FILE}})
+        SPOKE_CIDRS=$(yq -r '[.spokeAlbInboundCidrs] | flatten | map(select(. != null)) | join(",")' {{.CONFIG_FILE}})
+        [ -z "$HUB_CIDRS$SPOKE_CIDRS" ] && exit 0
+        # Shape only (a.b.c.d/n), so nothing that could break the generated YAML is written.
+        # The platform does the full check (octet and mask ranges, host bits) in hub:seed.
+        for KEY in albInboundCidrs spokeAlbInboundCidrs; do
+          if [ "$KEY" = albInboundCidrs ]; then VAL="$HUB_CIDRS"; else VAL="$SPOKE_CIDRS"; fi
+          [ -z "$VAL" ] && continue
+          # A newline inside a value would also pass the per-line check below and then be
+          # written as a multi-line YAML scalar.
+          if [ "$(printf '%s' "$VAL" | wc -l)" -ne 0 ] || printf '%s\n' "$VAL" | tr ',' '\n' | sed 's/^ *//; s/ *$//' \
+              | grep -qvE '^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$'; then
+            fail "$KEY must be IPv4 CIDRs such as 203.0.113.0/24, as a YAML list or a comma-separated string (got \"$VAL\")."
+          fi
+        done
+        case "{{.CLUSTER_PROVIDER}}" in
+          kind-kro-ack|kind-crossplane) ;;
+          *) fail "albInboundCidrs and spokeAlbInboundCidrs are applied only by clusterProvider kind-kro-ack or kind-crossplane (got \"{{.CLUSTER_PROVIDER}}\"), so the ALB would stay open to any source IP. Unset them, and restrict the ALB with the fleet overlay inboundCidrs after install. $DOC" ;;
+        esac
+        # The cloned platform must know the key; an older platform.ref would drop it.
+        for KEY in albInboundCidrs spokeAlbInboundCidrs; do
+          if [ "$KEY" = albInboundCidrs ]; then VAL="$HUB_CIDRS"; else VAL="$SPOKE_CIDRS"; fi
+          [ -z "$VAL" ] && continue
+          yq -p json -e ".properties.$KEY" "{{.PLATFORM_DIR}}/config.schema.json" >/dev/null 2>&1 \
+            || fail "$KEY is set, but the platform at ref \"{{.PLATFORM_REF}}\" does not support it (no $KEY in {{.PLATFORM_DIR}}/config.schema.json), so it would be ignored. Use a platform.ref that has it, or unset it."
+        done
+        if [ -n "$HUB_CIDRS" ] && [ "{{.INSECURE}}" = "true" ]; then
+          fail "albInboundCidrs cannot be used with insecure: true. The hub ALB is then internal behind an upstream edge (such as CloudFront) and sees the edge's addresses, not the clients'. Unset one of them. $DOC"
+        fi
+        # spokes: entries are Crossplane PlatformCluster claims (kind-crossplane only). The
+        # platform gives such a spoke neither the spoke allowlist nor NAT discovery: its seed
+        # reads only the ACK ElasticIPAddress of kro spokes, and rebuilds fleet_nat_egress_cidrs
+        # from them on every run, so OAP cannot add the Crossplane EIP there without a second
+        # writer. kro spokes are covered on kind-crossplane as on kind-kro-ack.
+        SPOKE_COUNT=$(yq '(.spokes // {}) | length' {{.CONFIG_FILE}})
+        if [ "{{.CLUSTER_PROVIDER}}" = kind-crossplane ] && [ "$SPOKE_COUNT" != 0 ]; then
+          if [ -n "$SPOKE_CIDRS" ]; then
+            fail "spokeAlbInboundCidrs is not applied to the spokes: entries (Crossplane PlatformCluster claims), so their ALBs would stay open to any source IP. Unset spokeAlbInboundCidrs, or empty spokes: and declare the spokes as kro spokes in the fleet repo (kro-clusters). $DOC"
+          fi
+          fail "albInboundCidrs with spokes: entries on kind-crossplane is not supported yet: the platform does not discover the NAT egress IP of a Crossplane-composed spoke, so those spokes could not reach the hub (SSO, traces). Unset albInboundCidrs, or empty spokes: and declare the spokes as kro spokes in the fleet repo (kro-clusters), whose NATs are added on kind-crossplane too. $DOC"
+        fi
       - |
         if [ '{{.FLEET_SPOKES}}' != '[]' ] && [ "{{.CLUSTER_PROVIDER}}" != "kind-kro-ack" ]; then
           printf 'fleetSpokes is supported only with clusterProvider kind-kro-ack (got "%s").\n' "{{.CLUSTER_PROVIDER}}" >&2
@@ -214,6 +292,19 @@ tasks:
         domain: "{{.DOMAIN}}"
         insecure: {{.INSECURE}}
         resourcePrefix: "{{.RESOURCE_PREFIX}}"
+        {{- if .ALB_INBOUND_CIDRS }}
+        # Install-time source-IP allowlist for the shared platform ALB, forwarded from the OAP
+        # config. Comma-separated; the appmod provider concatenates it with any fleet-overlay
+        # inboundCidrs/extraInboundCidrs. See docs/platform/alb-ip-allowlist.md.
+        albInboundCidrs: "{{.ALB_INBOUND_CIDRS}}"
+        {{- end }}
+        {{- if .SPOKE_ALB_INBOUND_CIDRS }}
+        # Fleet-wide default source-IP allowlist for every spoke's own platform ALB, forwarded from
+        # the OAP config. Comma-separated; the appmod provider stamps it onto each kro spoke cluster
+        # secret (a spoke's own fleet entry can override it). A spoke ALB is participant-facing, so
+        # only set this when the participant source ranges are known. See docs/platform/alb-ip-allowlist.md.
+        spokeAlbInboundCidrs: "{{.SPOKE_ALB_INBOUND_CIDRS}}"
+        {{- end }}
         identityCenter:
           instanceArn: "{{.IDC_INSTANCE_ARN}}"
           region: "{{.IDC_REGION}}"
@@ -322,6 +413,118 @@ tasks:
       - task: platform:check-revision
       - task: platform:configure
       - cd {{.PLATFORM_DIR}} && task install
+
+  platform:seed-fleet-nat-egress:
+    desc: Add the NAT egress IPs of the kro spokes to the hub ALB allowlist, waiting for every kro spoke's NAT (only when albInboundCidrs is set; re-run after adding or removing a spoke)
+    vars:
+      # Bounded wait for a kro spoke still provisioning: up to FLEET_NAT_ATTEMPTS checks,
+      # FLEET_NAT_INTERVAL seconds apart (default 60 x 30 s = 30 min). Arguments of one run,
+      # e.g. task platform:seed-fleet-nat-egress FLEET_NAT_ATTEMPTS=10
+      FLEET_NAT_ATTEMPTS: '{{.FLEET_NAT_ATTEMPTS | default "60"}}'
+      FLEET_NAT_INTERVAL: '{{.FLEET_NAT_INTERVAL | default "30"}}'
+    cmds:
+      # OAP spokes call the hub's public ALB (traces, Keycloak token checks), so with
+      # albInboundCidrs set their NAT egress IPs must be on the hub allowlist. Those
+      # addresses do not exist before install. The platform seed adds the NAT of every kro
+      # spoke (an ACK ElasticIPAddress on the hub, namespace = spoke name) that has an
+      # address when it runs, on kind-kro-ack and kind-crossplane alike. A kro spoke still
+      # provisioning has none yet, so this task waits. The expected spokes are the kro spoke
+      # instances (EksclusterWithVpc) on the hub that are not being deleted. The task
+      # succeeds only once the platform's result holds every NAT address of each of them,
+      # and fails, naming what is missing and the command to re-run, when that does not
+      # happen within the bounded wait. A spoke that is not a kro spoke (a Crossplane-
+      # composed spoke, a cluster registered by hand) has no NAT the platform discovers;
+      # platform:configure refuses the spokes: entries for that reason.
+      - |
+        if [ -z "$(yq -r '[.albInboundCidrs] | flatten | map(select(. != null)) | join(",")' {{.CONFIG_FILE}})" ]; then
+          printf '✓ albInboundCidrs is not set: no spoke NAT to add to the hub allowlist.\n'
+          exit 0
+        fi
+        case "{{.CLUSTER_PROVIDER}}" in
+          kind-kro-ack|kind-crossplane) ;;
+          *) printf '✓ clusterProvider is "%s": no spoke NAT discovery, skipping.\n' "{{.CLUSTER_PROVIDER}}"; exit 0 ;;
+        esac
+        set -o pipefail
+        ATTEMPTS='{{.FLEET_NAT_ATTEMPTS}}'; INTERVAL='{{.FLEET_NAT_INTERVAL}}'
+        case "$ATTEMPTS" in ''|*[!0-9]*) printf 'ERROR: FLEET_NAT_ATTEMPTS must be a whole number (got "%s").\n' "$ATTEMPTS" >&2; exit 1 ;; esac
+        case "$INTERVAL" in ''|*[!0-9]*) printf 'ERROR: FLEET_NAT_INTERVAL must be a whole number (got "%s").\n' "$INTERVAL" >&2; exit 1 ;; esac
+        [ "$ATTEMPTS" -ge 1 ] || ATTEMPTS=1
+        CTX="{{.HUB_CLUSTER_NAME}}"
+        # Same context as agentic:ensure-kubeconfig, so a standalone re-run works too.
+        aws eks update-kubeconfig --name "{{.HUB_CLUSTER_NAME}}" --region "{{.AWS_REGION}}" --profile "{{.AWS_PROFILE}}" --alias "$CTX" >/dev/null \
+          || printf '⚠ Could not refresh the kubeconfig of hub %s; using the current one.\n' "$CTX"
+        OUT=$(mktemp); ERR=$(mktemp); trap 'rm -f "$OUT" "$ERR"' EXIT
+        # The expected kro spokes, one per line. Returns 1 on a read error, so a failed read
+        # is never taken for "no spoke". A hub without the type has no kro spoke. A pivoted
+        # hub's own instance (fleetMember control-plane) is not a spoke: the platform seed
+        # leaves the hub's NAT out of fleet_nat_egress_cidrs (it is in nat_egress_cidrs), so
+        # it is not waited for here either.
+        kro_spokes() {
+          local json
+          if ! json=$(kubectl --context "$CTX" get eksclusterwithvpcs.kro.run -A -o json 2>"$ERR"); then
+            grep -q "doesn't have a resource type" "$ERR" && return 0
+            return 1
+          fi
+          printf '%s' "$json" | yq -p json -r '.items[] | select(.metadata.deletionTimestamp == null) | select((.spec.fleetMember // "") != "control-plane") | .metadata.namespace' | sort -u
+        }
+        # The public NAT addresses (a.b.c.d/32) of one kro spoke. Returns 1 on a read error.
+        spoke_nats() {
+          local json
+          json=$(kubectl --context "$CTX" get elasticipaddresses.ec2.services.k8s.aws -n "$1" -o json 2>/dev/null) || return 1
+          printf '%s' "$json" | yq -p json -r '.items[] | select(.metadata.deletionTimestamp == null) | .status.publicIP // "" | select(. != "") | . + "/32"' | sort -u
+        }
+        N=0; LAST_NATS=""; LAST_MISSING=""
+        while :; do
+          N=$((N + 1))
+          MISSING=""; NATS=""; SPOKES=""
+          if SPOKES=$(kro_spokes); then
+            for S in $SPOKES; do
+              if IPS=$(spoke_nats "$S"); then
+                [ -n "$IPS" ] || MISSING="$MISSING $S"
+                NATS="$NATS $IPS"
+              else
+                MISSING="$MISSING $S(read-failed)"
+              fi
+            done
+          else
+            MISSING=" (could not list the kro spokes on hub $CTX)"
+          fi
+          # Run the platform seed once every expected spoke has an address, and on the last
+          # check in any case, so whatever exists is added. When the last seed left an address
+          # out and the addresses have not changed since, wait for a change (or the last
+          # check) instead of running the seed (a Secrets Manager write and an ESO refresh)
+          # again with the same input.
+          if [ -z "$MISSING" ] && [ -n "$LAST_MISSING" ] && [ "$NATS" = "$LAST_NATS" ] && [ "$N" -lt "$ATTEMPTS" ]; then
+            MISSING="$LAST_MISSING"
+          elif [ -z "$MISSING" ] || [ "$N" -ge "$ATTEMPTS" ]; then
+            if (cd {{.PLATFORM_DIR}} && task {{.CLUSTER_PROVIDER}}:secrets-manager:seed-fleet-nat-egress) 2>&1 | tee "$OUT"; then
+              SEEDED=$(sed -n 's/^\[seed-fleet-nat-egress\] fleet_nat_egress_cidrs=//p' "$OUT" | tail -1)
+              # Every expected address must be in the platform's result.
+              for IP in $NATS; do
+                case ",$SEEDED," in *",$IP,"*) ;; *) MISSING="$MISSING $IP(not-in-result)" ;; esac
+              done
+              if [ -z "$MISSING" ]; then
+                if [ -z "$SPOKES" ]; then
+                  printf '✓ No kro spoke on the hub: no spoke NAT to wait for.\n'
+                else
+                  printf '✓ The hub ALB allowlist holds the NAT egress IPs of every kro spoke: %s\n' "$(printf '%s\n' "$SPOKES" | paste -sd' ' -)"
+                fi
+                exit 0
+              fi
+              LAST_NATS="$NATS"; LAST_MISSING="$MISSING"
+            else
+              MISSING="$MISSING (platform seed failed)"
+            fi
+          fi
+          if [ "$N" -ge "$ATTEMPTS" ]; then
+            printf '⚠ After %s checks the hub ALB allowlist still lacks:%s\n' "$N" "$MISSING" >&2
+            printf '  Those spokes cannot reach the hub (SSO, traces) until their NAT egress IPs are added.\n' >&2
+            printf '  Re-run: task platform:seed-fleet-nat-egress\n' >&2
+            exit 1
+          fi
+          printf '… waiting for:%s (check %s/%s, next in %ss)\n' "$MISSING" "$N" "$ATTEMPTS" "$INTERVAL"
+          sleep "$INTERVAL"
+        done
 
   # ─── Spokes ──────────────────────────────────────────────────────────────────
 
