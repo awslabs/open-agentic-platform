@@ -588,7 +588,8 @@ sync operation first. Otherwise the langfuse Application keeps its
 on a live hub it stayed that way for about 8.5 minutes without resolving until
 the operation was terminated by hand. On a self-managed Argo CD use the UI
 "Terminate" button or `argocd app terminate-op <langfuse-application>`. On the
-managed Argo CD capability, which has neither, set
+managed Argo CD capability, where the UI "Terminate" button or
+`argocd app terminate-op` may not be available, set
 `status.operationState.phase` to `Terminating` through the API:
 
 ```bash
@@ -596,3 +597,6 @@ kubectl get --raw /apis/argoproj.io/v1alpha1/namespaces/argocd/applications/<lan
   | jq '.status.operationState.phase = "Terminating"' \
   | kubectl replace --raw /apis/argoproj.io/v1alpha1/namespaces/argocd/applications/<langfuse-application> -f -
 ```
+
+If the controller rewrites the Application between the `get --raw` and the
+`replace --raw`, the replace returns `409 Conflict`; run the command again.
