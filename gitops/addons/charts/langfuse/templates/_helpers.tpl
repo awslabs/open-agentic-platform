@@ -160,7 +160,8 @@ ConfigMap carries the derived name, so that is what has to roll the pods: a
 change to resourcePrefix or clusterName changes the bucket while
 .Values.s3.bucket itself stays empty, and hashing the raw values would miss it.
 And .Values.s3.retainOnDelete appears in neither the ConfigMap nor the Secret —
-it only sets the ACK deletion-policy annotation on the Bucket — so including it
+it only sets the S3BucketApp's deletionPolicy and adoptionPolicy, which kro turns
+into annotations on the Bucket — so including it
 would roll both pods for a change that cannot affect them, which is exactly the
 over-hashing this helper's scoping rule warns against.
 */}}

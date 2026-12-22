@@ -85,27 +85,45 @@ Do not fix a denial by granting S3 to the capability role: it is shared by every
 cluster in the fleet, and it is itself a kro/ACK-managed role, so an imperative
 `put-role-policy` is reconciled away.
 
-**Permission boundary.** The selector's label narrows which Bucket CRs ACK routes
-to `<resourcePrefix>-cluster-mgmt-s3`; it does not narrow that role, which is the
-cluster provider's account-level S3 management role rather than one scoped to
-this bucket. Least privilege for the Langfuse namespace therefore also depends on
-Kubernetes RBAC: keep create, update and delete on `buckets.s3.services.k8s.aws`
-and `s3bucketapps.kro.run`
-in that namespace, and on the cluster-scoped `IAMRoleSelector` kind, with Argo CD
-and platform operators, as for any other ACK resource on the hub. A
-bucket-scoped management role would remove that dependency; it belongs in the
-cluster providers, which own the `cluster-mgmt-*` roles, not in this chart. The
-pods themselves never use that role: they run with the bucket-scoped Pod
-Identity role described in the chart.
+**Permission boundary.** kro creates the `IAMRoleSelector`, not this chart, and
+it creates one for the namespace of every `S3BucketApp` it reconciles, whoever
+applied the instance. Each maps that namespace to
+`<resourcePrefix>-cluster-mgmt-s3`, which the cluster providers attach to
+`AmazonS3FullAccess` (appmod `cluster-providers/*/Taskfile.yaml`,
+`hub:create-mgmt-roles`). The selector's label narrows which Bucket CRs ACK
+routes to that role; it does not narrow the IAM session. The right to create or
+update an `S3BucketApp` in **any** namespace is therefore account-wide S3
+authority through ACK: adopt any bucket by name (and so strip its policy and
+encryption, see "Reinstalling or adopting a bucket"), set its public access
+block flags to `false`, or delete a bucket whose instance uses
+`deletionPolicy: delete`. Keep create, update and delete on
+`s3bucketapps.kro.run` (cluster-wide, not only in the Langfuse namespace),
+`buckets.s3.services.k8s.aws` and the cluster-scoped `IAMRoleSelector` kind with
+Argo CD and platform operators. A bucket-scoped management role, or a namespace
+allowlist in the RGD, would remove that dependency; both belong in appmod, which
+owns the `cluster-mgmt-*` roles and the RGD, not in this chart. The pods
+themselves never use that role: they run with the bucket-scoped Pod Identity
+role described in the chart.
 
-**Health.** Argo CD has health checks for `*.services.k8s.aws/*` and
-`*.aws.upbound.io/*` (appmod `gitops/addons/configs/argo-cd/values.yaml`, and the
-upstream built-ins on the managed Argo CD capability), but none for kro
-instances. The chart applies the `S3BucketApp`, not the Bucket, so the instance
-reads Healthy as soon as it is applied and does not hold the Deployments' sync
-wave while kro and ACK create the bucket; uploads fail until the bucket exists.
-A denied or Terminal create shows on the kro-rendered Bucket, which Argo CD
-lists as a child of the instance. Confirm with
+**Health.** The managed Argo CD capability ships built-in health checks for ACK
+and kro resources ([EKS user guide](https://docs.aws.amazon.com/eks/latest/userguide/argocd-configure-settings.html#argocd-custom-health-checks)),
+and the RGD reports the instance Ready only once its Bucket is
+`ACK.ResourceSynced`. On a managed hub the `S3BucketApp` should therefore stay
+Progressing until the bucket exists and **hold the sync at wave -4**: Postgres,
+ClickHouse, web and worker are not applied, or not updated, until then. This is
+intended. On an upgrade it keeps the MinIO install running unchanged until the
+bucket is ready, rather than pointing the pods at a bucket that does not exist.
+The cost is that a bucket that never syncs (adoption unavailable on a reinstall,
+a `retainOnDelete: false` reinstall meeting a retained bucket, the same name in
+another Region, a denied `CreateBucket`) stops the whole Langfuse stack, and with
+it online evaluation and the trace exports of the hub and spokes; see the
+Troubleshooting row "langfuse Application Progressing at wave -4". A
+self-managed Argo CD without a kro health check behaves the other way: the
+instance reads Healthy once applied, the wave is not held, and the pods start
+and fail their uploads until the bucket exists. A
+`resource.customizations.health.kro.run_S3BucketApp` check shipped with the RGD
+would make both behave the same; it belongs in appmod. This hold has not yet
+been observed on a live hub. Confirm with
 `kubectl -n <langfuse-namespace> get s3bucketapp` and
 `kubectl -n <langfuse-namespace> describe bucket` rather than the Application's
 colour.
@@ -145,8 +163,8 @@ kubectl -n <langfuse-namespace> get buckets.s3.services.k8s.aws \
 ```
 
 If the TERMINAL column reads `Resource already exists`, adoption is not
-available there. The pods start anyway (the S3BucketApp does not hold the sync
-wave, see "Health"), and their uploads fail until this is resolved. Either export the old bucket's objects and delete it, so the
+available there. On a managed hub the sync then stays at wave -4 and the rest of
+the stack is not applied (see "Health"). Either export the old bucket's objects and delete it, so the
 next sync creates it, or set `s3.bucket` to a new, unused name.
 
 What adoption does to the bucket: ACK reconciles it to the chart's spec, which
@@ -209,9 +227,14 @@ In `false` mode the chart renders no Bucket CR to carry the annotation, so
    reconciled. Prune it once:
 
    ```bash
-   argocd app sync <langfuse-application> --prune
+   argocd app sync <langfuse-application> --prune \
+     --resource kro.run:S3BucketApp:langfuse-blob-store
    ```
 
+   `--resource` limits the prune to the instance. Without it the sync also
+   prunes every other object the Application no longer renders, which on a
+   prune-off hub can include MinIO-era objects you have not drained yet (see
+   "Upgrading an existing install").
 3. Check that all three are gone before treating the bucket as unmanaged:
 
    ```bash
@@ -333,193 +356,6 @@ them in S3 and those events are lost. To keep them:
    before deleting the MinIO PVC above.
 
 On a workshop or test hub, where earlier traces do not matter, skip steps 1-2.
-
-#### Upgrading from the directly managed Bucket to the S3BucketApp
-
-The previous revision of this chart rendered the ACK `Bucket` itself, and its
-own `IAMRoleSelector`. This revision renders an `S3BucketApp` instead, and kro
-renders the Bucket from it. Both Buckets carry the **same name in the same
-namespace** (the bucket name, `metadata.name` = `spec.name`), so the upgrade is a
-handoff of one live object from Argo CD to kro, not a replacement. The order of
-the two writers is not fixed: Argo CD decides to prune the old Bucket when the
-sync starts, because the new render no longer contains it, while kro takes the
-object over asynchronously, after the instance is applied. A procedure must
-therefore be safe whichever happens first.
-
-What happens when the old Bucket CR is pruned depends only on the
-`services.k8s.aws/deletion-policy` annotation live on it at that moment:
-
-- `retain`: the CR is removed with no AWS call, and the bucket and its objects
-  stay. kro then recreates the Bucket under the instance, which with
-  `adopt-or-create` adopts the bucket, but only where the ACK controller honours
-  the `ResourceAdoption` feature gate (see "Reinstalling or adopting a bucket").
-  Where it does not, the recreated CR goes `ACK.Terminal` with
-  `Resource already exists` and uploads fail until that is resolved.
-- `delete` (the previous revision with `s3.retainOnDelete: false` and no
-  `s3.bucket`), or no annotation, which ACK reads as `delete`: ACK calls
-  `DeleteBucket`. On an empty bucket the call succeeds and the bucket is gone; on
-  a non-empty one it fails, and the CR stays in Deleting on its finalizer, so kro
-  cannot recreate it and the instance never becomes ready.
-
-So the bucket is protected by `retain` on the live CR **before** the upgrade sync,
-and the recreate is avoided by keeping Argo CD from pruning the old CR at all.
-That guard has to live in git: the langfuse Application self-heals
-(`selfHeal: true` in `_defaults.yaml`), and the previous revision renders
-`argocd.argoproj.io/sync-options` on the Bucket itself, so a hand-written
-`Prune=false` annotation is written back to the rendered value within seconds.
-The procedure therefore turns automatic prune off for the langfuse Application
-for the duration of the handoff, and prunes only once kro owns the Bucket.
-
-The steps assume Argo CD's annotation tracking (`argocd.argoproj.io/tracking-id`),
-the default from Argo CD 3.x. With label tracking the old
-`app.kubernetes.io/instance` label stays on the Bucket and a later prune removes
-the CR; do not run this procedure on such a hub without adapting step 4.
-
-1. **Make the live policy `retain`, on the previous revision.** Read it:
-
-   ```bash
-   kubectl -n <langfuse-namespace> get buckets.s3.services.k8s.aws \
-     -o custom-columns='NAME:.metadata.name,POLICY:.metadata.annotations.services\.k8s\.aws/deletion-policy'
-   ```
-
-   If POLICY is anything but `retain` (`delete`, or `<none>`), set
-   `s3.retainOnDelete: true` in git **while still on the previous chart
-   revision**, sync, and read it again. Go on only when it reads `retain`. Do not
-   annotate the CR by hand: the annotation is in the rendered manifest, so
-   self-heal writes the rendered value back. An explicit `s3.bucket` already
-   renders `retain`.
-2. **Turn automatic prune off in git, still on the previous revision.** Add a
-   `syncPolicy` to the `langfuse` entry in `gitops/addons/registry/observability.yaml`.
-   The appset-chart takes an addon's `syncPolicy` instead of the `_defaults.yaml`
-   one, as a whole block (see the `kata-nodepool` note in `sandbox.yaml`), so the
-   override repeats every default and changes only `prune`:
-
-   ```yaml
-   langfuse:
-     # Temporary, for the Bucket handoff: remove after step 4 passes.
-     syncPolicy:
-       automated:
-         selfHeal: true
-         allowEmpty: true
-         prune: false
-       retry:
-         limit: -1
-         backoff:
-           duration: 5s
-           factor: 2
-           maxDuration: 10m
-       syncOptions:
-         - CreateNamespace=true
-         - ServerSideApply=true
-   ```
-
-   Sync the bootstrap Application that renders the addon ApplicationSets
-   (`agent-platform-addons`), and check that the langfuse Application took it
-   before going on:
-
-   ```bash
-   kubectl -n argocd get applications.argoproj.io <langfuse-application> -o json \
-     | jq -r '.spec.syncPolicy.automated.prune // false'
-   ```
-
-   Expect `false`. Argo CD up to 3.3 omits a false `prune` from the
-   Application, which the `// false` reads as `false`; `true` means the override
-   has not reached the Application yet. A hub that already runs with prune off needs no change here.
-   Annotating the Bucket with `argocd.argoproj.io/sync-options=Prune=false` is no
-   substitute: it holds only where self-heal is off.
-3. **Upgrade, then prune the old selector once kro owns the Bucket.** Three
-   operations, in this order:
-   1. Move the hub to this revision and let it sync.
-      This revision does not carry the step 2 override: move to a commit that
-      contains both this revision and the override (merge this revision into the
-      branch that holds it), not to the upstream ref itself. Both coordinates move to that commit:
-      `OAP_REVISION`, from which the registry files are read, and
-      `addons_repo_revision`, from which the chart is read. Rerun the step 2
-      check before the sync. With prune off the sync applies the `S3BucketApp`
-      and prunes nothing: the old Bucket and the previous revision's
-      `IAMRoleSelector` `<langfuse-namespace>-langfuse-s3` stay.
-   2. Wait until the tracking-id check of step 4 passes: kro has applied its
-      Bucket template onto the existing object, with its label
-      `s3bucketapp.kro.run/instance` and the instance's tracking-id.
-   3. Prune the old selector, and only it:
-
-      ```bash
-      argocd app sync <langfuse-application> --prune \
-        --resource services.k8s.aws:IAMRoleSelector:<langfuse-namespace>-langfuse-s3
-      ```
-
-      `--resource` limits the sync, and its prune, to that one cluster-scoped
-      object. Do not drop it: on a hub that already ran with prune off, other
-      objects can be waiting for a prune, such as the former `langfuse-minio`
-      StatefulSet and Service and the `langfuse-secrets` Secret (see "Upgrading
-      an existing install"), and an application-wide prune would delete them
-      before their own steps are done.
-
-   Between 2 and 3 two selectors match the Bucket (the old one by the
-   `app.kubernetes.io/component` label, kro's
-   `<langfuse-namespace>-langfuse-blob-store-s3app` by its instance label), and
-   ACK is expected not to reconcile a resource two selectors claim (appmod #813). The Bucket
-   then shows no sync until the old selector is gone; nothing changes in AWS.
-   After the prune ACK routes it through kro's selector. If it briefly falls back
-   to the capability role, whose S3 calls are denied, the Bucket shows the denial
-   and still nothing changes in AWS. Keep 3 right after 2 so that window is short.
-4. **Check that kro owns the Bucket** before treating the upgrade as done. First
-   the tracking-id, which must equal the one of the `S3BucketApp` (kro copies the
-   instance's value onto the Bucket):
-
-   ```bash
-   kubectl -n <langfuse-namespace> get s3bucketapps.kro.run langfuse-blob-store \
-     -o jsonpath='{.metadata.annotations.argocd\.argoproj\.io/tracking-id}{"\n"}'
-   kubectl -n <langfuse-namespace> get buckets.s3.services.k8s.aws <bucket-name> \
-     -o jsonpath='{.metadata.annotations.argocd\.argoproj\.io/tracking-id}{"\n"}'
-   ```
-
-   The two lines must be identical, and name the `S3BucketApp`, not
-   `s3.services.k8s.aws/Bucket`. Then the rest:
-
-   ```bash
-   kubectl -n <langfuse-namespace> get buckets.s3.services.k8s.aws <bucket-name> \
-     -o jsonpath='{.metadata.labels.s3bucketapp\.kro\.run/instance}{"\t"}{.metadata.ownerReferences[?(@.kind=="S3BucketApp")].name}{"\t"}{.metadata.annotations.services\.k8s\.aws/deletion-policy}{"\t"}{.status.conditions[?(@.type=="ACK.ResourceSynced")].status}{"\n"}'
-   ```
-
-   Expect `langfuse-blob-store	langfuse-blob-store	retain	True`, and the CR's
-   `creationTimestamp` unchanged from before the upgrade (a newer one means it was
-   deleted and recreated; check adoption as in "Reinstalling or adopting a
-   bucket"). Also check that the Langfuse Application no longer lists the Bucket
-   as requiring pruning. kro's takeover of an object another field manager
-   applied is the expected behaviour, not one this repo has verified on a
-   cluster: if the tracking-id stays the Bucket's own, the old CR is still Argo
-   CD's, so keep prune off and do not run step 3.3.
-5. **Restore automatic prune** by removing the step 2 override, only after step 4
-   passes and once Argo CD's prune list holds nothing you still need. Read it
-   first:
-
-   ```bash
-   argocd app get <langfuse-application> --refresh -o json \
-     | jq -r '.status.resources[] | select(.requiresPruning) | "\(.group // ""):\(.kind):\(.namespace // "")/\(.name)"'
-   ```
-
-   With prune back on, the next sync deletes every object listed. It must list
-   neither the Bucket nor the `S3BucketApp`; if it lists the Bucket, kro does not
-   own it yet, so go back to step 4. If it lists the former `langfuse-minio`
-   StatefulSet or Service or `langfuse-secrets`, finish "Upgrading an existing
-   install" (the drain of "Events in flight at the switch" first) before
-   restoring prune, or delete them there by hand. Restore prune once the list is
-   empty or holds only objects you mean to delete.
-
-Only after step 5 is it safe to set `s3.retainOnDelete: false` again, if you want
-`delete` on removal. With this revision that also renders `create-only`, which
-changes nothing for a Bucket that already exists and is synced.
-
-`scripts/test-langfuse-bucket-handoff.sh` pins the offline half of this: that the
-two revisions render the same name, that step 1 yields `retain` on both sides
-for every values set, and that a `delete` policy at the handoff is reported as
-unsafe. It also renders the MinIO-era revision, so the objects a prune-off hub
-can still hold pending (the old selector, the Bucket, `langfuse-minio`,
-`langfuse-secrets`) are known, and checks that the `--resource` of step 3.3
-matches the old selector and nothing else. It does not run Argo CD, kro or ACK:
-steps 2 to 5 (the prune guard, the selector order and kro's takeover) are
-otherwise only checked as text in this section.
 
 #### Removing Langfuse and tearing down the hub
 
@@ -722,7 +558,7 @@ curl -N http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/sse
 
 ## EKS ArgoCD Capability Notes
 
-- Custom Lua health checks are not supported
+- Custom Lua health checks are supported (`resource.customizations.health.<group>_<kind>` in `argocd-cm`), and ACK and kro resources have built-in ones
 - Sync timeout is fixed at 120 seconds
 - Git cache refreshes every 3-10 minutes
 - Cluster secrets must use EKS ARNs, not `kubernetes.default.svc`
@@ -742,3 +578,4 @@ curl -N http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/sse
 | JWT validation fails | Wrong issuer URL | Ensure issuer matches `iss` claim (`https://<domain>/keycloak/realms/platform`) |
 | OAM Application stuck "no matches for kind ComponentDefinition" | KubeVela not installed | Install kubevela addon (platform side); verify `oam-agent-components` synced |
 | ArgoCD reverts manual changes | selfHeal enabled | Push changes to git instead of patching directly |
+| langfuse Application Progressing at wave -4; Postgres, ClickHouse, web and worker not applied | The `S3BucketApp` is not Ready because its Bucket is not `ACK.ResourceSynced` (managed Argo CD holds the wave on the kro health check) | `kubectl -n <langfuse-namespace> describe bucket`. `Resource already exists`: adoption unavailable, see "Reinstalling or adopting a bucket". `PermanentRedirect`: a bucket of that name in another Region. `AccessDenied`: no `IAMRoleSelector` for the namespace or no `<resourcePrefix>-cluster-mgmt-s3` role. No `s3bucketapps.kro.run` CRD: the platform revision lacks the RGD (`task agentic:install` refuses it) |

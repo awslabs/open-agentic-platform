@@ -56,17 +56,27 @@ never selects the managed mode. */ -}}
 # appears, so a fresh hub converges once kro has processed the RGD; a hub whose
 # appmod revision lacks the RGD never does.
 #
-# SCOPE. The selector narrows which Bucket CRs ACK routes to that role; the role
-# itself is the provider's account-level S3 management role, not a per-bucket
-# one. Least privilege for this namespace therefore also rests on Kubernetes
-# RBAC: create/update on s3bucketapps.kro.run and buckets.s3.services.k8s.aws
-# here, and on the cluster-scoped IAMRoleSelector kind, should stay with Argo CD
-# and platform operators. gitops/DEPLOYMENT.md records this boundary.
+# SCOPE. kro, not this chart, creates the cluster-scoped IAMRoleSelector, for
+# the namespace of whichever S3BucketApp it reconciles, mapped to
+# <resourcePrefix>-cluster-mgmt-s3. The cluster providers attach
+# AmazonS3FullAccess to that role, and the selector's label narrows which Bucket
+# CRs ACK routes to it, not the IAM session. So the right to create or update an
+# S3BucketApp in ANY namespace is account-wide S3 authority through ACK: adopt
+# any bucket by name, turn its public access block off, delete a bucket created
+# with deletionPolicy delete. Keep create/update on s3bucketapps.kro.run (every
+# namespace), buckets.s3.services.k8s.aws and iamroleselectors.services.k8s.aws
+# with Argo CD and platform operators. A narrower role or a namespace allowlist
+# belongs to the cluster providers. gitops/DEPLOYMENT.md records this boundary.
 #
-# HEALTH. Argo CD has health checks for *.services.k8s.aws, but none for kro
-# instances, so the S3BucketApp reads Healthy once applied, before kro has
-# created the bucket, and the Deployments' waves are not held by it. Their
-# uploads fail until the bucket exists. Confirm with
+# HEALTH. The managed Argo CD capability has built-in health checks for ACK and
+# kro resources (EKS user guide, argocd-configure-settings). The RGD makes the
+# instance Ready only once its Bucket is ACK.ResourceSynced, so on a managed hub
+# this instance should stay Progressing until the bucket exists and hold the
+# sync at wave -4: nothing later (Postgres, ClickHouse, web, worker) is applied
+# or updated until then. That is intended: an existing MinIO install keeps
+# running unchanged until its bucket is ready. A self-managed Argo CD without a
+# kro health check reads the instance Healthy once applied and does not hold the
+# wave. Not yet observed on a live hub. Confirm with
 # `kubectl -n <ns> get s3bucketapp` and `kubectl -n <ns> describe bucket`.
 #
 # UNMANAGED BUCKET (s3.manageBucket: false). No S3BucketApp is rendered, so kro
@@ -87,14 +97,6 @@ metadata:
   # label s3bucketapp.kro.run/instance, which is how the selector and
   # `task langfuse:empty-blob-store` find this bucket: an adopted bucket
   # (explicit s3.bucket) need not follow the derived name pattern.
-  #
-  # UPGRADE HANDOFF. The previous revision rendered the Bucket directly, under
-  # the same name and namespace as the Bucket kro renders from spec.name below.
-  # Pruning that old CR deletes the bucket unless retain is live on it, so make
-  # it retain on the previous revision first and turn automatic prune off in
-  # git (self-heal reverts a hand annotation) until kro owns the Bucket:
-  # gitops/DEPLOYMENT.md "Upgrading from the directly managed Bucket to the
-  # S3BucketApp"; scripts/test-langfuse-bucket-handoff.sh pins it.
   name: langfuse-blob-store
   namespace: {{ .Release.Namespace }}
   annotations:

@@ -37,6 +37,9 @@ image:
   # v4 requires ClickHouse >= 25.12, which the clickhouse block below now pins.
   # Do not raise this above the ClickHouse floor in the same change: the server
   # runs its ClickHouse schema migrations on startup.
+  # The pods' S3 action set (templates/s3-blob-store.yaml, the bucket-scoped role)
+  # was audited against this version's StorageService. Re-audit it when raising
+  # this tag (and worker.image.tag below).
   tag: "4.72.0"
   pullPolicy: IfNotPresent
 
