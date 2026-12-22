@@ -1,0 +1,33 @@
+# Package curations, in the ORT package curation format:
+# https://oss-review-toolkit.org/ort/docs/configuration/package-curations
+#
+# This is the manual correction layer: it sets the licence of a package whose
+# metadata does not declare a usable SPDX expression. Each entry states which file
+# of the package supports the correction, so a reviewer can check it in the
+# generated ATTRIBUTION.md. Ids are exact versions: after a version bump the
+# curation stops matching, and scan.py fails for the component whose tree has the
+# package but not at the curated version, until the licence is checked again and the
+# id updated. If the tree also holds the curated version, nothing fails and the other
+# version keeps its declared licence.
+# Names are compared verbatim too: a curation whose name no longer matches the
+# package's metadata Name silently stops applying and is not reported. That covers
+# a typo and an upstream spelling change alike: pyasn1-modules does not match
+# pyasn1_modules, nor pyyaml PyYAML.
+
+- id: "PyPI::python-dateutil:4.0.0"
+  curations:
+    comment: >-
+      Metadata declares "License-Expression: BSD-3-Clause", which leaves out the
+      Apache-2.0 part. The LICENSE file, byte-identical to the one of 2.9.0.post0,
+      applies BSD-3-Clause to all of the code ("The above BSD License Applies to
+      all code, even that also covered by Apache 2.0") and, in addition, Apache-2.0
+      to contributions after 2017-12-01 and to re-licensed code; AUTHORS.md, also
+      shipped as a licence file, states the same dual licensing. Both licences
+      apply at once, hence AND.
+    concluded_license: "Apache-2.0 AND BSD-3-Clause"
+
+- id: "PyPI::pyasn1_modules:0.4.2"
+  curations:
+    comment: >-
+      Metadata declares "BSD". licenses/LICENSE.txt is the two-clause BSD text.
+    concluded_license: "BSD-2-Clause"
