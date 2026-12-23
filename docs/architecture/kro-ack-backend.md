@@ -115,6 +115,11 @@ writes a `provider` label, measured on appmod-blueprints `main`). appmod-bluepri
 `identityBackend` already works this way, and the companion appmod design takes the same
 decision.
 
+The allowlist matches the label **value** `kro-ack`, not the provider name `kind-kro-ack`
+(which renders `crossplane`). That value is a contract between appmod-blueprints and OAP:
+renaming it on the appmod side would silently move every kro-ack cluster to `crossplane`,
+so a rename changes both allowlists in the same release.
+
 ### 3.2 Expression
 
 Computed in the OAP registry, next to the other per-cluster values:
@@ -171,7 +176,7 @@ template is regenerated; editing the template alone is overwritten by the next r
 |---|---|---|---|
 | otel-collector | `otel-collector/templates/pod-identity.yaml` | Role, PodIdentityAssociation | ACK Role + PodIdentityAssociation |
 | bifrost | `bifrost/templates/pod-identity.yaml` | Role, PodIdentityAssociation | ACK Role + PodIdentityAssociation |
-| langfuse | `langfuse/templates/pod-identity.yaml` | Role, PodIdentityAssociation | ACK Role + PodIdentityAssociation. Open PR #202 already adds ACK objects to this chart on every provider (an S3 bucket through a kro RGD, with its own `IAMRoleSelector`) and edits the same templates and `gitops/addons/registry/observability.yaml`: OAP-1 rebases on #202 if it merges first |
+| langfuse | `langfuse/templates/pod-identity.yaml` | Role, PodIdentityAssociation | ACK Role + PodIdentityAssociation. Open PR #202 adds `langfuse/templates/s3-blob-store.yaml`: a kro `S3BucketApp` instance when `s3.manageBucket` is true, the default (the appmod RGD creates the ACK Bucket and its `IAMRoleSelector`; the chart renders neither), and, on every provider, a second upbound Role and two PodIdentityAssociations (`langfuse-s3`, `langfuse-worker-s3`) for the S3 pod role. It also edits `gitops/addons/registry/observability.yaml`. If #202 merges first, OAP-1 converts that Role and those PodIdentityAssociations too |
 | agent-gateway | `agent-gateway/templates/guardrail-iam.yaml` (guardrails on) | Role, PodIdentityAssociation | ACK Role + PodIdentityAssociation |
 | oam-agent-components | `oam-agent-components/templates/cw-observability-role.yaml` | Role, PodIdentityAssociation | ACK Role + PodIdentityAssociation |
 | oam-agent-components | source `platform/oam/definitions/traits/decentralized-observability-identity.cue`, generated `oam-agent-components/templates/decentralized-observability-identity.yaml` | PodIdentityAssociation | ACK PodIdentityAssociation |
@@ -186,9 +191,9 @@ Field mapping (measured on the upstream CRDs):
 |---|---|---|
 | Region | `spec.forProvider.region` | `services.k8s.aws/region` annotation, or the capability's region |
 | Credentials | `providerConfigRef` | none; the role is chosen by an `IAMRoleSelector` per namespace and API group |
-| External name | `crossplane.io/external-name` | `spec.name` |
+| External name | `crossplane.io/external-name` | `spec.name` (PodIdentityAssociation: no `spec.name`, see section 8) |
 | Role policies | Role + RolePolicyAttachment + RolePolicy | one Role with `policies[]`, `policyRefs[]`, `inlinePolicies{}` |
-| PodIdentityAssociation | `clusterName`, `roleArn`/`roleArnRef` | `clusterName`, `namespace`, `serviceAccount` (required), `roleARN`/`roleRef` (same namespace only) |
+| PodIdentityAssociation | `clusterName`, `roleArn`/`roleArnRef` | `namespace`, `serviceAccount` (required), `clusterName`, `roleARN`/`roleRef` (same namespace only) |
 
 Where the ACK objects live: the chart identities are rendered **on the hub, in the target
 cluster's namespace**, where appmod already routes the `iam` and `eks` API groups to
@@ -352,9 +357,9 @@ Owned by the appmod companion design; listed here because OAP depends on them.
 - Namespaces of OAM applications need `IAMRoleSelector`s for `iam` and `eks` (and
   `bedrockagentcorecontrol`), matched by a namespace label, on the hub and on spokes. A
   namespace must never be matched twice for the same group. Open PR #202 fits this rule:
-  its selector covers only the `s3` group and only the Bucket its kro instance labels, in
-  the langfuse namespace, so it overlaps none of the `iam`, `eks` or
-  `bedrockagentcorecontrol` selectors above.
+  its selector, created by kro from the appmod S3BucketApp RGD (not by the chart), covers
+  only the `s3` group and only the Bucket the instance labels, so it overlaps none of the
+  `iam`, `eks` or `bedrockagentcorecontrol` selectors above.
 - AgentCore needs a cluster-management role for `bedrockagentcorecontrol`, scoped to
   Browser, Code Interpreter and Memory resources, created by kro/ACK. The exact IAM action
   names are to verify in the Service Authorization Reference.
@@ -427,7 +432,7 @@ writing the same resource.
 Every PR in section 11:
 
 - renders each touched chart or definition with `provider` = `kind-crossplane`, absent,
-  `kro-ack`, `terraform`, `byoc` and a mistyped value;
+  `""`, `kro-ack`, `terraform`, `byoc` and a mistyped value;
 - compares every render outside the allowlist (all of them except `kro-ack` today) to
   `main`, byte for byte;
 - includes at least one mutation per path that must fail a test (inverted condition,
@@ -452,8 +457,8 @@ The appmod-blueprints side (KubeVela `aws-service-identity` and `component-polic
 role selectors and the AgentCore cluster-management role, provider labels, and not
 installing Crossplane on kro-ack spokes for appmod#1393) is in the companion design. OAP-1
 can merge first: with no appmod change, every cluster except kind-kro-ack stays on
-`crossplane`. If #202 merges first, OAP-1 rebases on it (same langfuse templates and
-registry file).
+`crossplane`. If #202 merges first, OAP-1 rebases on it (same langfuse chart and
+registry file) and converts its S3 pod role.
 
 ## 12. Open questions
 
