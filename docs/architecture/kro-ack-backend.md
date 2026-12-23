@@ -37,11 +37,13 @@ before the code is written.
   so every cluster stays on `crossplane` until its batch is validated.
 - On `ack`, identities become ACK `iam` Role and `eks` PodIdentityAssociation objects, and
   the three AgentCore claims become a kro ResourceGraphDefinition (RGD) that keeps their
-  current `kind` and `spec.parameters`, backed by ACK `bedrockagentcorecontrol`. As in
+  current `kind` and, except one Browser enum value (`networkMode: SANDBOX`, section 4.2),
+  `spec.parameters`, backed by ACK `bedrockagentcorecontrol`. As in
   #1348 L7, the RGDs ship in a new `ack-agentcore` chart with its own registry entry, and
   `crossplane-agentcore` renders nothing when `agentcoreBackend` is `ack`.
 - Bedrock Guardrails have no ACK kind today. The recommendation is an idempotent Job that
-  calls the Bedrock API on `ack` clusters, with Crossplane unchanged on kind-crossplane.
+  calls the Bedrock API on `ack` clusters, rendered by the `ack-agentcore` chart, with
+  Crossplane unchanged on kind-crossplane.
 - A cluster switches only at a fresh install, with the flag set in fleet-config before the
   install, as in #1348. Handing existing resources over in place (Crossplane `Observe` +
   `Orphan`, then ACK adoption) is described as a future option, not part of the plan.
@@ -154,9 +156,10 @@ This is the "effective backend" form of #1348 (`and (eq provider "kro-ack")
 (eq enable_<flag> "true")`), with `has ... (list ...)` so that `terraform` and `byoc` can join
 the allowlist later. In sections 4 to 8, "on `ack`" means the value that governs the object:
 `awsBackend` for identities, `agentcoreBackend` for AgentCore Browser, Code Interpreter,
-Memory and the `crossplane-agentcore` provider. The Guardrails Job, the binder change, the
-bedrock provider and the AMP rules are governed by neither value yet: they are written "on
-`ack` (value chosen in OAP-3, open question 11)". A computed value rather than an
+Memory and the `crossplane-agentcore` chart as a whole (its bedrock provider and Guardrail
+objects included, section 6). The Guardrails Job, the binder change and the AMP rules are
+governed by neither value yet: they are written "on `ack` (value chosen in OAP-3, open
+question 11)". A computed value rather than an
 ApplicationSet selector keeps the Crossplane entries selected on every cluster, as #1348
 explains.
 
@@ -217,7 +220,7 @@ template is regenerated; editing the template alone is overwritten by the next r
 | oam-agent-components | source `platform/oam/definitions/components/eks-read-access.cue`, generated `oam-agent-components/templates/eks-read-access.yaml` | Policy | ACK Policy |
 | oam-agent-components | sources `platform/oam/definitions/components/agentcore-browser.cue`, `agentcore-code-interpreter.cue`, `agentcore-memory.cue`, generated `agentcore-browser.yaml`, `agentcore-code-interpreter.yaml`, `agentcore-memory.yaml` | Policy | ACK Policy |
 | crossplane-agentcore | `crossplane-agentcore/templates/03-pod-identity.yaml` | Role, PodIdentityAssociation | follows `awsBackend` while the Crossplane AgentCore provider is rendered (#1348 L2); not rendered once `agentcoreBackend` is `ack`, which removes the provider |
-| crossplane-agentcore | `crossplane-agentcore/templates/04-bedrock-provider.yaml` (guardrails on) | Role, PodIdentityAssociation | on `ack` (value chosen in OAP-3, open question 11): not rendered; replaced by the Guardrails Job identity (section 6) |
+| crossplane-agentcore | `crossplane-agentcore/templates/04-bedrock-provider.yaml` (guardrails on) | Role, PodIdentityAssociation | not rendered when `agentcoreBackend` is `ack` (the whole chart is empty), or on the Guardrails value chosen in OAP-3 (open question 11); replaced by the Guardrails Job identity in `ack-agentcore` (section 6) |
 
 Field mapping (measured on the upstream CRDs):
 
@@ -247,7 +250,7 @@ each, and `20-claims.yaml` renders the chart's default claims (`AgentCoreMemory`
 (`agentcore-browser.cue`, `agentcore-code-interpreter.cue` and `agentcore-memory.cue` under `platform/oam/definitions/components/`, generated into the chart).
 
 On `ack`, as in #1348 L7, the AgentCore claims move to a **new `ack-agentcore` chart** with
-**its own registry entry**, and `crossplane-agentcore` is left as it is:
+**its own registry entry**, and the `crossplane-agentcore` entry keeps its selector:
 
 - The `ack-agentcore` entry is selected by a pure AND: `enable_agent_core`,
   `provider In [kro-ack]` and `enable_oap_ack_agentcore`. It cannot remove anything from
@@ -257,7 +260,8 @@ On `ack`, as in #1348 L7, the AgentCore claims move to a **new `ack-agentcore` c
   XRDs, Compositions or claims (an empty Application stays Healthy; `allowEmpty: true` is
   the OAP default, per #1348). Its render with `crossplane` is unchanged.
 
-The `ack-agentcore` chart renders one kro RGD per kind that **keeps the current interface**:
+The `ack-agentcore` chart renders one kro RGD per kind that **keeps the current interface**,
+except one Browser enum value (below):
 
 ```yaml
 apiVersion: kro.run/v1alpha1
@@ -295,7 +299,15 @@ spec:
 ```
 
 What stays the same for teams: `kind`, `spec.parameters`, and the `id` and `arn` status
-fields. What changes:
+fields, except `AgentCoreBrowser`'s `networkMode`: ACK `BrowserNetworkMode` accepts `PUBLIC`
+and `VPC`, not `SANDBOX`, so the Browser RGD exposes `PUBLIC` (and optionally `VPC`) as in
+#1348 L7. On `main` the Browser XRD accepts `PUBLIC` and `SANDBOX`
+(`crossplane-agentcore/templates/10-xrds.yaml`) and the claims pass `global.networkMode`
+(default `PUBLIC`) to both Browser and CodeInterpreter (`20-claims.yaml`), so a cluster that
+sets `SANDBOX` must change it for Browser before switching; ACK `CodeInterpreterNetworkMode`
+accepts `PUBLIC`, `SANDBOX` and `VPC`, so CodeInterpreter is unaffected (measured on the
+upstream controller's `main`, to check against the served version). `networkConfiguration`
+is required on the ACK Browser. What changes:
 
 - The API group becomes `kro.run`, distinct from `agentplatform.aws.example.com`, so both
   charts can coexist (#1348 L7). The managed kro controller only watches that group
@@ -346,7 +358,7 @@ The namespaces above are illustrative; the PR keeps whatever the CUE renders tod
 | File | Upbound kind | ACK equivalent |
 |---|---|---|
 | `crossplane-agentcore/templates/05-guardrails.yaml` | `bedrock` Guardrail, GuardrailVersion | **none** (section 6) |
-| `crossplane-agentcore/templates/04-bedrock-provider.yaml` | `provider-aws-bedrock` | not rendered on `ack` (value chosen in OAP-3, open question 11) |
+| `crossplane-agentcore/templates/04-bedrock-provider.yaml` | `provider-aws-bedrock` | not rendered when `agentcoreBackend` is `ack` (the whole chart is empty), or on the Guardrails value chosen in OAP-3 (open question 11) |
 | `agent-gateway/templates/guardrail-amp-rules.yaml` | `amp` RuleGroupNamespace | on `ack` (value chosen in OAP-3, open question 11): `prometheusservice` RuleGroupsNamespace (fields to compare) |
 | `agent-gateway/templates/guardrail-binder.yaml`, `agent-gateway/files/bind-guardrails.py` | reads `bedrock.aws.upbound.io` Guardrail (`status.atProvider.guardrailId`) and GuardrailVersion (`status.atProvider.version`) through the Kubernetes API, and binds only a version built from the current spec (observed description equals the desired one) | on `ack` (value chosen in OAP-3, open question 11), must get the id, the version and the same "built from the current spec" check from the new source (section 6) |
 
@@ -387,7 +399,7 @@ binds a version only when it was built from the current spec (`agent-gateway/fil
 | Option | What runs permanently on an `ack` cluster | Pros | Cons |
 |---|---|---|---|
 | A. Reduced Crossplane: keep Crossplane core and `provider-aws-bedrock` only when guardrails are on | Crossplane core, RBAC manager, provider family, bedrock provider: about 1.4 GiB of declared requests (inferred) | no new code | keeps Crossplane on clusters that otherwise do not need it; needs a "bedrock only" Crossplane install mode on the appmod side |
-| B. Idempotent Job (or CronJob) that calls `CreateGuardrail`, `UpdateGuardrail` and `CreateGuardrailVersion`, rendered only on `ack` (value chosen in OAP-3, open question 11) | nothing; one short-lived pod per sync | no Crossplane dependency; the catalog stays in `crossplane-agentcore/values.yaml` | idempotence and drift handling are ours; reconciliation is periodic, not continuous; deletion needs an Argo CD `PreDelete` hook, whose support in the managed Argo CD version is to verify (fallback: a ConfigMap that owns a finalizer, or a documented manual delete); the Job must publish the guardrail id, the version number and the description it built the version from (for example in a ConfigMap), and the binder must read them and keep its "built from the current spec" check |
+| B. Idempotent Job (or CronJob) that calls `CreateGuardrail`, `UpdateGuardrail` and `CreateGuardrailVersion`, rendered only on `ack` (value chosen in OAP-3, open question 11) | nothing; one short-lived pod per sync | no Crossplane dependency; the Job, its identity and the catalog it reads are rendered by `ack-agentcore` (the catalog keeps the `crossplane-agentcore/values.yaml` format) | idempotence and drift handling are ours; reconciliation is periodic, not continuous; deletion needs an Argo CD `PreDelete` hook, whose support in the managed Argo CD version is to verify (fallback: a ConfigMap that owns a finalizer, or a documented manual delete); the Job must publish the guardrail id, the version number and the description it built the version from (for example in a ConfigMap), and the binder must read them and keep its "built from the current spec" check |
 | C. Wait for a Guardrail kind in the ACK bedrock controller | nothing | the right long-term target | no date; blocks the goal |
 
 **Recommendation: B on `ack` (value chosen in OAP-3, open question 11), Crossplane unchanged on kind-crossplane, and C when
@@ -395,8 +407,15 @@ ACK ships the kind.** Guardrails are off by default and the objects change rarel
 full Crossplane stack for two kinds is out of proportion. If B is rejected, A applies on
 `ack` clusters with guardrails on.
 
+When `agentcoreBackend` is `ack`, `crossplane-agentcore` renders nothing (#1348 L7), its
+Guardrail objects and bedrock provider included. So the chart that carries Guardrails on
+such a cluster is `ack-agentcore`, never `crossplane-agentcore`: it renders the Job of
+option B and, if B is rejected, the reduced `provider-aws-bedrock` and the Guardrail objects
+of option A. `agent-gateway`, which already holds `guardrail-iam.yaml` and
+`guardrail-binder.yaml`, is an alternative home for the same objects.
+
 The Job gets its own identity (ACK Role and PodIdentityAssociation, same scope as today's
-bedrock provider role).
+bedrock provider role), rendered by the same chart.
 
 ## 7. Permissions on `ack` clusters
 
@@ -531,7 +550,7 @@ Every PR in section 11:
 |---|---|---|---|
 | OAP-1 | L1 (plumbing) and L2, `oap_ack_identities` | `global.awsBackend` and `global.agentcoreBackend` (allowlist and flag) in the registry; ACK identities under `awsBackend` in otel-collector, bifrost, langfuse, agent-gateway (`guardrail-iam`, added to the #1348 L2 flag table by this PR), oam-agent-components (`cw-observability-role`) and `crossplane-agentcore/templates/03-pod-identity.yaml`; hub-side rendering of spoke identities; `.github/workflows/isolation-matrix.yml` paths extended (or a job added) to cover bifrost, langfuse, otel-collector, crossplane-agentcore and the registries (#1348 L1) | test that freezes both registry expressions across entries and checks that only `kro-ack` with the flag set renders `ack`; flag-absent render equals `main` on every provider; the matrix render script fails on duplicate (namespace, group) `IAMRoleSelector` pairs without `resourceLabelSelector` (#1348 L1); mutations: changed AWS name, missing condition, flag ignored, duplicate selector |
 | OAP-2 | L2, `oap_ack_identities` | CUE sources `platform/oam/definitions/components/eks-read-access.cue` and `platform/oam/definitions/traits/decentralized-observability-identity.cue` on `awsBackend`, each instance with its local `IAMRoleSelector` and `resourceLabelSelector` (section 7); chart templates regenerated with `platform/oam/generate.sh` | templates match `platform/oam/generate.sh` output (no hand edit); `vela def vet` and a server-side dry run in a throwaway namespace; render of both backends; no duplicate selector scope |
-| OAP-3 | all of L7, `oap_ack_agentcore` (Guardrails Job and AMP rules: no #1348 flag yet, open question 11) | new `ack-agentcore` chart (AgentCore RGDs and default instances) and its registry entry, selected by `enable_agent_core`, `provider In [kro-ack]` and `enable_oap_ack_agentcore`; `crossplane-agentcore` renders nothing when `agentcoreBackend` is `ack`; CUE sources `platform/oam/definitions/components/agentcore-browser.cue`, `agentcore-code-interpreter.cue` and `agentcore-memory.cue` on `agentcoreBackend`, with `memoryStrategies` as a list, the workload Policy on ACK `iam` and a local `IAMRoleSelector` per instance, templates regenerated with `platform/oam/generate.sh`; Guardrails Job and binder change, and AMP rules on ACK `prometheusservice`, on `ack` (value chosen in OAP-3, open question 11) | RGD dry run against the managed kro; `vela def vet` and a server-side dry run for the `agentcore-*` components; unknown strategy rejected; `guardrails.enabled=false` renders no Job and no role; on `crossplane`, XRDs, Compositions, claims, both providers, Guardrail and GuardrailVersion identical to `main`, and the same with the flag absent on `kro-ack`; with the flag set, `crossplane-agentcore` renders nothing and no `bedrockagentcore.aws.upbound.io` object is rendered by any chart or component; the `ack-agentcore` entry is not selected on `kind-crossplane` or without the flag; binder binds only a version built from the current spec on both backends; README lists the Crossplane-only kinds |
+| OAP-3 | all of L7, `oap_ack_agentcore` (Guardrails Job and AMP rules: no #1348 flag yet, open question 11) | new `ack-agentcore` chart (AgentCore RGDs and default instances) and its registry entry, selected by `enable_agent_core`, `provider In [kro-ack]` and `enable_oap_ack_agentcore`; `crossplane-agentcore` renders nothing when `agentcoreBackend` is `ack`; CUE sources `platform/oam/definitions/components/agentcore-browser.cue`, `agentcore-code-interpreter.cue` and `agentcore-memory.cue` on `agentcoreBackend`, with `memoryStrategies` as a list, the workload Policy on ACK `iam` and a local `IAMRoleSelector` per instance, templates regenerated with `platform/oam/generate.sh`; Guardrails Job (rendered by `ack-agentcore`, section 6) and binder change, and AMP rules on ACK `prometheusservice`, on `ack` (value chosen in OAP-3, open question 11) | RGD dry run against the managed kro; `vela def vet` and a server-side dry run for the `agentcore-*` components; unknown strategy rejected; `guardrails.enabled=false` renders no Job and no role; on `crossplane`, XRDs, Compositions, claims, both providers, Guardrail and GuardrailVersion identical to `main`, and the same with the flag absent on `kro-ack`; with the flag set, `crossplane-agentcore` renders nothing and no `bedrockagentcore.aws.upbound.io` object is rendered by any chart or component; the `ack-agentcore` entry is not selected on `kind-crossplane` or without the flag; binder binds only a version built from the current spec on both backends; `oap_ack_agentcore` set with guardrails enabled either renders the Job or fails the render; it never renders zero guardrail objects silently; a Browser instance with `networkMode: SANDBOX` is rejected by the RGD schema, not by the ACK API; README lists the Crossplane-only kinds |
 
 Entry conditions of OAP-3, from #1348 L7: #1348 L0 gives the D5 go (the
 `bedrockagentcorecontrol` CRDs are served and not disabled), #1348 L1b delivers the
@@ -562,7 +581,8 @@ registry file) and converts its S3 pod role.
 5. Field-by-field comparison of upbound `amp` RuleGroupNamespace and ACK
    `prometheusservice` RuleGroupsNamespace.
 6. The destination namespace of the `ack-agentcore` instances (dedicated namespace
-   proposed, section 4.2).
+   proposed, section 4.2). The namespace must be fixed before #1348 L1b, which creates its
+   selector on the hub and, for OAP installs, on the spokes.
 7. Whether option B (Guardrails Job) is acceptable to maintainers, or option A is
    preferred.
 8. Argo CD `PreDelete` hook support in the managed Argo CD version, for option B.
@@ -574,5 +594,6 @@ registry file) and converts its S3 pod role.
 11. Which flag governs the Guardrails Job and the AMP rules on `prometheusservice`: the
     #1348 flag table has none for them (`oap_ack_agentcore` covers AgentCore Memory, Browser
     and CodeInterpreter only). OAP-3 proposes one and adds it to that table. Until then,
-    `oap_ack_agentcore` is not set on a cluster with guardrails on: `crossplane-agentcore`
-    renders nothing on `ack`, its Guardrail objects included.
+    `oap_ack_agentcore` is not set on a cluster with guardrails on (interim rule):
+    `crossplane-agentcore` renders nothing on `ack`, its Guardrail objects included, and the
+    OAP-3 test below makes the render fail rather than drop them silently.
