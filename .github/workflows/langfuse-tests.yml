@@ -1,0 +1,87 @@
+# Langfuse chart and teardown suites, on every PR that touches them.
+#
+# The langfuse chart's guards (bucket name and length, partition, manageBucket,
+# the S3BucketApp shape), the Secret upgrade from main, the Redis drain check
+# documented in gitops/DEPLOYMENT.md, `task langfuse:empty-blob-store` and the
+# platform revision check are only exercised by these scripts. Run by hand,
+# they are run only when someone remembers to.
+#
+# Offline: `helm template`, stubbed kubectl/aws/redis-cli, and a local fake
+# platform repo. No cluster and no AWS credentials.
+name: langfuse-tests
+
+on:
+  pull_request:
+    paths:
+      - 'gitops/addons/charts/langfuse/**'
+      - 'gitops/DEPLOYMENT.md'
+      - 'Taskfile.yml'
+      - 'config.yaml'
+      - 'scripts/test-langfuse-*.sh'
+      - 'scripts/test-empty-blob-store.sh'
+      - 'scripts/test-platform-clone.sh'
+      - '.github/workflows/langfuse-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'gitops/addons/charts/langfuse/**'
+      - 'gitops/DEPLOYMENT.md'
+      - 'Taskfile.yml'
+      - 'config.yaml'
+      - 'scripts/test-langfuse-*.sh'
+      - 'scripts/test-empty-blob-store.sh'
+      - 'scripts/test-platform-clone.sh'
+      - '.github/workflows/langfuse-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Full history: the upgrade suite renders the chart as it is on main.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.2
+
+      - uses: arduino/setup-task@v2
+        with:
+          version: 3.x
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install PyYAML
+        run: python3 -m pip install --quiet pyyaml
+
+      # mikefarah yq v4 ships on ubuntu-latest; fail clearly if that changes.
+      - name: Tool versions
+        run: |
+          set -euo pipefail
+          helm version --short
+          task --version
+          yq --version | grep -q 'mikefarah' || { echo "::error::need mikefarah yq v4"; exit 1; }
+
+      - name: Render
+        run: bash scripts/test-langfuse-render.sh
+
+      - name: Upgrade from main
+        run: BASE_REF=origin/main bash scripts/test-langfuse-upgrade.sh
+
+      - name: Redis drain check (DEPLOYMENT.md)
+        run: bash scripts/test-langfuse-drain-check.sh
+
+      - name: empty-blob-store
+        run: bash scripts/test-empty-blob-store.sh
+
+      - name: platform:clone and platform:check-revision
+        run: bash scripts/test-platform-clone.sh

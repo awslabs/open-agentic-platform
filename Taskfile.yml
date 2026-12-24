@@ -183,6 +183,10 @@ tasks:
         else
           git clone --quiet --branch {{.PLATFORM_REF}} --single-branch {{.PLATFORM_REPO}} {{.PLATFORM_DIR}}
         fi
+        # Record the ref name this checkout was made from. platform:ensure-clone
+        # compares it with PLATFORM_REF, so a changed platform.ref / repo.revision
+        # moves the checkout while the same name never does.
+        git -C "{{.ROOT_DIR}}/{{.PLATFORM_DIR}}" config oap.platformRef '{{.PLATFORM_REF}}'
         printf '✓ platform %s @ %s\n' "{{.PLATFORM_REF}}" "$(git -C "{{.ROOT_DIR}}/{{.PLATFORM_DIR}}" rev-parse --short HEAD 2>/dev/null || git rev-parse --short HEAD)"
 
   platform:configure:
@@ -236,10 +240,71 @@ tasks:
           revision: "{{.AGENTIC_REPO_REVISION}}"
         EOF
 
+  platform:check-revision:
+    desc: Refuse a platform revision that lacks what the agentic addons need
+    internal: true
+    cmds:
+      # The langfuse chart renders an S3BucketApp (kro.run), whose RGD ships in
+      # appmod-blueprints from commit 7417814b (#1383). The hub's Argo CD reads the
+      # RGD from the same platform ref as this checkout, so a revision without the
+      # file never gets the s3bucketapps.kro.run CRD: a fresh install never starts
+      # Langfuse, and an existing MinIO install fails at sync wave -4 on every
+      # retry, with no early error. Stop here instead.
+      #
+      # The check covers the whole install, not only langfuse: it cannot see whether
+      # the hub overlay enables langfuse. A consumer that knows its platform ref is
+      # older (for example one pinned to an appmod tag, with langfuse off) sets
+      # SKIP_PLATFORM_REVISION_CHECK=true; agentic:install and agentic:upgrade then
+      # do not clone the platform either. The message names the config key that
+      # was actually read (.platform.ref, else the appmod-style .repo.revision).
+      - |
+        if [ "{{.SKIP_PLATFORM_REVISION_CHECK | default "false"}}" = "true" ]; then
+          printf '! SKIP_PLATFORM_REVISION_CHECK=true: platform revision not checked.\n' >&2
+          exit 0
+        fi
+        if [ "$(yq -r '.platform.ref != null and .platform.ref != false' "{{.CONFIG_FILE}}")" = "true" ]; then
+          key=platform.ref
+        else
+          key=repo.revision
+        fi
+        rgd="{{.PLATFORM_DIR}}/gitops/addons/charts/kro/resource-groups/manifests/rg-s3-bucket-app.yaml"
+        if [ ! -f "$rgd" ]; then
+          printf '✗ %s %s has no %s.\n' "$key" "{{.PLATFORM_REF}}" "${rgd#{{.PLATFORM_DIR}}/}" >&2
+          printf '  The langfuse addon needs the S3BucketApp RGD, in appmod-blueprints from commit 7417814b (#1383).\n' >&2
+          printf '  Set %s in %s to a branch or tag that contains it (see config.yaml),\n' "$key" "{{.CONFIG_FILE}}" >&2
+          printf '  or, if langfuse is off on this hub, rerun with SKIP_PLATFORM_REVISION_CHECK=true.\n' >&2
+          exit 1
+        fi
+
+  platform:ensure-clone:
+    desc: Clone the base platform unless a checkout of the configured ref exists
+    internal: true
+    # Used by agentic:install and agentic:upgrade, which only need a checkout to
+    # check. Re-cloning a checkout of the same ref there would move a branch:
+    # inside `task install`, platform:install clones first, and a second clone
+    # roughly an hour later could jump .platform to a newer upstream commit than
+    # the one the platform was installed from, and agentic:seed-observability
+    # would then run that newer code. So a checkout whose recorded ref
+    # (oap.platformRef, written by platform:clone) equals PLATFORM_REF is left as
+    # it is; run platform:clone or platform:upgrade to move it to a newer commit
+    # of the same branch. A different ref name (for example after a refusal, once
+    # the config names a ref that has the RGD) or no recorded ref (a checkout made
+    # before this task existed) runs platform:clone, which moves the checkout.
+    # With SKIP_PLATFORM_REVISION_CHECK=true nothing is cloned, as before the
+    # check existed.
+    status:
+      - >-
+        [ "{{.SKIP_PLATFORM_REVISION_CHECK | default "false"}}" = "true" ] ||
+        { test -d "{{.PLATFORM_DIR}}/.git" &&
+        [ "$(git -C "{{.PLATFORM_DIR}}" config --get oap.platformRef)" = '{{.PLATFORM_REF}}' ]; }
+    cmds:
+      - task: platform:clone
+
   platform:install:
     desc: Provision the base EKS platform
     cmds:
       - task: platform:clone
+      - task: platform:check-revision
       - task: platform:configure
       - cd {{.PLATFORM_DIR}} && task install
 
@@ -254,6 +319,7 @@ tasks:
       # revision: {{.PLATFORM_REF}} over it. platform:clone does the explicit-refspec
       # fetch + forced detached checkout that actually updates the working tree.
       - task: platform:clone
+      - task: platform:check-revision
       - task: platform:configure
       - cd {{.PLATFORM_DIR}} && task install
 
@@ -354,6 +420,8 @@ tasks:
   agentic:install:
     desc: Deploy agentic platform components to the hub (and spokes via ArgoCD)
     cmds:
+      - task: platform:ensure-clone
+      - task: platform:check-revision
       - task: agentic:ensure-kubeconfig
       - task: agentic:enable-transaction-search
       - task: agentic:bootstrap
@@ -361,6 +429,8 @@ tasks:
   agentic:upgrade:
     desc: Sync agentic platform components (ArgoCD picks up changes automatically)
     cmds:
+      - task: platform:ensure-clone
+      - task: platform:check-revision
       - task: agentic:ensure-kubeconfig
       - task: agentic:bootstrap
 
@@ -709,6 +779,211 @@ tasks:
     deps: [agentic:ensure-kubeconfig]
     cmds:
       - kubectl --context {{.HUB_CLUSTER_NAME}} get applications.argoproj.io -n argocd -l "app.kubernetes.io/part-of=agent-platform" --no-headers 2>/dev/null || kubectl --context {{.HUB_CLUSTER_NAME}} get applications.argoproj.io -n argocd --no-headers | grep -E "litellm|langfuse|jaeger|otel|bifrost|agentgateway|agent-gateway|crossplane-agentcore|oam-agent-components"
+
+  langfuse:empty-blob-store:
+    desc: 'Delete every object in the Langfuse S3 event bucket so the bucket can be deleted (DESTRUCTIVE — needs CONFIRM=yes)'
+    deps: [agentic:ensure-kubeconfig]
+    cmds:
+      - |
+        # WHY THIS EXISTS. S3's DeleteBucket is not recursive: it fails while any
+        # object remains. The ACK S3 controller has no forceDestroy (the Crossplane
+        # provider does, but the platform does not install provider-aws-s3 -- see
+        # templates/s3-blob-store.yaml), so there is no native recursive delete and
+        # emptying is a deliberate operator step. values.yaml defaults
+        # s3.retainOnDelete to true, which annotates the Bucket
+        # services.k8s.aws/deletion-policy: retain, so the normal path never needs
+        # this. It is needed when that is set to false and the bucket must go.
+        #
+        # ORDER, and it is the whole subtlety. The pods keep uploading events for as
+        # long as they run, so emptying a live bucket races the writers. Scaling the
+        # Deployments to 0 from here does NOT work either: every addon inherits
+        # automated.selfHeal from gitops/addons/registry/_defaults.yaml, and both
+        # Deployments render replicas from values, so Argo CD sees replicas: 0 as
+        # drift and restores it within seconds.
+        #
+        # The order that converges is the other way round:
+        #   1. set s3.retainOnDelete: false in git and let it sync (the Bucket's
+        #      deletion-policy annotation turns to delete)
+        #   2. remove the Application (drop the enable_langfuse label). This repo's
+        #      _defaults.yaml sets syncPolicyAppSet.preserveResourcesOnDeletion:
+        #      false and the appset-chart puts the resources finalizer on every
+        #      Application, so the deletion cascades and the Deployments go.
+        #      A hub that overrides preserveResourcesOnDeletion to true (appmod's
+        #      own default) keeps them running instead: no prune follows an
+        #      Application that no longer exists, so delete the two Deployments by
+        #      hand there -- they are unmanaged by then, nothing reverts it. This
+        #      task refuses to run while they are up, whichever way they survived.
+        #   3. the Bucket CR stays in deletion, held by its finalizer, because
+        #      DeleteBucket fails on a non-empty bucket; ACK keeps retrying, still
+        #      through the IAMRoleSelector, which kro deletes only after the
+        #      Bucket (and the S3BucketApp waits in deletion meanwhile)
+        #   4. run this task: it finds that stuck CR (which is why it resolves the
+        #      bucket from the CR and not from langfuse-config, already pruned)
+        #   5. the next ACK retry deletes the now-empty bucket; kro then removes
+        #      the selector and the S3BucketApp
+        #
+        # So this task does not stop the writers itself. Run it at step 4.
+        #
+        # This task does NOT delete the bucket. ACK owns that lifecycle; this removes
+        # only the objects that block it.
+        set -euo pipefail
+        CTX={{.HUB_CLUSTER_NAME}}
+
+        # Resolve everything from the ONE ACK Bucket CR this task is for, never from
+        # separate lookups. Bucket, namespace and Region all come from that CR, so
+        # the writer check below runs in the namespace whose bucket gets emptied.
+        # Two independent `-A ... | head -1` lookups could pair one release's
+        # bucket with another release's namespace on a hub with two of them.
+        # Selected by the label the S3BucketApp RGD puts on the Bucket it renders
+        # (s3bucketapp.kro.run/instance=<the chart's instance name>), NOT by a
+        # name suffix: an adopted bucket (explicit s3.bucket) need not follow the
+        # derived pattern.
+        # Fail closed: no match, several matches, a CR that is not being deleted,
+        # or one whose policy is not delete are all refusals. This task exists for
+        # step 4 only, a delete-policy Bucket held in deletion by a non-empty
+        # bucket; emptying a retained bucket would destroy traces for nothing.
+        # stderr is not redirected and there is no `|| true`: a kubectl failure
+        # stops the task and says why instead of reading as "nothing found".
+        CRS=$(kubectl --context "$CTX" get buckets.s3.services.k8s.aws -A \
+          -l s3bucketapp.kro.run/instance=langfuse-blob-store \
+          -o jsonpath='{range .items[*]}{.metadata.namespace}{"\t"}{.spec.name}{"\t"}{.metadata.deletionTimestamp}{"\t"}{.metadata.annotations.services\.k8s\.aws/deletion-policy}{"\t"}{.metadata.annotations.services\.k8s\.aws/region}{"\n"}{end}')
+        MATCHES=$(printf '%s\n' "$CRS" | awk 'NF {n++} END {print n+0}')
+        if [ "$MATCHES" -ne 1 ]; then
+          printf '✗ Expected exactly one ACK Bucket CR labelled langfuse-blob-store on\n' >&2
+          printf '  context %s, found %s. Refusing to guess which bucket to empty.\n' "$CTX" "$MATCHES" >&2
+          if [ "$MATCHES" -gt 1 ]; then printf '%s\n' "$CRS" | awk -F'\t' 'NF {printf "    %s/%s\n", $1, $2}' >&2; fi
+          exit 1
+        fi
+        NS=$(printf '%s' "$CRS" | cut -f1)
+        BUCKET=$(printf '%s' "$CRS" | cut -f2)
+        DELETING=$(printf '%s' "$CRS" | cut -f3)
+        POLICY=$(printf '%s' "$CRS" | cut -f4)
+        REGION=$(printf '%s' "$CRS" | cut -f5)
+        if [ -z "$NS" ] || [ -z "$BUCKET" ] || [ -z "$REGION" ]; then
+          printf '✗ The Bucket CR is missing its namespace, spec.name or region annotation\n' >&2
+          printf '  (namespace=%s bucket=%s region=%s). Refusing.\n' "$NS" "$BUCKET" "$REGION" >&2
+          exit 1
+        fi
+        if [ "$POLICY" != "delete" ] || [ -z "$DELETING" ]; then
+          printf '✗ %s/%s is not a delete-policy Bucket in deletion (deletion-policy=%s,\n' "$NS" "$BUCKET" "${POLICY:-unset}" >&2
+          printf '  deletionTimestamp=%s). This task only unblocks that case; see ORDER above.\n' "${DELETING:-unset}" >&2
+          exit 1
+        fi
+        printf '▸ Bucket: %s (namespace %s, region %s, profile {{.AWS_PROFILE}})\n' "$BUCKET" "$NS" "$REGION"
+
+        # Count BEFORE prompting, so the operator sees the real blast radius instead
+        # of agreeing to an abstraction. ListObjectVersions, not ListObjectsV2: when
+        # versioning is on, non-current versions and delete markers also keep
+        # DeleteBucket failing and v2 does not show them. stderr is deliberately NOT
+        # redirected -- an expired token and an empty bucket must not look the same.
+        SUMMARY=$(aws s3api list-object-versions --bucket "$BUCKET" \
+          --region "$REGION" --profile {{.AWS_PROFILE}} \
+          --query '{versions: length(Versions || `[]`), markers: length(DeleteMarkers || `[]`), bytes: sum(Versions[].Size || `[0]`)}' \
+          --output json)
+        printf '▸ Contents: %s\n' "$SUMMARY"
+        TOTAL=$(printf '%s' "$SUMMARY" | yq -r '(.versions // 0) + (.markers // 0)')
+        if [ "$TOTAL" -eq 0 ]; then
+          printf '✓ %s is already empty; nothing to do.\n' "$BUCKET"
+          exit 0
+        fi
+
+        if [ "{{.CONFIRM}}" != "yes" ]; then
+          printf '\n⚠ This deletes EVERY object and version above (the task refuses to run\n'
+          printf '  while Langfuse is still up). Event blobs are the raw traces behind the\n'
+          printf '  UI and are not recoverable afterwards. Re-run with CONFIRM=yes to proceed:\n'
+          printf '    task langfuse:empty-blob-store CONFIRM=yes\n'
+          exit 1
+        fi
+
+        # Refuse rather than race. If langfuse is still up, emptying is pointless:
+        # it refills the bucket before DeleteBucket runs, and scaling it down from
+        # here would be reverted by selfHeal (see ORDER above). Checked in the
+        # Bucket CR's own namespace, on both the Deployments' replicas and the
+        # pods themselves: a pod can outlive its Deployment (a terminating pod, or
+        # a ReplicaSet orphaned by a non-cascading delete).
+        # --ignore-not-found, because on the preserveResourcesOnDeletion: true path
+        # the Deployments are deleted by hand: a plain get then exits 1 on
+        # NotFound and, under pipefail, kills the script with no message. stderr
+        # is NOT redirected, so a real failure (auth, connection) still stops the
+        # task and says why.
+        # scripts/test-empty-blob-store.sh pins the gone / half / running cases.
+        WRITERS=$(kubectl --context "$CTX" get deployment langfuse langfuse-worker \
+          -n "$NS" --ignore-not-found \
+          -o jsonpath='{range .items[*]}{.spec.replicas}{"\n"}{end}' \
+          | awk '{s+=$1} END {print s+0}')
+        PODS=$(kubectl --context "$CTX" get pods -n "$NS" \
+          -l 'app in (langfuse,langfuse-worker)' \
+          -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | awk 'NF {n++} END {print n+0}')
+        if [ "$WRITERS" -gt 0 ] || [ "$PODS" -gt 0 ]; then
+          printf '✗ langfuse is still running in %s (%s replica(s) across web+worker, %s pod(s)).\n' "$NS" "$WRITERS" "$PODS" >&2
+          printf '  Emptying now would race the writers. Remove the Application first, with\n' >&2
+          printf '  s3.retainOnDelete: false, then re-run this task against the stuck Bucket CR.\n' >&2
+          exit 1
+        fi
+        printf '▸ No writers running; safe to empty.\n'
+
+        printf '▸ Emptying %s ...\n' "$BUCKET"
+        # Page explicitly: delete-objects accepts at most 1000 keys per call. The
+        # query flattens Versions AND DeleteMarkers into one list and caps it at
+        # 1000. Getting this wrong is silent -- an earlier version applied [] to the
+        # response ROOT, which always yielded null, so the loop broke on its first
+        # pass and the task reported success having deleted nothing.
+        ITER=0
+        DONE=0
+        MAXITER=$(( TOTAL / 1000 + 3 ))
+        while [ "$ITER" -lt "$MAXITER" ]; do
+          ITER=$(( ITER + 1 ))
+          # --max-items bounds the pagination the CLI does BEFORE --query is applied.
+          # Without it each pass lists the entire bucket and keeps the first 1000,
+          # which is quadratic: 2,500 entries took 10 list calls for 3 deletes.
+          # The [:1000] slice stays: it is what keeps the request within S3's
+          # 1000-key limit for DeleteObjects.
+          PAYLOAD=$(aws s3api list-object-versions --bucket "$BUCKET" \
+            --region "$REGION" --profile {{.AWS_PROFILE}} --max-items 1000 \
+            --query '{Objects: [Versions[].{Key: Key, VersionId: VersionId}, DeleteMarkers[].{Key: Key, VersionId: VersionId}][][] | [:1000]}' \
+            --output json)
+          COUNT=$(printf '%s' "$PAYLOAD" | yq -r '.Objects | length // 0')
+          if [ "$COUNT" -eq 0 ]; then DONE=1; break; fi
+          # DeleteObjects returns HTTP 200 with a per-key <Error> list and the CLI
+          # still exits 0, so a bucket with Object Lock or a missing permission
+          # would otherwise loop forever printing "removed N".
+          RESULT=$(printf '%s' "$PAYLOAD" | aws s3api delete-objects --bucket "$BUCKET" \
+            --region "$REGION" --profile {{.AWS_PROFILE}} \
+            --delete file:///dev/stdin --output json)
+          ERRS=$(printf '%s' "$RESULT" | yq -r '.Errors | length // 0')
+          if [ "$ERRS" -gt 0 ]; then
+            printf '✗ delete-objects reported %s error(s). First: %s\n' "$ERRS" \
+              "$(printf '%s' "$RESULT" | yq -r '.Errors[0].Key + ": " + .Errors[0].Code + " " + .Errors[0].Message')" >&2
+            exit 1
+          fi
+          printf '  removed %s object(s)\n' "$COUNT"
+        done
+        # Keyed on DONE, not on the counter: a break taken on the LAST allowed pass
+        # leaves ITER == MAXITER, which would report "still not empty" about a
+        # bucket that is in fact empty.
+        if [ "$DONE" -ne 1 ]; then
+          printf '✗ Still not empty after %s passes. Something is re-creating objects\n' "$MAXITER" >&2
+          printf '  or the deletes are not taking effect; investigate before retrying.\n' >&2
+          exit 1
+        fi
+
+        # Verify rather than assert. The whole point of this task is that the next
+        # DeleteBucket succeeds, and the previous version claimed success without
+        # ever checking.
+        # JMESPath has NO arithmetic `+`. The obvious `length(a) + length(b)` is
+        # rejected by the CLI as a bad expression, which made every run that
+        # deleted anything exit 252 AFTER the objects were gone -- the task could
+        # not report success. Flatten into one list and take its length instead.
+        LEFT=$(aws s3api list-object-versions --bucket "$BUCKET" \
+          --region "$REGION" --profile {{.AWS_PROFILE}} \
+          --query 'length([Versions || `[]`, DeleteMarkers || `[]`][])' --output text)
+        if [ "$LEFT" != "0" ]; then
+          printf '✗ %s still holds %s entries after emptying.\n' "$BUCKET" "$LEFT" >&2
+          exit 1
+        fi
+        printf '✓ %s is empty (verified). The bucket itself still exists; the next ACK\n' "$BUCKET"
+        printf '  DeleteBucket retry removes it, now that it has nothing in it; kro then\n'
+        printf '  deletes its IAMRoleSelector and the S3BucketApp.\n'
 
   destroy:
     desc: Remove agentic platform components (does not destroy the base platform)
