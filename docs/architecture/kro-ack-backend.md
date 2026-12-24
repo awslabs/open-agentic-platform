@@ -38,7 +38,7 @@ before the code is written.
   **and** the cluster carries the flag of the matching #1348 batch
   (`enable_oap_ack_identities`, `enable_oap_ack_agentcore`). The flag is absent by default,
   so every cluster stays on `crossplane` until its batch is validated. A `provider` value
-  that no cluster provider writes stops the render with an error naming the label; it never
+  that no cluster provider writes stops the render with an error naming the value; it never
   falls back to Crossplane silently (section 3.1).
 - An IAM Policy that an `accessFor` attachment consumes always renders on the same backend
   as that attachment: a third value, `global.oamIamBackend`, is the value the companion
@@ -193,9 +193,8 @@ cluster secret's `provider` label and the known list:
 ```
 
 The sentinel is `invalid-provider-<value>`, so the message names the bad label value. The
-companion design aligns its own sentinel on this form (its sections 4.2 and 4.3 name a
-plain `invalid-provider` at 462766007), so every backend value of both repos follows one
-rule; each repo still has its own helper. An empty value never reaches the helper from
+companion design uses the same form (its sections 4.2 and 4.3), so every backend value of
+both repos follows one rule; each repo still has its own helper. An empty value never reaches the helper from
 the registry: absent and empty labels are known values and render `crossplane`. Each
 chart's own `values.yaml` sets
 `global.awsBackend`, `global.agentcoreBackend` and `global.oamIamBackend` to `crossplane`
@@ -323,12 +322,19 @@ Consequences:
 Cross-repo tests (in OAP, against the appmod `gitops/addons/registry/platform.yaml` at the
 pinned appmod commit, mirrored by the appmod render test of its section 4.1):
 
+- **Which appmod expression.** In appmod the KubeVela entry's `awsBackend` and
+  `oamIamBackend` are the same expression on the same flag (companion design, section
+  4.1). The test reads appmod's `oamIamBackend` key when it exists, else the KubeVela
+  entry's `awsBackend` key, names the key it read in its output, and fails when neither is
+  found, so it cannot pass with nothing to compare.
 - **Same label key.** The test extracts the label keys read by OAP's `oamIamBackend` and
-  by appmod's `oamIamBackend` expression and fails unless they are the same single key.
+  by that appmod expression and fails unless they are the same single key.
 - **Same value.** It renders both expressions for every `provider` value of 3.2 (known and
   unknown) with the L5 label absent, `"true"` and `"false"`, and fails on any row where
-  they differ. It runs again on the allowlist-only form once the flag is removed (8.2), with
-  the label absent, so that a flag removed in one repo only is caught.
+  they differ. It runs again on the allowlist-only form once the flag is removed (8.2),
+  with the L5 label absent and with `enable_oam_ack: "false"`: absent must give the same
+  value in both repos, and `"false"` on `kro-ack` must make both renders fail (companion
+  design, section 4.4, stage 3). A flag removed in one repo only is caught by either row.
 
 Mixed-flag test matrix. Render on `provider: kro-ack`, with an application that uses
 `eks-read-access` and `agentcore-memory` through `accessFor` (for example
@@ -366,8 +372,12 @@ sets `enable_crossplane: "false"` (Crossplane is uninstalled), step 2 later sets
 `enable_crossplane_aws: "false"` (the bridge Pod Identity goes). The `crossplane` and
 `crossplane-base` entries select on `enable_crossplane In [true]` alone, and
 `enable_crossplane_aws` only gates the bridge Pod Identity (companion design, section 10).
-So a spoke whose secret sets `enable_crossplane: "false"` has no Crossplane, whatever
-`enable_crossplane_aws` says; both labels `"false"` mark a finished L9 cluster.
+So Crossplane is installed on a cluster only when its secret carries
+`enable_crossplane: "true"`, whatever `enable_crossplane_aws` says. An **absent** label
+means not installed: on the default kro spoke path the fleet-secret chart writes
+`enable_<addon>: "true"` only for addons set to `true` and writes nothing for
+`crossplane: false`, so a spoke under the L9 overlay carries neither label (companion
+design, section 10). Only the fallback path stamps an explicit `"false"`.
 
 On an L9 cluster every OAP object must render on ACK; an upbound object would be applied
 and never reconciled. So:
@@ -375,17 +385,31 @@ and never reconciled. So:
 - For OAP, the L9 entry condition is that `awsBackend`, `oamIamBackend` and
   `agentcoreBackend` are all `ack` on that cluster (or the addon is off), and that the
   Guardrails value chosen in OAP-3 is not Crossplane when guardrails are on.
-- OAP-1 adds `global.crossplaneInstalled` to the registry: `false` as soon as
-  `enable_crossplane` is `"false"`, whatever `enable_crossplane_aws` says; `true` otherwise
-  (label `"true"` or absent, as on `main`). A chart that would render an `*.upbound.io`
-  object while it is `false` fails the render with a message that names the batch flag to
-  set, as for an unknown provider.
+- OAP-1 adds `global.crossplaneInstalled` to the registry, computed with the same test as
+  the appmod selector `enable_crossplane In [true]`: `true` only when `enable_crossplane`
+  is `"true"`, `false` when it is `"false"` or absent, whatever `enable_crossplane_aws`
+  says. A chart that would render an `*.upbound.io` object while it is `false` fails the
+  render with a message that names the batch flag to set, as for an unknown provider.
+  Expression:
+  `crossplaneInstalled: '{{ if eq (index .metadata.labels "enable_crossplane" | default "") "true" }}true{{ else }}false{{ end }}'`.
+- **Render change for clusters without the label.** On `main` OAP ignores the label, so a
+  cluster whose secret lacks `enable_crossplane` gets upbound objects today; with this rule
+  it gets a render failure instead, unless every batch it uses is on `ack`. That is the
+  intended behaviour (nothing reconciles those objects there), and the supported flows that
+  need Crossplane carry the label: the OAP environment overlays set `crossplane: true` for
+  `control-plane` (`gitops/overlays/environments/control-plane/enabled-addons.yaml`),
+  `dev` and `prod` (`gitops/overlays/environments/dev/enabled-addons.yaml`,
+  `gitops/overlays/environments/prod/enabled-addons.yaml`), which the fleet-secret chart
+  turns into `enable_crossplane: "true"`; the appmod fallback path stamps it from the RGD
+  default `"true"`. A cluster outside those flows that runs Crossplane must set the
+  label; the OAP-1 PR body and release notes say so.
 - The L9 test renders every OAP entry with every batch flag set and expects no
-  `*.upbound.io` object in two cases: both labels `"false"` (finished L9), and
+  `*.upbound.io` object in three cases: both labels absent on a kro-ack spoke with the L9
+  overlay (default path), both labels `"false"` (fallback path, finished L9), and
   `enable_crossplane: "false"` with `enable_crossplane_aws: "true"` (between step 1 and
-  step 2). In both cases, with one batch flag unset, it expects a render failure. With
-  `enable_crossplane: "true"` and `enable_crossplane_aws: "false"` it expects the normal
-  render, because that cluster still runs Crossplane.
+  step 2). In each case, with one batch flag unset, it expects a render failure. With
+  `enable_crossplane: "true"` (and `enable_crossplane_aws` absent, `"true"` or `"false"`)
+  it expects the normal render, because that cluster still runs Crossplane.
 
 ## 4. Charts in scope
 
@@ -492,7 +516,7 @@ spec:
 What stays the same for teams: `kind`, `spec.parameters`, and the `id` and `arn` status
 fields, except `AgentCoreBrowser`'s `networkMode`: ACK `BrowserNetworkMode` accepts `PUBLIC`
 and `VPC`, not `SANDBOX`, so the Browser RGD exposes `PUBLIC` (and optionally `VPC`) as in
-#1348 L7. On `main` the Browser XRD accepts `PUBLIC` and `SANDBOX`
+the #1348 L7 batch. On `main` the Browser XRD accepts `PUBLIC` and `SANDBOX`
 (`crossplane-agentcore/templates/10-xrds.yaml`) and the claims pass `global.networkMode`
 (default `PUBLIC`) to both Browser and CodeInterpreter (`20-claims.yaml`), so a cluster that
 sets `SANDBOX` must change it for Browser before switching; ACK `CodeInterpreterNetworkMode`
@@ -538,9 +562,9 @@ is the exception: it follows `oamIamBackend`, the value of its `accessFor` attac
 
 ```cue
 memoryStrategies: [for s in parameter.strategies {
-	if s == "semantic" {semanticMemoryStrategy: {name: s, namespaces: ["/facts/{actorId}/"]}}
-	if s == "userPreference" {userPreferenceMemoryStrategy: {name: s, namespaces: ["/preferences/{actorId}/"]}}
-	if s == "summary" {summaryMemoryStrategy: {name: s, namespaces: ["/summaries/{actorId}/{sessionId}/"]}}
+    if s == "semantic" {semanticMemoryStrategy: {name: s, namespaces: ["/facts/{actorId}/"]}}
+    if s == "userPreference" {userPreferenceMemoryStrategy: {name: s, namespaces: ["/preferences/{actorId}/"]}}
+    if s == "summary" {summaryMemoryStrategy: {name: s, namespaces: ["/summaries/{actorId}/{sessionId}/"]}}
 }]
 ```
 
@@ -680,10 +704,9 @@ back"):
 
 - **Test switch.** A fresh environment with the batch flag set in fleet-config before the
   install.
-- **Default switch.** Once the batch is validated, the `kind-kro-ack` installer writes the
-  key into the fleet-config it creates for new installs; no overlay changes, so existing
-  installs never flip on an upgrade. Criteria per batch, and when the flag goes away:
-  section 8.2.
+- **Default switch.** Once the batch is validated, new `kind-kro-ack` installs get the
+  flag as the companion design, section 4.4 (stage 2) defines it, so existing installs
+  never flip on an upgrade. Criteria per batch, and when the flag goes away: section 8.2.
 - **No in-place switch of a live cluster.** OAP Applications default to `prune: true`
   (`gitops/addons/registry/_defaults.yaml`). Setting the flag on a live cluster would make
   Argo CD delete the upbound Role (hence the IAM role) while ACK creates the same name: a
@@ -746,57 +769,27 @@ object before the flag is set, because of the `prune: true` default above.
 ### 8.2 When ACK becomes the default, and when a flag is removed
 
 Without written criteria the flags would stay forever and kro-ack would never move to ACK
-by default. OAP takes the flag lifecycle of the companion design (its section 4.4) as is,
-for its own batches L2 and L7 and for the Guardrails value of OAP-3. Each flag goes through
-three stages:
+by default. OAP follows the batch flag lifecycle of the companion design, section 4.4
+(aws-samples/appmod-blueprints#1405), for both stage 2 (default on for new `kind-kro-ack`
+installs) and stage 3 (flag removed): where and when the flag is written, the entry
+criteria, the handling of an explicit `"false"` and the release-note text are defined
+there and are not restated here. This applies to OAP's own batches L2 and L7 and to the
+Guardrails value of OAP-3, with OAP's own render matrix (section 10) and least-privilege
+checks (7.1) in place of appmod's, and the agreement of the OAP maintainers for any
+default change.
 
-1. **Opt-in** (when the batch merges): the flag is unset by default, `ack` only where it is
-   set. `false` is the same as unset.
-2. **Default on for new `kind-kro-ack` installs.** The `kind-kro-ack` installer writes the
-   flag `"true"` into the fleet-config it creates. The expression does not change, and no
-   overlay of either repo changes, so an existing install keeps its fleet-config and never
-   flips on an upgrade (no in-place switch, section 8). `"false"` becomes an explicit
-   opt-out.
-3. **Flag removed.** The expression becomes allowlist only, like appmod's `identityBackend`
-   (companion design, section 4.3), and the opt-out goes. The Crossplane branch stays, for
-   `kind-crossplane`. The release notes of the removal release say that a `kind-kro-ack`
-   install created before stage 2 must be reinstalled to take the batch (fresh-install
-   switching).
+What OAP adds:
 
-Criteria to enter stage 2 (companion design, section 4.4, applied per OAP batch):
-
-- the batch's render matrix and mutations (section 10), including the mixed-flag matrix
-  (3.4) and the L9 test (3.5), are merged and green;
-- the live checks of section 10 passed on a fresh `kind-kro-ack` install with the flag and
-  on a `kind-crossplane` install, from the same build, run continuously with the same
-  steps on every supported provider (only the install step differs);
-- rollback and teardown with zero residue passed;
-- the least-privilege checks of section 7.1 pass for the batch;
-- one more full install and workshop run by someone other than the author, with no open
-  issue against the batch;
-- every batch it depends on is already at stage 2;
-- the OAP maintainers agree, as for any default change.
-
-Criteria to enter stage 3: stage 2 shipped in a tagged release, one more release followed
-with no use of the batch's rollback, the release notes carry the reinstall note above, and
-no open issue is against the batch.
-
-This replaces the stage 3 rule of the previous revision of this document ("an explicit
-`false` fails, and no kro-ack install may still be on `crossplane`"). OAP follows the
-appmod text so that the two repos have one rule; the reinstall note is what protects a
-pre-stage-2 install.
-
-**`global.oamIamBackend` has no OAP stage.** It is appmod's L5 value (3.4): it reaches stage
-2 and stage 3 in the same release as appmod's L5 flag, with the same expression, and its
-flag test is removed from the OAP registry in the same release as appmod removes it. The
-cross-repo tests of 3.4 run on each form.
-
-Per batch:
+- **`global.oamIamBackend` has no OAP stage.** It is appmod's L5 value (3.4): it reaches
+  stage 2 and stage 3 in the same release as appmod's L5 flag, and its expression at each
+  stage is a copy of appmod's, including whatever appmod renders for an explicit
+  `"false"` once the flag is removed. The cross-repo tests of 3.4 run on each form.
+- **Per-batch additions**, in the table below.
 
 | Batch | Flag | Stage 2 adds | Flag removal adds |
 |---|---|---|---|
 | L2 identities | `enable_oap_ack_identities` | the chart identities of 4.1 work on ACK live | none |
-| L5 (appmod) OAM IAM contract, OAP Policies | `enable_oam_ack` (appmod key) | appmod's L5 stage 2 (companion design, section 4.4); OAP's `oamIamBackend` moves in the same release | appmod's L5 removal; OAP's `oamIamBackend` drops the flag test in the same release |
+| L5 (appmod) OAM IAM contract, OAP Policies | `enable_oam_ack` (appmod key) | the companion design's L5 row (section 4.4): stage 2 ships in the same release in appmod and OAP | the companion design's L5 row: stage 3 ships in the same release in appmod and OAP; the cross-repo tests of 3.4 fail when one repo reads the L5 flag and the other does not |
 | L7 AgentCore | `enable_oap_ack_agentcore` | the #1348 L0 D5 go and the AgentCore management role of L1b; the Guardrails value of OAP-3 at stage 2 in the same release when guardrails are on | the Browser `SANDBOX` gap (4.2) documented in the release notes of stage 2 |
 | Guardrails Job and AMP rules | chosen in OAP-3 (open question 11) | option B accepted (section 6) | none |
 
@@ -823,9 +816,9 @@ kro-ack with L5 set and L2 absent, the `eks-read-access` render is the ACK rende
    silently.
 4. An IAM Policy and the `accessFor` attachment that references it render on the same
    backend for every combination of the L2, L5 and L7 flags (3.4).
-5. On a cluster whose secret sets `enable_crossplane` to `"false"`, whatever
-   `enable_crossplane_aws` says, no OAP chart renders an `*.upbound.io` object: it renders
-   ACK or fails (3.5).
+5. On a cluster whose secret does not carry `enable_crossplane: "true"` (label `"false"` or
+   absent), whatever `enable_crossplane_aws` says, no OAP chart renders an `*.upbound.io`
+   object: it renders ACK or fails (3.5).
 6. No file on the Crossplane path is moved or renamed; ACK templates are added next to
    it, under a condition, or in the new `ack-agentcore` chart.
 7. No feature is removed from kind-crossplane: XRDs, Compositions, claims, the
@@ -920,5 +913,5 @@ registry file) and converts its S3 pod role.
 13. Whether an ApplicationSet Go template error stops generation for every cluster of the
     ApplicationSet in the Argo CD version in use; the answer only confirms why the unknown
     provider fails in the chart (3.2) rather than in the ApplicationSet.
-14. The number of consecutive green end-to-end runs required for stage 2 (8.2), agreed
-    per batch with the maintainers.
+14. Whether OAP's stage 2 needs a continuous end-to-end run on top of the companion
+    design's section 4.4 criteria (section 10 proposes it once a batch is at stage 2).
