@@ -666,28 +666,34 @@ body and tests where a render can show it:
 1. **What is admitted in application namespaces.** OAP follows the companion design,
    section 8.1, requirements 4 and 5, which hold on every delivery path and whoever
    submits the request:
-   - an admission rule on `core.oam.dev` `Application` objects accepts only the component,
-     trait, policy and workflow step types on the allowed list; the OAP definitions of
-     this document (`eks-read-access`, `agentcore-*`, the observability identity trait)
-     join that list as platform definitions;
-   - an admission rule accepts an `IAMRoleSelector` that targets an application namespace
-     only when it names the application role, and an ACK `iam` `Role` only when it carries
-     the platform permissions boundary and its name and path are under the prefix reserved
-     for application roles, whoever creates them.
+   - requirement 4: an admission rule on `core.oam.dev` `Application` objects accepts only
+     the component, trait, policy and workflow step types on the allowed list; every
+     definition the `oam-agent-components` chart ships, including those of this document,
+     joins that list as a platform definition;
+   - requirement 5: an admission rule on `IAMRoleSelector` and ACK `iam` `Role` objects in
+     application namespaces, keyed on the API groups a selector lists, applied whoever
+     creates them. The role each API group must name is the one item 2 below gives.
 
    RBAC is a second layer, as in the companion's requirements 1 and 2: tenant roles in
    application namespaces grant no write verb on `IAMRoleSelector`, on
-   `iam.services.k8s.aws` kinds or on `eks.services.k8s.aws` `PodIdentityAssociation`. Every
-   selector and ACK `Role` an OAP definition emits satisfies the content rule of
-   requirement 5. A `resourceLabelSelector` separates instances from each other; it is not
-   an authorization boundary, because whoever writes a resource also writes its labels.
+   `iam.services.k8s.aws` kinds or on `eks.services.k8s.aws` `PodIdentityAssociation`. The
+   selectors and ACK `Role`s the OAP definitions emit are written to pass requirement 5,
+   and the OAP-2 and OAP-3 tests check it (below). A `resourceLabelSelector` separates
+   instances from each other; it is not an authorization boundary, because whoever writes
+   a resource also writes its labels.
 2. **Which role a selector may name.** Never the cluster-management `iam` role used for
    platform identities on the hub. The role comes from platform configuration (registry
    value from the cluster secret), never from a parameter an application sets, and it is a
-   dedicated, bounded role: for `iam`, the application role the companion design proposes
-   (`<prefix>-cluster-mgmt-iam-apps`, delivered by its appmod-1 and appmod-1b PRs), which
-   may create and update only managed policies and roles under a name or path prefix
-   reserved for application roles, and may attach only policies under that prefix.
+   dedicated, bounded role per API group, as companion requirement 5 lists them:
+   - `iam` (and `eks`): the application role the companion design proposes
+     (`<prefix>-cluster-mgmt-iam-apps`, delivered by its appmod-1 and appmod-1b PRs),
+     which may create and update only managed policies and roles under a name or path
+     prefix reserved for application roles, and may attach only policies under that
+     prefix;
+   - `bedrockagentcorecontrol`: the AgentCore management role of #1348 L1b (section 7,
+     `<prefix>-cluster-mgmt-bedrockagentcore`, name proposed there). It must be scoped to
+     the Browser, Code Interpreter and Memory resources the instances create, under a
+     name prefix reserved for them (to verify when L1b defines its policy).
 3. **Permissions boundary.** Every IAM role created through such a selector must carry the
    platform's permissions boundary, and the bounded role enforces it with an
    `iam:PermissionsBoundary` condition on role creation and on role policy changes, and
@@ -699,7 +705,10 @@ body and tests where a render can show it:
    only select names within the install's scope, as today.
 
 Tests: a render check that no emitted selector names the cluster-management role, that the
-role comes from a platform value, and that every selector has a `resourceLabelSelector`.
+role comes from a platform value, that each selector names the role of item 2 for every API
+group it lists (`iam` and `bedrockagentcorecontrol` cases), and that every selector has a
+`resourceLabelSelector`. A server-side dry run of the `agentcore-*` examples on `ack` against
+the companion's requirement 5 rule accepts them.
 The application role comes from appmod-1 and appmod-1b and the boundary from #1330
 (companion design, section 8.1); the AgentCore management role stays in #1348 L1b. OAP-2
 and OAP-3 do not start before the roles and the boundary they need exist (section 11).
@@ -796,9 +805,9 @@ What OAP adds:
 
 | Batch | Flag | Stage 2 adds | Flag removal adds |
 |---|---|---|---|
-| L2 identities | `enable_oap_ack_identities` | the chart identities of 4.1 work on ACK live | none |
+| L2 identities | `enable_oap_ack_identities` | the chart identities of 4.1 work on ACK live; the appmod seed change for this flag (companion §4.4) | none |
 | L5 (appmod) OAM IAM contract, OAP Policies | `enable_oam_ack` (appmod key) | the companion design's L5 row (section 4.4): stage 2 ships in the same release in appmod and OAP | the companion design's L5 row: stage 3 ships in the same release in appmod and OAP; the cross-repo tests of 3.4 fail when one repo reads the L5 flag and the other does not |
-| L7 AgentCore | `enable_oap_ack_agentcore` | the #1348 L0 D5 go and the AgentCore management role of L1b; the Guardrails value of OAP-3 at stage 2 in the same release when guardrails are on | the Browser `SANDBOX` gap (4.2) documented in the release notes of stage 2 |
+| L7 AgentCore | `enable_oap_ack_agentcore` | the #1348 L0 D5 go and the AgentCore management role of L1b; the Guardrails value of OAP-3 at stage 2 in the same release when guardrails are on; the appmod seed change for this flag (companion §4.4) | the Browser `SANDBOX` gap (4.2) documented in the release notes of stage 2 |
 | Guardrails Job and AMP rules | chosen in OAP-3 (open question 11) | option B accepted (section 6) | none |
 
 terraform and byoc go through the same stages after they enter the allowlist (3.3).
