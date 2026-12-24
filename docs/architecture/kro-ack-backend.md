@@ -396,11 +396,10 @@ and never reconciled. So:
   cluster whose secret lacks `enable_crossplane` gets upbound objects today; with this rule
   it gets a render failure instead, unless every batch it uses is on `ack`. That is the
   intended behaviour (nothing reconciles those objects there), and the supported flows that
-  need Crossplane carry the label: the OAP environment overlays set `crossplane: true` for
-  `control-plane` (`gitops/overlays/environments/control-plane/enabled-addons.yaml`),
-  `dev` and `prod` (`gitops/overlays/environments/dev/enabled-addons.yaml`,
-  `gitops/overlays/environments/prod/enabled-addons.yaml`), which the fleet-secret chart
-  turns into `enable_crossplane: "true"`; the appmod fallback path stamps it from the RGD
+  need Crossplane carry the label: the environment overlays of both repos, OAP's and
+  appmod-blueprints', set `crossplane: true` for `control-plane`, `dev` and `prod`
+  (`gitops/overlays/environments/{control-plane,dev,prod}/enabled-addons.yaml` in each
+  repo), which the fleet-secret chart turns into `enable_crossplane: "true"`; the appmod fallback path stamps it from the RGD
   default `"true"`. A cluster outside those flows that runs Crossplane must set the
   label; the OAP-1 PR body and release notes say so.
 - The L9 test renders every OAP entry with every batch flag set and expects no
@@ -664,15 +663,23 @@ decides which IAM role the ACK controller uses for the objects it matches, so it
 of the permission model, not plumbing. Requirements, which each of those PRs states in its
 body and tests where a render can show it:
 
-1. **Who may create selectors and ACK IAM objects.** Only the platform creates
-   `IAMRoleSelector` objects and ACK `iam` objects in application namespaces: the KubeVela
-   controller, rendering a reviewed OAP or appmod definition, and Argo CD. Application teams
-   get no RBAC verb on `IAMRoleSelector` and no create, update or patch on
-   `iam.services.k8s.aws` or `eks.services.k8s.aws` kinds in their namespaces. An
-   admission policy (`ValidatingAdmissionPolicy`) rejects those kinds in application
-   namespaces when the request does not come from the KubeVela controller identity, as the
-   companion design requires (its section 8.1; the identity and the namespace label are to
-   verify there). A `resourceLabelSelector` separates instances from each other; it is not
+1. **What is admitted in application namespaces.** OAP follows the companion design,
+   section 8.1, requirements 4 and 5, which hold on every delivery path and whoever
+   submits the request:
+   - an admission rule on `core.oam.dev` `Application` objects accepts only the component,
+     trait, policy and workflow step types on the allowed list; the OAP definitions of
+     this document (`eks-read-access`, `agentcore-*`, the observability identity trait)
+     join that list as platform definitions;
+   - an admission rule accepts an `IAMRoleSelector` that targets an application namespace
+     only when it names the application role, and an ACK `iam` `Role` only when it carries
+     the platform permissions boundary and its name and path are under the prefix reserved
+     for application roles, whoever creates them.
+
+   RBAC is a second layer, as in the companion's requirements 1 and 2: tenant roles in
+   application namespaces grant no write verb on `IAMRoleSelector`, on
+   `iam.services.k8s.aws` kinds or on `eks.services.k8s.aws` `PodIdentityAssociation`. Every
+   selector and ACK `Role` an OAP definition emits satisfies the content rule of
+   requirement 5. A `resourceLabelSelector` separates instances from each other; it is not
    an authorization boundary, because whoever writes a resource also writes its labels.
 2. **Which role a selector may name.** Never the cluster-management `iam` role used for
    platform identities on the hub. The role comes from platform configuration (registry
@@ -776,7 +783,8 @@ criteria, the handling of an explicit `"false"` and the release-note text are de
 there and are not restated here. This applies to OAP's own batches L2 and L7 and to the
 Guardrails value of OAP-3, with OAP's own render matrix (section 10) and least-privilege
 checks (7.1) in place of appmod's, and the agreement of the OAP maintainers for any
-default change.
+default change. The `kind-kro-ack` install writes the OAP flags (L2, L7) at stage 2 too;
+the companion design, section 4.4, names the PR that changes its seed for them.
 
 What OAP adds:
 
