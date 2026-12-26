@@ -49,6 +49,21 @@ Langfuse UI: `https://<ingress_domain>/` (Keycloak SSO)
 
 AMG Grafana: Agent Platform > Bifrost LLM Metrics dashboard
 
+### Compare model costs
+
+Use the Bifrost dashboard to check estimated gateway costs for the same model
+and time range. In Langfuse, a single model call can appear as nested spans
+such as `chat`, `/v1/chat/completions`, and `llm.call`. If each span carries
+its own cost, the trace total can count the same call more than once.
+Check the individual spans before summing them. A retry or another model
+call after a tool invocation can be a separate request.
+
+If the estimates still differ, compare the model behind the alias in
+[Bifrost's configuration](../gitops/addons/configs/bifrost/values.yaml)
+with the [Langfuse pricing seed](../gitops/addons/charts/langfuse/templates/seed-job.yaml).
+The seed sets static rates for `claude-sonnet`. Changing the alias target
+doesn't update those rates. Use the provider's billing data for actual charges.
+
 ---
 
 ## Mode 2: Decentralized — CloudWatch GenAI Console
@@ -242,5 +257,6 @@ curl -s -X POST http://localhost:8083/ \
 | No traces in Langfuse | Agent logs for `StrandsTelemetry` init. Collector logs for export errors. ExternalSecret `langfuse-otel-auth` status. |
 | No traces in CloudWatch | Pod Identity association exists (`kubectl get podidentityassociation -n vela-system`). Agent logs for ADOT init. Transaction Search enabled. |
 | Cost shows $0 in Langfuse | Seed CronJob logs (`kubectl logs -n langfuse -l app=langfuse-seed`). Check 401 auth errors. |
+| Langfuse cost exceeds the Bifrost estimate | [Compare model costs](#compare-model-costs) for duplicate span costs and different model rates. |
 | Agent crashes on startup | Check if image has ADOT packages. Verify port 4318 (not 4317) for centralized. |
 | Metrics not in Grafana | The collector takes the AMP endpoint from the `amp_endpoint_url` cluster-secret annotation, else from the `<resource_prefix>/platform/amp` Secrets Manager secret (`otel-collector-amp` ExternalSecret in `otel`). In the Secrets Manager case the metrics run in a separate `otel-collector-metrics` Deployment, which stays in `CreateContainerConfigError` until that ExternalSecret is synced; traces are not affected. Check the ExternalSecret, then the `otel-collector` or `otel-collector-metrics` logs for AMP errors. |
