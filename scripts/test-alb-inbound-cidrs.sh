@@ -26,8 +26,12 @@
 # with seed-drops. kro-fails makes the listing fail, no-kro-type makes the type absent,
 # eip-fails makes the address read fail.
 # The fleet's declared kro spokes are the Applications of the hub's clusters-kro
-# ApplicationSet: the case folder's file apps lists them ("<spoke>", "<spoke> deleting",
-# or "<spoke> other" for an Application of another ApplicationSet). no-appset makes the
+# ApplicationSet: the case folder's file apps lists them as "<spoke> [state]". No state:
+# compared, its desired state holds the spoke's EksclusterWithVpc (Missing until the
+# instance exists). stale: the leftover of a removed spoke (clusters-kro never deletes an
+# Application), Synced with no instance in its resources. pending: not compared yet (no
+# status). compare-error: a ComparisonError and no resources. deleting: being deleted.
+# other: an Application of another ApplicationSet. no-appset makes the
 # ApplicationSet absent, appset-error gives it an ErrorOccurred condition, apps-fails makes
 # the Application listing fail. Without apps the fleet declares no spoke (hub-only).
 # Fully offline. Never touches the repo's own .platform/.
@@ -147,7 +151,13 @@ case "$*" in
     [ -f apps ] && while read -r NAME STATE; do
       DEL=""; [ "$STATE" = deleting ] && DEL=',"deletionTimestamp":"2026-01-01T00:00:00Z"'
       OWNER=clusters-kro; [ "$STATE" = other ] && OWNER=cluster-addons
-      printf '%s{"metadata":{"name":"clusters-kro-%s","namespace":"argocd"%s,"ownerReferences":[{"apiVersion":"argoproj.io/v1alpha1","kind":"ApplicationSet","name":"%s"}]}}' "$SEP" "$NAME" "$DEL" "$OWNER"; SEP=,
+      case "$STATE" in
+        stale) ST=',"status":{"sync":{"status":"Synced"},"resources":[]}' ;;
+        pending) ST='' ;;
+        compare-error) ST=',"status":{"sync":{"status":"Unknown"},"conditions":[{"type":"ComparisonError","message":"rpc error"}]}' ;;
+        *) ST=$(printf ',"status":{"sync":{"status":"OutOfSync"},"resources":[{"group":"kro.run","kind":"EksclusterWithVpc","namespace":"%s","name":"%s","status":"OutOfSync","health":{"status":"Missing"}}]}' "$NAME" "$NAME") ;;
+      esac
+      printf '%s{"metadata":{"name":"clusters-kro-%s","namespace":"argocd"%s,"ownerReferences":[{"apiVersion":"argoproj.io/v1alpha1","kind":"ApplicationSet","name":"%s"}]}%s}' "$SEP" "$NAME" "$DEL" "$OWNER" "$ST"; SEP=,
     done < apps
     printf ']}\n' ;;
   *elasticipaddresses*)
@@ -405,8 +415,8 @@ D="$(mkcase kind-crossplane main "$HUB")"; touch "$D/no-appset" "$D/no-kro-type"
 seed_case 18e "hub without clusters-kro or the kro type: succeeds on the first check" "$D" 0 1 \
   "✓ No kro spoke declared or on the hub"
 D="$(mkcase kind-kro-ack main "$HUB")"; touch "$D/appset-error"
-seed_case 18f "a clusters-kro generation error is not 'none declared'" "$D" fail 1 \
-  "could not read the declared kro spokes"
+seed_case 18f "a clusters-kro generation error is not 'none declared', and is named" "$D" fail 1 \
+  "ApplicationSet clusters-kro reports ErrorOccurred: repository not accessible"
 D="$(mkcase kind-kro-ack main "$HUB")"; touch "$D/apps-fails"
 seed_case 18g "a failed Application listing is not 'none declared'" "$D" fail 1 \
   "could not read the declared kro spokes"
@@ -414,6 +424,28 @@ D="$(with_spoke "$(mkcase kind-kro-ack main "$HUB")" spoke-a 203.0.113.9 1)"
 printf 'spoke-a\nhub\nspoke-old deleting\nspoke-x other\n' > "$D/apps"
 seed_case 18h "the hub's own name, a deleting and a foreign Application are not waited for" "$D" 0 1 \
   "every kro spoke: spoke-a"
+# Pre-review C1 (R1/R2): clusters-kro never deletes an Application, so a removed spoke
+# leaves one behind that renders no instance. It must not be waited for.
+D="$(with_spoke "$(mkcase kind-kro-ack main "$HUB")" spoke-a 203.0.113.9 1)"
+printf 'spoke-a\nspoke-gone stale\n' > "$D/apps"
+seed_case 18j "R1: the leftover Application of a removed spoke is not waited for" "$D" 0 1 \
+  "every kro spoke: spoke-a"
+D="$(mkcase kind-kro-ack main "$HUB")"; echo 'spoke-gone stale' > "$D/apps"
+seed_case 18k "R2: hub-only after removing the last spoke (leftover Application) succeeds" "$D" 0 1 \
+  "✓ No kro spoke declared or on the hub"
+if [ "$(cat "$D/checks")" = 1 ]; then pass 18k2 "R2: one check"; else fail 18k2 "R2: one check" "checks=$(cat "$D/checks")" "$D/out.log"; fi
+# An Application not compared yet, or that Argo CD cannot compare, is still a declaration.
+D="$(mkcase kind-kro-ack main "$HUB")"; echo 'oap-dev pending' > "$D/apps"
+echo 'oap-dev from2' > "$D/kro"; echo '203.0.113.9 2' > "$D/eip-oap-dev"
+seed_case 18l "an Application not compared yet is waited for" "$D" 0 1 "every kro spoke: oap-dev"
+D="$(mkcase kind-kro-ack main "$HUB")"; echo 'oap-dev compare-error' > "$D/apps"
+seed_case 18m "an Application with a ComparisonError is waited for, then named" "$D" fail 1 \
+  "still lacks: oap-dev(not-on-hub-yet)"
+# Exact names: a declared oap is not taken as present when only oap-dev is on the hub.
+D="$(with_spoke "$(mkcase kind-kro-ack main "$HUB")" oap-dev 203.0.113.9 1)"
+printf 'oap\noap-dev\n' > "$D/apps"
+seed_case 18i "spoke names that prefix each other are matched exactly" "$D" fail 1 \
+  "still lacks: oap(not-on-hub-yet)"
 D="$(mkcase kind-kro-ack main "albInboundCidrs: \"203.0.113.0/24'; echo INJECTED; '\"")"
 seed_run "$D" >/dev/null
 if grep -qx 'INJECTED' "$D/out.log"; then

@@ -368,7 +368,7 @@ tasks:
         # Same context as agentic:ensure-kubeconfig, so a standalone re-run works too.
         aws eks update-kubeconfig --name "{{.HUB_CLUSTER_NAME}}" --region "{{.AWS_REGION}}" --profile "{{.AWS_PROFILE}}" --alias "$CTX" >/dev/null \
           || printf '⚠ Could not refresh the kubeconfig of hub %s; using the current one.\n' "$CTX"
-        OUT=$(mktemp); ERR=$(mktemp); trap 'rm -f "$OUT" "$ERR"' EXIT
+        OUT=$(mktemp); ERR=$(mktemp); DERR=$(mktemp); trap 'rm -f "$OUT" "$ERR" "$DERR"' EXIT
         # The expected kro spokes, one per line. Returns 1 on a read error, so a failed read
         # is never taken for "no spoke". A hub without the type has no kro spoke. A pivoted
         # hub's own instance (fleetMember control-plane) is not a spoke: the platform seed
@@ -382,24 +382,42 @@ tasks:
           fi
           printf '%s' "$json" | yq -p json -r '.items[] | select(.metadata.deletionTimestamp == null) | select((.spec.fleetMember // "") != "control-plane") | .metadata.namespace' | sort -u
         }
-        # The kro spokes the fleet declares, one per line: the Applications that the hub's
+        # The kro spokes the fleet declares, one per line, from the Applications the hub's
         # clusters-kro ApplicationSet generated (one per trigger JSON it selected in the fleet
-        # repo, named clusters-kro-<spoke>), less those being deleted and less the hub's own
-        # name (kro-clusters refuses to render it). Read from Argo CD, which already holds the
-        # fleet repo's credentials and applies its selection. Returns 1 on a read error and
-        # when the ApplicationSet reports a generation error, so neither is taken for "none
-        # declared". No clusters-kro ApplicationSet on the hub: no declared kro spoke.
+        # repo, named clusters-kro-<spoke>). Read from Argo CD, which already holds the fleet
+        # repo's credentials and applies its selection. clusters-kro is create-update: it
+        # never deletes an Application, so the Application of a removed spoke stays. An
+        # Application therefore counts only while its own desired state holds the spoke's
+        # EksclusterWithVpc (in .status.resources, Missing for a spoke not created yet), or
+        # while Argo CD has not compared it yet (no sync status) or cannot (ComparisonError).
+        # A leftover whose JSON or values entry is gone renders no instance and is ignored.
+        # Also left out: Applications being deleted, other ApplicationSets' Applications, and
+        # the hub's own name (kro-clusters refuses to render it). Returns 1, with the reason
+        # in $DERR, on a read error and when the ApplicationSet reports a generation error,
+        # so neither is taken for "none declared". No clusters-kro on the hub: none declared.
         declared_spokes() {
-          local json
+          local json msg
           if ! json=$(kubectl --context "$CTX" -n argocd get applicationsets.argoproj.io clusters-kro -o json 2>"$ERR"); then
             grep -q -e 'NotFound' -e "doesn't have a resource type" "$ERR" && return 0
+            printf 'could not read the declared kro spokes (ApplicationSet clusters-kro)' > "$DERR"
             return 1
           fi
-          if printf '%s' "$json" | yq -p json -e '.status.conditions[]? | select(.type == "ErrorOccurred" and .status == "True")' >/dev/null 2>&1; then
+          if msg=$(printf '%s' "$json" | yq -p json -e '[.status.conditions[]? | select(.type == "ErrorOccurred" and .status == "True") | .message // "no message"] | .[0]' 2>/dev/null); then
+            printf 'ApplicationSet clusters-kro reports ErrorOccurred: %s' "$msg" | tr '\n' ' ' > "$DERR"
             return 1
           fi
-          json=$(kubectl --context "$CTX" -n argocd get applications.argoproj.io -o json 2>"$ERR") || return 1
-          printf '%s' "$json" | yq -p json -r '.items[] | select(.metadata.deletionTimestamp == null) | select(.metadata.ownerReferences // [] | any_c(.kind == "ApplicationSet" and .name == "clusters-kro")) | .metadata.name | sub("^clusters-kro-"; "")' \
+          if ! json=$(kubectl --context "$CTX" -n argocd get applications.argoproj.io -o json 2>"$ERR"); then
+            printf 'could not read the declared kro spokes (Applications of clusters-kro)' > "$DERR"
+            return 1
+          fi
+          printf '%s' "$json" | yq -p json -r '.items[]
+            | select(.metadata.deletionTimestamp == null)
+            | select(.metadata.ownerReferences // [] | any_c(.kind == "ApplicationSet" and .name == "clusters-kro"))
+            | select((.status.sync.status // "") == ""
+                or (.status.conditions // [] | any_c(.type == "ComparisonError"))
+                or (.metadata.name as $n | .status.resources // []
+                    | any_c(.kind == "EksclusterWithVpc" and ("clusters-kro-" + (.namespace // "")) == $n)))
+            | .metadata.name | sub("^clusters-kro-"; "")' \
             | { grep -vxF "{{.HUB_CLUSTER_NAME}}" || true; } | sort -u
         }
         # The public NAT addresses (a.b.c.d/32) of one kro spoke. Returns 1 on a read error.
@@ -421,7 +439,7 @@ tasks:
                 printf '%s\n' "$SPOKES" | grep -qxF "$D" || MISSING="$MISSING $D(not-on-hub-yet)"
               done
             else
-              MISSING=" (could not read the declared kro spokes, ApplicationSet clusters-kro, on hub $CTX)"
+              MISSING=" ($(cat "$DERR"), on hub $CTX)"
             fi
             for S in $SPOKES; do
               if IPS=$(spoke_nats "$S"); then
