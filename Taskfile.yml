@@ -160,6 +160,14 @@ tasks:
         set -e
         if [ -d "{{.PLATFORM_DIR}}/.git" ]; then
           cd {{.PLATFORM_DIR}}
+          # Fetch from the configured repo, not from whatever this checkout was
+          # cloned from: platform.repo / repo.url may have changed while the ref
+          # name stayed the same (two repos that both have `main`).
+          if [ "$(git remote get-url origin 2>/dev/null)" != '{{.PLATFORM_REPO}}' ]; then
+            git remote set-url origin '{{.PLATFORM_REPO}}' 2>/dev/null ||
+              git remote add origin '{{.PLATFORM_REPO}}'
+            printf '! platform repo changed: origin is now %s\n' '{{.PLATFORM_REPO}}'
+          fi
           heads=$(git ls-remote origin "refs/heads/{{.PLATFORM_REF}}")
           if printf '%s\n' "$heads" | cut -f2 | grep -qxF "refs/heads/{{.PLATFORM_REF}}"; then
             src="refs/heads/{{.PLATFORM_REF}}"
@@ -288,14 +296,17 @@ tasks:
     # (oap.platformRef, written by platform:clone) equals PLATFORM_REF is left as
     # it is; run platform:clone or platform:upgrade to move it to a newer commit
     # of the same branch. A different ref name (for example after a refusal, once
-    # the config names a ref that has the RGD) or no recorded ref (a checkout made
-    # before this task existed) runs platform:clone, which moves the checkout.
+    # the config names a ref that has the RGD), a different repo (the checkout's
+    # origin URL is not PLATFORM_REPO, even if the ref name is the same), or no
+    # recorded ref (a checkout made before this task existed) runs platform:clone,
+    # which points origin at PLATFORM_REPO and moves the checkout.
     # With SKIP_PLATFORM_REVISION_CHECK=true nothing is cloned, as before the
     # check existed.
     status:
       - >-
         [ "{{.SKIP_PLATFORM_REVISION_CHECK | default "false"}}" = "true" ] ||
         { test -d "{{.PLATFORM_DIR}}/.git" &&
+        [ "$(git -C "{{.PLATFORM_DIR}}" remote get-url origin)" = '{{.PLATFORM_REPO}}' ] &&
         [ "$(git -C "{{.PLATFORM_DIR}}" config --get oap.platformRef)" = '{{.PLATFORM_REF}}' ]; }
     cmds:
       - task: platform:clone

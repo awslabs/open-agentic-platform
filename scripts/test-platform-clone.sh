@@ -41,6 +41,13 @@
 #   12 appmod-style config: agentic:install refused on v0.1.0 (it clones that
 #      ref), then repo.revision set to main as the refusal says, and rerun:
 #      the checkout moves to main and the check passes
+#   13 two platform repos that both have a `main` branch, only the second with
+#      the RGD: agentic:install refused on the first, then repo.url switched to
+#      the second with the same ref, and rerun: the checkout is fetched from the
+#      second repo (origin URL and HEAD) and the check passes
+#   13u the same folder, repo.url switched back to the first repo:
+#      agentic:upgrade fetches from it again and is refused, before any aws or
+#      kubectl call
 #
 # usage: scripts/test-platform-clone.sh
 # Requires: task, yq, git.
@@ -392,6 +399,58 @@ else
     fail 12 "$name" "did not reach agentic:ensure-kubeconfig" "$L"
   else
     pass 12 "$name"
+  fi
+fi
+
+# ------------------------------------------------------------ 13: repo changed, same ref name
+# A second platform repo whose `main` has no RGD, while UPSTREAM's `main` has
+# it. Only the repo URL changes in the config, so a checkout matched on the ref
+# name alone would be reused and checked again.
+OTHER_SRC="$WORK/other-src"; OTHER="$WORK/other.git"
+git init --quiet --bare "$OTHER"
+git init --quiet -b main "$OTHER_SRC"
+cp "$SRC/Taskfile.yml" "$OTHER_SRC/Taskfile.yml"
+echo other > "$OTHER_SRC/marker.txt"
+git -C "$OTHER_SRC" add -A && git -C "$OTHER_SRC" commit --quiet -m other
+git -C "$OTHER_SRC" push --quiet "$OTHER" refs/heads/main
+set_repo() { # set_repo <dir> <bare repo>: appmod-style repo.url
+  yq -i ".repo.url = \"file://$2\"" "$1/config.local.yaml"
+}
+D13="$(appmod_consumer repo-switch main)"
+set_repo "$D13" "$OTHER"
+L="$WORK/13.log"
+name="repo.url switched, same ref name, agentic:install rerun"
+run_stubbed "$D13" "$L" agentic:install; rc=$?
+if [ "$rc" -eq 0 ] || ! grep -q "repo.revision main has no $RGD" "$L"; then
+  fail 13 "$name" "first run (repo without the RGD) was not refused (exit $rc)" "$L"
+else
+  set_repo "$D13" "$UPSTREAM"
+  run_stubbed "$D13" "$L" agentic:install
+  origin="$(git -C "$D13/.platform" remote get-url origin 2>/dev/null)"
+  if grep -q 'has no ' "$L"; then
+    fail 13 "$name" "rerun refused (checkout still at $(head_of "$D13"), origin $origin)" "$L"
+  elif [ "$origin" != "file://$UPSTREAM" ]; then
+    fail 13 "$name" "origin is $origin, expected file://$UPSTREAM" "$L"
+  elif [ "$(head_of "$D13")" != "$(git -C "$UPSTREAM" rev-parse refs/heads/main)" ]; then
+    fail 13 "$name" "checkout not moved to the new repo's main (HEAD=$(head_of "$D13"))" "$L"
+  elif ! grep -q '^aws eks update-kubeconfig' "$CALLS"; then
+    fail 13 "$name" "did not reach agentic:ensure-kubeconfig" "$L"
+  else
+    pass 13 "$name"
+  fi
+  # 13u: back to the repo without the RGD, through agentic:upgrade.
+  L="$WORK/13u.log"
+  name="repo.url switched back, agentic:upgrade refused"
+  set_repo "$D13" "$OTHER"
+  run_stubbed "$D13" "$L" agentic:upgrade; rc=$?
+  if [ "$rc" -eq 0 ] || ! grep -q "repo.revision main has no $RGD" "$L"; then
+    fail 13u "$name" "not refused (exit $rc, HEAD=$(head_of "$D13"))" "$L"
+  elif [ "$(head_of "$D13")" != "$(git -C "$OTHER" rev-parse refs/heads/main)" ]; then
+    fail 13u "$name" "checkout not moved back (HEAD=$(head_of "$D13"))" "$L"
+  elif [ -s "$CALLS" ]; then
+    fail 13u "$name" "called $(head -1 "$CALLS") before refusing" "$L"
+  else
+    pass 13u "$name"
   fi
 fi
 
