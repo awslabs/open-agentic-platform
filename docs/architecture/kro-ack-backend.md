@@ -379,7 +379,7 @@ instead of expecting them to pass; the stages are the companion design's (sectio
 
 | Stage | Where | Commits tested | Producers asserted |
 |---|---|---|---|
-| 1 | appmod-1 | appmod head, OAP pinned before OAP-2 | appmod `component-iam-policy` and the workshop `aiops-agent` `eks-read-access` |
+| 1 | appmod-1 | appmod head, OAP pinned at OAP-1 or later and before OAP-2 (OAP-1 adds `global.oamIamBackend`) | appmod `component-iam-policy` and the workshop `aiops-agent` `eks-read-access` |
 | 2 | OAP-2 | OAP head, appmod pinned at a commit with appmod-1 | stage 1, plus the OAP `eks-read-access` component |
 | 3 | OAP-3 | OAP head, appmod pinned as in stage 2 | stage 2, plus the `agentcore-browser`, `agentcore-code-interpreter` and `agentcore-memory` Policies |
 | 4 | gate, both repos | a pinned appmod/OAP pair holding all of the above | every producer, on the shipped Applications above |
@@ -388,7 +388,9 @@ So OAP-2 does not need the AgentCore Policies of OAP-3: it asserts `eks-read-acc
 the eight rows and records the `agentcore-memory` attachment of the example as stage 3.
 The L5 flag is not enabled before stage 4 passes: until then it is set only on test
 installs, and no overlay, seed or documentation of either repo sets it (companion design,
-section 4.1). The pinned pair is recorded in the OAP-3 PR body and in the L5 row of 8.2.
+section 4.1). The pinned pair (an appmod and an OAP commit) is recorded in the OAP-3 PR
+body and in the body of the appmod PR that moves L5 to stage 2 (companion design, section
+4.1), and checked by the L5 row of 8.2.
 
 ### 3.5 Clusters without Crossplane (#1348 L9)
 
@@ -531,10 +533,12 @@ spec:
     status:
       id: ${memory.status.id}
       arn: ${memory.status.ackResourceMetadata.arn}
-      # The upbound Memory's path, for the agentcore-memory component (below). Empty
-      # until the Memory is ACTIVE; OAP-3 adds the strategy check (below).
+      # For the agentcore-memory component (below): the upbound Memory's id path, set
+      # from ACK status.id as soon as ACK writes it and kept through every later status
+      # (UPDATING included); readiness is a separate field, not an empty id.
       atProvider:
-        id: '${memory.status.status == "ACTIVE" ? memory.status.id : ""}'
+        id: '${memory.status.?id.orValue("")}'
+      ready: '${memory.status.?status.orValue("") in ["ACTIVE", "UPDATING"]}'
   resources:
     - id: memory
       template:
@@ -619,13 +623,29 @@ unset. The rule is therefore:
   `atProvider.browserId` (Browser), `atProvider.codeInterpreterId` (CodeInterpreter).
   kro accepts nested status objects built from CEL (measured in the kro documentation,
   "Structured Status Fields"; to verify on the managed kro version, open question 15).
-- Each path stays `""` until the resource is usable, so the unchanged health policies
-  (`atProvider.<id> != ""`) keep their meaning: for Memory, until `status.status` is
-  `ACTIVE` and every requested strategy is listed in `status.strategies[]` with a
-  `strategyID` and status `ACTIVE`. On `ack` the component emits no `MemoryStrategy`
-  output, so the `_pending` list of the health policy is empty and the RGD status alone
-  carries the strategy check. The status strings are to verify against the AgentCore
-  `Memory` and memory strategy status enums.
+- **The id is not a readiness signal.** Each `atProvider` path is filled from ACK
+  `status.id` with the optional form (`status.?id.orValue("")`) and is never cleared
+  after ACK writes it, as the upbound `atProvider.id` stays set once the Memory exists.
+  Gating the id on a status would empty the `valueFrom` of the unchanged Applications,
+  and so the agent's `memoryId`, during every `UPDATING` of the Memory and whenever a
+  strategy is added (`CREATING`). The AgentCore Control API lists `CREATING`, `ACTIVE`,
+  `FAILED`, `DELETING` and `UPDATING` for a Memory, `CREATING`, `ACTIVE`, `DELETING` and
+  `FAILED` for a memory strategy, and `CREATING`, `CREATE_FAILED`, `READY`, `DELETING`,
+  `DELETE_FAILED` and `DELETED` for a Browser and a CodeInterpreter (measured in the API
+  reference, `Memory`, `MemoryStrategy`, `GetBrowser`, `GetCodeInterpreter`).
+- **Readiness is a separate RGD status field**, `ready`:
+  - Memory: `status.status` in `ACTIVE` or `UPDATING` (an update keeps a usable memory,
+    as on `crossplane`, where the component stays Healthy while the Memory updates), and
+    every strategy name the component requested is in `status.strategies[]` with a
+    `strategyID` and status `ACTIVE`, written for example
+    `schema.spec.parameters.strategies.all(n, memory.status.?strategies.orValue([]).exists(x, x.name == n && x.status == "ACTIVE" && x.?strategyID.orValue("") != ""))`.
+    A strategy in `CREATING` makes the component unhealthy without touching the id, as
+    a pending `MemoryStrategy` does on `crossplane` through `_pending`.
+  - Browser and CodeInterpreter: `status.status == "READY"`.
+- **Health policies are rendered per backend**, like `eks-read-access` below: on `ack`,
+  `isHealth` is `atProvider.<id> != "" && status.ready`; on `crossplane` it is today's
+  text, byte for byte (the Memory one keeps its `_pending` MemoryStrategy check). The
+  `customStatus` keeps reading `atProvider.<id>` on both.
 - `eks-read-access` emits an ACK `Policy` directly (no RGD: its output is read only by
   its own health policy). The definition is rendered by Helm, as the
   `{{ .Values.global.clusterName }}` it already embeds shows, so its health policy reads
@@ -642,11 +662,20 @@ unset. The rule is therefore:
 Tests (OAP-3): the unchanged `example-agent-agentcore-memory.yaml` and the unchanged appmod
 workshop `aiops-agent` Application, at the pinned appmod commit, render on both backends,
 and on `ack` their `valueFrom` path exists in the schema of the RGD the output instance
-belongs to (RGD dry run against the managed kro); live, on `ack`, the agent receives a
-non-empty memory id and the component is Healthy only after its strategies are `ACTIVE`;
-mutations: an RGD without the `atProvider` status, a component whose `ack` output is the
-ACK `Memory` itself, and an `eks-read-access` health policy that reads `atProvider.arn` on
-`ack`, each fail.
+belongs to (RGD dry run against the managed kro); an RGD status evaluation test feeds
+fixed ACK `Memory` objects to the status expressions and checks `atProvider.id` and
+`ready`: no `status` yet gives `""` and `false` without a CEL error; `CREATING` with an id
+gives the id and `false`; `ACTIVE` with every strategy `ACTIVE` gives the id and `true`;
+`UPDATING` gives the same id and `true`; `ACTIVE` with one requested strategy `CREATING`
+(or missing from `status.strategies[]`) gives the same id and `false`; a Browser in
+`CREATING` then `READY` gives the id in both and `ready` `false` then `true`. Live, on
+`ack`, the agent receives a non-empty memory id, the component is Healthy only after its
+strategies are `ACTIVE`, and adding a strategy to a running Memory keeps the agent's
+`memoryId` unchanged while the component is unhealthy. Mutations: an RGD without the
+`atProvider` status, an id gated on `status.status == "ACTIVE"` (fails the `UPDATING`
+and strategy-`CREATING` cases), `ready` without the strategy check, a component whose
+`ack` output is the ACK `Memory` itself, and an `eks-read-access` health policy that reads
+`atProvider.arn` on `ack`, each fail.
 
 `agentcore-memory` turns its separate `MemoryStrategy` objects into the
 `spec.memoryStrategies[]` list of the ACK `Memory`, which the RGD instance renders from
@@ -783,8 +812,11 @@ body and tests where a render can show it:
      (`<prefix>-cluster-mgmt-iam-apps`, delivered by its appmod-1 and appmod-1b PRs),
      which may create and update only roles under the name or path prefix reserved for
      application roles, and managed policies only at the reserved policy ARNs (a policy
-     path kept for application policies), and may attach only those policies
-     (`iam:PolicyARN`); the companion's requirement 6 gives the actions;
+     path kept for application policies), and may attach only those policies and the
+     named list of AWS managed policies the platform's RGDs attach (`iam:PolicyARN`,
+     never `arn:aws:iam::aws:policy/*`); the OAP definitions attach no AWS managed policy
+     (measured: no `arn:aws:iam::aws:policy` in `platform/oam/definitions`), and the
+     companion's requirement 6 gives the actions and the list;
    - `bedrockagentcorecontrol`: the AgentCore management role of #1348 L1b (section 7,
      `<prefix>-cluster-mgmt-bedrockagentcore`, name proposed there). It must be scoped to
      the Browser, Code Interpreter and Memory resources the instances create, under a
@@ -797,9 +829,12 @@ body and tests where a render can show it:
    `aws:ResourceTag` and `aws:TagKeys` keys and `CreatePolicyVersion` only
    `aws:ResourceTag`. They are scoped by resource to the reserved policy ARNs instead, and
    every ACK `Policy` the OAP definitions emit sets `spec.path` to the reserved path (its
-   name keeps the shared rule, `scripts/check-iam-names.sh`). A reserved-path policy can
-   only be attached to a bounded role, so the boundary still caps what it grants. The
-   boundary itself is defined on the appmod side, in the open issue
+   name keeps the shared rule, `scripts/check-iam-names.sh`). Through the roles that
+   application namespaces can reach (the apps role and the pipeline role), a
+   reserved-path policy can only be attached to a bounded role, so the boundary still caps
+   what it grants; platform roles outside their reach (the hub cluster-management `iam`
+   role, the capability role) are not bound by this. The boundary itself is defined on the
+   appmod side, in the open issue
    aws-samples/appmod-blueprints#1330; OAP only consumes its ARN from
    platform configuration.
 4. **Policy content.** The Policy documents OAP emits are fixed by the definitions (their
@@ -1037,6 +1072,7 @@ registry file) and converts its S3 pod role.
 14. Whether OAP's stage 2 needs a continuous end-to-end run on top of the companion
     design's section 4.4 criteria (section 10 proposes it once a batch is at stage 2).
 15. Managed kro and the AgentCore RGDs used as component outputs (4.2): whether the managed
-    kro version accepts the nested `status.atProvider` object and the conditional CEL that
-    fills it, and whether the strategy mapping can live in the RGD template or must be
+    kro version accepts the nested `status.atProvider` object, the optional-field CEL
+    (`?id.orValue`) and the `all`/`exists` strategy check that fill it, and whether the
+    strategy mapping can live in the RGD template or must be
     passed as an already built list. The OAP-3 RGD dry run answers both.
