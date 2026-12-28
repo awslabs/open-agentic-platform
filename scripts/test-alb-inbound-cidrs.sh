@@ -25,6 +25,11 @@
 # except a control-plane instance's (<none> when there is none), less the first one
 # with seed-drops. kro-fails makes the listing fail, no-kro-type makes the type absent,
 # eip-fails makes the address read fail.
+# The fleet's declared kro spokes are the Applications of the hub's clusters-kro
+# ApplicationSet: the case folder's file apps lists them ("<spoke>", "<spoke> deleting",
+# or "<spoke> other" for an Application of another ApplicationSet). no-appset makes the
+# ApplicationSet absent, appset-error gives it an ErrorOccurred condition, apps-fails makes
+# the Application listing fail. Without apps the fleet declares no spoke (hub-only).
 # Fully offline. Never touches the repo's own .platform/.
 #
 # usage: scripts/test-alb-inbound-cidrs.sh
@@ -127,6 +132,23 @@ case "$*" in
       FM=spoke; [ "$STATE" = control-plane ] && FM=control-plane
       printf '%s{"metadata":{"name":"%s","namespace":"%s"%s},"spec":{"fleetMember":"%s"}}' "$SEP" "$NS" "$NS" "$DEL" "$FM"; SEP=,
     done < kro
+    printf ']}\n' ;;
+  *applicationsets*)
+    [ ! -f no-appset ] || { echo 'Error from server (NotFound): applicationsets.argoproj.io "clusters-kro" not found' >&2; exit 1; }
+    if [ -f appset-error ]; then
+      echo '{"metadata":{"name":"clusters-kro"},"status":{"conditions":[{"type":"ErrorOccurred","status":"True","message":"repository not accessible"}]}}'
+    else
+      echo '{"metadata":{"name":"clusters-kro"},"status":{"conditions":[{"type":"ErrorOccurred","status":"False"}]}}'
+    fi ;;
+  *applications.argoproj.io*)
+    [ ! -f apps-fails ] || { echo 'error: the server is unavailable' >&2; exit 1; }
+    printf '{"items":['
+    SEP=""
+    [ -f apps ] && while read -r NAME STATE; do
+      DEL=""; [ "$STATE" = deleting ] && DEL=',"deletionTimestamp":"2026-01-01T00:00:00Z"'
+      OWNER=clusters-kro; [ "$STATE" = other ] && OWNER=cluster-addons
+      printf '%s{"metadata":{"name":"clusters-kro-%s","namespace":"argocd"%s,"ownerReferences":[{"apiVersion":"argoproj.io/v1alpha1","kind":"ApplicationSet","name":"%s"}]}}' "$SEP" "$NAME" "$DEL" "$OWNER"; SEP=,
+    done < apps
     printf ']}\n' ;;
   *elasticipaddresses*)
     NS=$(echo "$*" | sed -n 's/.* -n \([^ ]*\).*/\1/p')
@@ -291,7 +313,7 @@ HUB='albInboundCidrs: "203.0.113.0/24"'
 with_spoke() { echo "$2" >> "$1/kro"; echo "$3 $4" > "$1/eip-$2"; echo "$1"; }
 
 seed_case 14 "kind-kro-ack, no kro spoke on the hub: seed runs once, succeeds" \
-  "$(mkcase kind-kro-ack main "$HUB")" 0 1 "✓ No kro spoke on the hub"
+  "$(mkcase kind-kro-ack main "$HUB")" 0 1 "✓ No kro spoke declared or on the hub"
 seed_case 14b "kind-kro-ack, kro spoke with its NAT: seed runs once, succeeds" \
   "$(with_spoke "$(mkcase kind-kro-ack main "$HUB")" spoke-a 203.0.113.9 1)" 0 1 \
   "✓ The hub ALB allowlist holds the NAT egress IPs of every kro spoke: spoke-a"
@@ -345,15 +367,53 @@ fi
 D="$(mkcase kind-kro-ack main "$HUB")"; touch "$D/kro-fails"
 seed_case 17h "a failed listing of the kro spokes is not 'no spoke'" "$D" fail 1 "could not list the kro spokes"
 D="$(mkcase kind-crossplane main "$HUB")"; touch "$D/no-kro-type"
-seed_case 17i "a hub without the kro type (kind-crossplane hub-only) succeeds" "$D" 0 1 "✓ No kro spoke on the hub"
+seed_case 17i "a hub without the kro type (kind-crossplane hub-only) succeeds" "$D" 0 1 "✓ No kro spoke declared or on the hub"
 D="$(mkcase kind-kro-ack main "$HUB")"; echo 'spoke-old deleting' > "$D/kro"
-seed_case 17j "a kro spoke being deleted is not waited for" "$D" 0 1 "✓ No kro spoke on the hub"
+seed_case 17j "a kro spoke being deleted is not waited for" "$D" 0 1 "✓ No kro spoke declared or on the hub"
 seed_case 17k "a non-numeric FLEET_NAT_ATTEMPTS is refused" \
   "$(mkcase kind-kro-ack main "$HUB")" fail 0 "FLEET_NAT_ATTEMPTS must be a whole number" FLEET_NAT_ATTEMPTS=abc
 D="$(with_spoke "$(mkcase kind-kro-ack main "$HUB")" spoke-a 203.0.113.9 1)"; touch "$D/eip-fails"
 seed_case 17l "a failed read of a spoke's NAT is not success" "$D" fail 1 "spoke-a(read-failed)"
 D="$(mkcase kind-kro-ack main "$HUB")"; echo spoke-a > "$D/kro"; echo '203.0.113.9 1 deleting' > "$D/eip-spoke-a"
 seed_case 17m "a NAT address being released does not count" "$D" fail 1 "still lacks: spoke-a"
+# The second review case: the fleet declares oap-dev, whose kro instance is on the hub only
+# from check 2. The first check must not end with "No kro spoke".
+D="$(mkcase kind-kro-ack main "$HUB")"; echo oap-dev > "$D/apps"
+echo 'oap-dev from2' > "$D/kro"; echo '203.0.113.9 2' > "$D/eip-oap-dev"
+seed_case 18a "a declared spoke on the hub only from check 2 is waited for, then its NAT" "$D" 0 1 \
+  "✓ The hub ALB allowlist holds the NAT egress IPs of every kro spoke: oap-dev"
+if grep -q '^… waiting for: oap-dev(not-on-hub-yet) (check 1/4' "$D/out.log" \
+   && grep -q '^\[seed-fleet-nat-egress\] fleet_nat_egress_cidrs=203.0.113.9/32$' "$D/out.log"; then
+  pass 18a2 "check 1 waits for the declared spoke; its NAT is in the platform result"
+else
+  fail 18a2 "check 1 waits for the declared spoke; its NAT is in the platform result" "no wait line or result line" "$D/out.log"
+fi
+D="$(mkcase kind-kro-ack main "$HUB")"; echo oap-dev > "$D/apps"
+echo 'oap-dev from3' > "$D/kro"; echo '203.0.113.9 4' > "$D/eip-oap-dev"
+seed_case 18b "a declared spoke late on the hub, then its NAT later still: succeeds on check 4" "$D" 0 1 \
+  "every kro spoke: oap-dev"
+D="$(mkcase kind-kro-ack main "$HUB")"; echo oap-dev > "$D/apps"
+seed_case 18c "a declared spoke that never reaches the hub: fails after 4 checks, names it" "$D" fail 1 \
+  "still lacks: oap-dev(not-on-hub-yet)"
+W=$(grep -c '^… waiting for: oap-dev(not-on-hub-yet)' "$D/out.log")
+if [ "$W" = 3 ]; then pass 18c2 "waited 3 times before the last check"; else fail 18c2 "waited 3 times before the last check" "$W waiting line(s)" "$D/out.log"; fi
+D="$(mkcase kind-kro-ack main "$HUB")"
+seed_case 18d "hub-only fleet (ApplicationSet, no declared spoke): succeeds on the first check" "$D" 0 1 \
+  "✓ No kro spoke declared or on the hub"
+if [ "$(cat "$D/checks")" = 1 ] && ! grep -q '^… waiting' "$D/out.log"; then pass 18d2 "hub-only: one check, no wait"; else fail 18d2 "hub-only: one check, no wait" "checks=$(cat "$D/checks")" "$D/out.log"; fi
+D="$(mkcase kind-crossplane main "$HUB")"; touch "$D/no-appset" "$D/no-kro-type"
+seed_case 18e "hub without clusters-kro or the kro type: succeeds on the first check" "$D" 0 1 \
+  "✓ No kro spoke declared or on the hub"
+D="$(mkcase kind-kro-ack main "$HUB")"; touch "$D/appset-error"
+seed_case 18f "a clusters-kro generation error is not 'none declared'" "$D" fail 1 \
+  "could not read the declared kro spokes"
+D="$(mkcase kind-kro-ack main "$HUB")"; touch "$D/apps-fails"
+seed_case 18g "a failed Application listing is not 'none declared'" "$D" fail 1 \
+  "could not read the declared kro spokes"
+D="$(with_spoke "$(mkcase kind-kro-ack main "$HUB")" spoke-a 203.0.113.9 1)"
+printf 'spoke-a\nhub\nspoke-old deleting\nspoke-x other\n' > "$D/apps"
+seed_case 18h "the hub's own name, a deleting and a foreign Application are not waited for" "$D" 0 1 \
+  "every kro spoke: spoke-a"
 D="$(mkcase kind-kro-ack main "albInboundCidrs: \"203.0.113.0/24'; echo INJECTED; '\"")"
 seed_run "$D" >/dev/null
 if grep -qx 'INJECTED' "$D/out.log"; then
