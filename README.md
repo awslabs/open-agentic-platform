@@ -106,14 +106,9 @@ self-managing.
 
 ### Gotchas for a custom-domain / agentic install
 
-Six things that are easy to get wrong on a real own-domain install; each is annotated at its key
+Five things that are easy to get wrong on a real own-domain install; each is annotated at its key
 in [`config.yaml`](config.yaml).
 
-- **Don't pin a `platform.ref` TAG yet.** The first clone takes a tag, but a resumed install
-  re-fetches with `+refs/heads/<ref>:...` (branches only), so a tag then fails with
-  `couldn't find remote ref refs/heads/<tag>` (exit 128). Use a **branch** until the re-fetch is
-  made tag-tolerant (tracked in [#165](https://github.com/awslabs/open-agentic-platform/issues/165)). On a resumable install this is the
-  common case, not an edge case.
 - **`aws.profile` and the AWS account.** On a laptop, your configured profile in `~/.aws/config`
   is used as-is — set a **named** profile whose account equals `aws.accountId`. On an EC2 / Cloud
   Desktop host where IMDS answers, the entrypoint regenerates `AWS_CONFIG_FILE` to a `[default]`
@@ -292,8 +287,11 @@ key becomes an `enable_<key>` label on the spoke's cluster-secret:
 enabledAddons:
   # enablers the agentic addons need
   cert_manager: true
+  crossplane: true
   crossplane_aws: true
   abstractions: true        # Crossplane XRDs incl. PodIdentity
+  kubevela: true            # OAM runtime for oam_components
+  argo_rollouts: true
   karpenter: true
   # agentic platform
   agent_platform: true
