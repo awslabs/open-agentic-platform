@@ -160,21 +160,19 @@ tasks:
         set -e
         if [ -d "{{.PLATFORM_DIR}}/.git" ]; then
           cd {{.PLATFORM_DIR}}
-          # Fetch from the configured repo, not from whatever this checkout was
-          # cloned from: platform.repo / repo.url may have changed while the ref
-          # name stayed the same (two repos that both have `main`).
-          if [ "$(git remote get-url origin 2>/dev/null)" != '{{.PLATFORM_REPO}}' ]; then
-            git remote set-url origin '{{.PLATFORM_REPO}}' 2>/dev/null ||
-              git remote add origin '{{.PLATFORM_REPO}}'
-            printf '! platform repo changed: origin is now %s\n' '{{.PLATFORM_REPO}}'
-          fi
-          heads=$(git ls-remote origin "refs/heads/{{.PLATFORM_REF}}")
+          # Resolve and fetch from the configured repo URL, not from `origin`:
+          # platform.repo / repo.url may have changed while the ref name stayed
+          # the same (two repos that both have `main`). origin is pointed at the
+          # new URL only after the checkout below succeeds, so a failed fetch
+          # leaves the old origin in place and the next ensure-clone retries.
+          url='{{.PLATFORM_REPO}}'
+          heads=$(git ls-remote "$url" "refs/heads/{{.PLATFORM_REF}}")
           if printf '%s\n' "$heads" | cut -f2 | grep -qxF "refs/heads/{{.PLATFORM_REF}}"; then
             src="refs/heads/{{.PLATFORM_REF}}"
           else
             src="refs/tags/{{.PLATFORM_REF}}"
           fi
-          git fetch --quiet --force origin "$src"
+          git fetch --quiet --force "$url" "$src"
           # Check out the fetched commit DETACHED and with --force, so the working tree is
           # exactly that ref. This clone is a read-only materialized view of another repo,
           # not a branch we develop on, and treating it as one has bitten twice:
@@ -188,6 +186,12 @@ tasks:
           # platform writes generated kubeconfigs and credentials under .platform/private/.
           # FETCH_HEAD is what the fetch above resolved; an annotated tag is peeled.
           git checkout --quiet --force --detach FETCH_HEAD
+          # Compare the stored URL (remote.origin.url), not `git remote get-url`,
+          # which applies url.<base>.insteadOf and would never equal the config.
+          if [ "$(git config --get remote.origin.url || true)" != "$url" ]; then
+            git remote set-url origin "$url" 2>/dev/null || git remote add origin "$url"
+            printf '! platform repo changed: origin is now %s\n' "$url"
+          fi
         else
           git clone --quiet --branch {{.PLATFORM_REF}} --single-branch {{.PLATFORM_REPO}} {{.PLATFORM_DIR}}
         fi
@@ -297,7 +301,8 @@ tasks:
     # it is; run platform:clone or platform:upgrade to move it to a newer commit
     # of the same branch. A different ref name (for example after a refusal, once
     # the config names a ref that has the RGD), a different repo (the checkout's
-    # origin URL is not PLATFORM_REPO, even if the ref name is the same), or no
+    # stored remote.origin.url is not PLATFORM_REPO, even if the ref name is the
+    # same; platform:clone updates origin only after a successful checkout), or no
     # recorded ref (a checkout made before this task existed) runs platform:clone,
     # which points origin at PLATFORM_REPO and moves the checkout.
     # With SKIP_PLATFORM_REVISION_CHECK=true nothing is cloned, as before the
@@ -306,7 +311,7 @@ tasks:
       - >-
         [ "{{.SKIP_PLATFORM_REVISION_CHECK | default "false"}}" = "true" ] ||
         { test -d "{{.PLATFORM_DIR}}/.git" &&
-        [ "$(git -C "{{.PLATFORM_DIR}}" remote get-url origin)" = '{{.PLATFORM_REPO}}' ] &&
+        [ "$(git -C "{{.PLATFORM_DIR}}" config --get remote.origin.url)" = '{{.PLATFORM_REPO}}' ] &&
         [ "$(git -C "{{.PLATFORM_DIR}}" config --get oap.platformRef)" = '{{.PLATFORM_REF}}' ]; }
     cmds:
       - task: platform:clone

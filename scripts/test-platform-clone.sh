@@ -48,6 +48,14 @@
 #   13u the same folder, repo.url switched back to the first repo:
 #      agentic:upgrade fetches from it again and is refused, before any aws or
 #      kubectl call
+#   13a the forward switch through agentic:upgrade (the command in the review):
+#      refused on the repo without the RGD, then repo.url switched, rerun passes
+#   13f the switch fails (new repo unreachable): non-zero, origin still the old
+#      repo; repo restored and rerun: HEAD and origin are the new repo
+#   13r origin removed by hand: agentic:install re-adds it, a second run is quiet
+#   13i repo.url matched by a url.<base>.insteadOf rule: after upstream moves,
+#      a second agentic:install does not refetch or report a repo change, and
+#      a second platform:clone does not report one
 #
 # usage: scripts/test-platform-clone.sh
 # Requires: task, yq, git.
@@ -451,6 +459,123 @@ else
     fail 13u "$name" "called $(head -1 "$CALLS") before refusing" "$L"
   else
     pass 13u "$name"
+  fi
+fi
+
+# ------------------------------------------------------------ 13a: forward switch, agentic:upgrade
+D13A="$(appmod_consumer repo-switch-upgrade main)"
+set_repo "$D13A" "$OTHER"
+L="$WORK/13a.log"
+name="repo.url switched, same ref name, agentic:upgrade rerun"
+run_stubbed "$D13A" "$L" agentic:upgrade; rc=$?
+if [ "$rc" -eq 0 ] || ! grep -q "repo.revision main has no $RGD" "$L"; then
+  fail 13a "$name" "first run (repo without the RGD) was not refused (exit $rc)" "$L"
+else
+  set_repo "$D13A" "$UPSTREAM"
+  run_stubbed "$D13A" "$L" agentic:upgrade
+  if grep -q 'has no ' "$L"; then
+    fail 13a "$name" "rerun refused (HEAD=$(head_of "$D13A"))" "$L"
+  elif [ "$(head_of "$D13A")" != "$(git -C "$UPSTREAM" rev-parse refs/heads/main)" ]; then
+    fail 13a "$name" "checkout not moved (HEAD=$(head_of "$D13A"))" "$L"
+  elif ! grep -q '^aws eks update-kubeconfig' "$CALLS"; then
+    fail 13a "$name" "did not reach agentic:ensure-kubeconfig" "$L"
+  else
+    pass 13a "$name"
+  fi
+fi
+
+# ------------------------------------------------------------ 13f: the switch fails, then succeeds
+# THIRD is a copy of UPSTREAM (it has the RGD) that is moved away for one run.
+THIRD="$WORK/third.git"
+git clone --quiet --bare "$UPSTREAM" "$THIRD"
+stored_origin() { git -C "$1/.platform" config --get remote.origin.url 2>/dev/null || echo none; }
+D13F="$(appmod_consumer repo-switch-fail main)"
+set_repo "$D13F" "$OTHER"
+L="$WORK/13f.log"
+name="repo.url switch fails (unreachable), then rerun after restore"
+run_stubbed "$D13F" "$L" agentic:install; rc=$?
+if [ "$rc" -eq 0 ]; then
+  fail 13f "$name" "first run (repo without the RGD) was not refused" "$L"
+else
+  set_repo "$D13F" "$THIRD"
+  mv "$THIRD" "$THIRD.off"
+  run_stubbed "$D13F" "$L" agentic:install; rc=$?
+  origin="$(stored_origin "$D13F")"
+  mv "$THIRD.off" "$THIRD"
+  if [ "$rc" -eq 0 ]; then
+    fail 13f "$name" "exit 0 with the new repo unreachable" "$L"
+  elif [ "$origin" != "file://$OTHER" ]; then
+    fail 13f "$name" "origin is $origin after the failed switch, expected the old file://$OTHER" "$L"
+  else
+    run_stubbed "$D13F" "$L" agentic:install
+    origin="$(stored_origin "$D13F")"
+    if grep -q 'has no ' "$L"; then
+      fail 13f "$name" "rerun refused: old checkout reused (HEAD=$(head_of "$D13F"), origin $origin)" "$L"
+    elif [ "$(head_of "$D13F")" != "$(git -C "$THIRD" rev-parse refs/heads/main)" ]; then
+      fail 13f "$name" "checkout not moved to the new repo (HEAD=$(head_of "$D13F"))" "$L"
+    elif [ "$origin" != "file://$THIRD" ]; then
+      fail 13f "$name" "origin is $origin, expected file://$THIRD" "$L"
+    elif ! grep -q '^aws eks update-kubeconfig' "$CALLS"; then
+      fail 13f "$name" "did not reach agentic:ensure-kubeconfig" "$L"
+    else
+      pass 13f "$name"
+    fi
+  fi
+
+  # ---------------------------------------------------------- 13r: origin removed by hand
+  L="$WORK/13r.log"
+  name="origin removed, agentic:install re-adds it, second run quiet"
+  git -C "$D13F/.platform" remote remove origin
+  run_stubbed "$D13F" "$L" agentic:install; rc=$?
+  origin="$(stored_origin "$D13F")"
+  if [ "$rc" -ne 0 ] && ! grep -q '^aws eks update-kubeconfig' "$CALLS"; then
+    fail 13r "$name" "first run stopped before ensure-kubeconfig (exit $rc)" "$L"
+  elif [ "$origin" != "file://$THIRD" ]; then
+    fail 13r "$name" "origin is $origin, expected file://$THIRD" "$L"
+  else
+    run_stubbed "$D13F" "$L" agentic:install
+    if grep -q 'repo changed' "$L"; then
+      fail 13r "$name" "second run reported a repo change" "$L"
+    else
+      pass 13r "$name"
+    fi
+  fi
+fi
+
+# ------------------------------------------------------------ 13i: insteadOf rewrite
+# `git remote get-url` applies insteadOf, the stored URL does not. The config
+# names the alias, so a check on the rewritten URL would refetch every run.
+GITCFG="$WORK/gitconfig-insteadof"
+git config --file "$GITCFG" url."file://$UPSTREAM".insteadOf "alias:platform"
+D13I="$(appmod_consumer insteadof main)"
+yq -i '.repo.url = "alias:platform"' "$D13I/config.local.yaml"
+L="$WORK/13i.log"
+name="repo.url behind insteadOf, second agentic:install is a no-op"
+GIT_CONFIG_GLOBAL="$GITCFG" run_task "$D13I" "$L" platform:clone; rc=$?
+before="$(head_of "$D13I")"
+if [ "$rc" -ne 0 ] || [ "$before" = none ]; then
+  fail 13i "$name" "platform:clone through the alias failed (exit $rc)" "$L"
+else
+  moved="$(commit thirteen-i)"
+  git -C "$SRC" push --quiet "$UPSTREAM" refs/heads/main
+  GIT_CONFIG_GLOBAL="$GITCFG" run_stubbed "$D13I" "$L" agentic:install
+  if grep -q 'repo changed' "$L"; then
+    fail 13i "$name" "reported a repo change for an unchanged alias" "$L"
+  elif [ "$(head_of "$D13I")" != "$before" ]; then
+    fail 13i "$name" "HEAD moved $before -> $(head_of "$D13I") (upstream $moved)" "$L"
+  elif ! grep -q '^aws eks update-kubeconfig' "$CALLS"; then
+    fail 13i "$name" "did not reach agentic:ensure-kubeconfig" "$L"
+  else
+    # platform:clone itself (platform:install/upgrade) must not report a
+    # change either: it compares the same stored URL.
+    GIT_CONFIG_GLOBAL="$GITCFG" run_task "$D13I" "$L" platform:clone; rc=$?
+    if [ "$rc" -ne 0 ]; then
+      fail 13i "$name" "second platform:clone exit $rc" "$L"
+    elif grep -q 'repo changed' "$L"; then
+      fail 13i "$name" "platform:clone reported a repo change for an unchanged alias" "$L"
+    else
+      pass 13i "$name"
+    fi
   fi
 fi
 
