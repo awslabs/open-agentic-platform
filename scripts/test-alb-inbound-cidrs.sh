@@ -30,7 +30,9 @@
 # compared, its desired state holds the spoke's EksclusterWithVpc (Missing until the
 # instance exists). stale: the leftover of a removed spoke (clusters-kro never deletes an
 # Application), Synced with no instance in its resources. pending: not compared yet (no
-# status). compare-error: a ComparisonError and no resources. deleting: being deleted.
+# status). compare-error: a ComparisonError and no resources. stale-outofsync: OutOfSync
+# with no resources. stale-other-kind: Synced, only a resource of another kind in the
+# spoke's namespace. deleting: being deleted.
 # other: an Application of another ApplicationSet. no-appset makes the
 # ApplicationSet absent, appset-error gives it an ErrorOccurred condition, apps-fails makes
 # the Application listing fail. Without apps the fleet declares no spoke (hub-only).
@@ -153,6 +155,8 @@ case "$*" in
       OWNER=clusters-kro; [ "$STATE" = other ] && OWNER=cluster-addons
       case "$STATE" in
         stale) ST=',"status":{"sync":{"status":"Synced"},"resources":[]}' ;;
+        stale-outofsync) ST=',"status":{"sync":{"status":"OutOfSync"},"resources":[]}' ;;
+        stale-other-kind) ST=$(printf ',"status":{"sync":{"status":"Synced"},"resources":[{"group":"services.k8s.aws","kind":"IAMRoleSelector","namespace":"%s","name":"x"}]}' "$NAME") ;;
         pending) ST='' ;;
         compare-error) ST=',"status":{"sync":{"status":"Unknown"},"conditions":[{"type":"ComparisonError","message":"rpc error"}]}' ;;
         *) ST=$(printf ',"status":{"sync":{"status":"OutOfSync"},"resources":[{"group":"kro.run","kind":"EksclusterWithVpc","namespace":"%s","name":"%s","status":"OutOfSync","health":{"status":"Missing"}}]}' "$NAME" "$NAME") ;;
@@ -439,8 +443,29 @@ D="$(mkcase kind-kro-ack main "$HUB")"; echo 'oap-dev pending' > "$D/apps"
 echo 'oap-dev from2' > "$D/kro"; echo '203.0.113.9 2' > "$D/eip-oap-dev"
 seed_case 18l "an Application not compared yet is waited for" "$D" 0 1 "every kro spoke: oap-dev"
 D="$(mkcase kind-kro-ack main "$HUB")"; echo 'oap-dev compare-error' > "$D/apps"
-seed_case 18m "an Application with a ComparisonError is waited for, then named" "$D" fail 1 \
-  "still lacks: oap-dev(not-on-hub-yet)"
+seed_case 18m "an Application with a ComparisonError is waited for, then named as such" "$D" fail 1 \
+  "still lacks: oap-dev(app-comparison-error: rpc error)"
+if grep -qx '  (clusters-kro never deletes an Application): delete it (deletion runbook step 2, argocd app delete clusters-kro-oap-dev).' "$D/out.log"; then
+  pass 18m2 "the ComparisonError failure says how to clear a leftover"
+else
+  fail 18m2 "the ComparisonError failure says how to clear a leftover" "no hint line" "$D/out.log"
+fi
+# Pre-review r2 P1: a removed spoke's leftover Application that Argo CD cannot compare
+# (frozen revision). Still waited for (it could be a new spoke), but named apart.
+D="$(with_spoke "$(mkcase kind-kro-ack main "$HUB")" spoke-a 203.0.113.9 1)"
+printf 'spoke-a\nspoke-gone compare-error\n' > "$D/apps"
+seed_case 18o "P1: a leftover Application in ComparisonError is named, not reported as not-on-hub-yet" "$D" fail 1 \
+  "still lacks: spoke-gone(app-comparison-error: rpc error)"
+if grep -q 'spoke-gone(not-on-hub-yet)' "$D/out.log"; then fail 18o2 "P1: never reported as not-on-hub-yet" "not-on-hub-yet printed" "$D/out.log"; else pass 18o2 "P1: never reported as not-on-hub-yet"; fi
+# Leftovers in other states, and a resource of another kind: not declarations.
+D="$(with_spoke "$(mkcase kind-kro-ack main "$HUB")" spoke-a 203.0.113.9 1)"
+printf 'spoke-a\ngone-a stale-outofsync\ngone-b stale-other-kind\n' > "$D/apps"
+seed_case 18n "an OutOfSync leftover and one with only another kind are not waited for" "$D" 0 1 \
+  "every kro spoke: spoke-a"
+# An Application list that cannot be parsed is named, not an empty reason.
+D="$(mkcase kind-kro-ack main "$HUB")"; echo 'bad"name' > "$D/apps"
+seed_case 18p "an unparsable Application list fails with a reason" "$D" fail 1 \
+  "could not parse the Applications of clusters-kro"
 # Exact names: a declared oap is not taken as present when only oap-dev is on the hub.
 D="$(with_spoke "$(mkcase kind-kro-ack main "$HUB")" oap-dev 203.0.113.9 1)"
 printf 'oap\noap-dev\n' > "$D/apps"
