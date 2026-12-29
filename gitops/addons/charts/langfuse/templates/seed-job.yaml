@@ -44,7 +44,7 @@ spec:
                 - name: PGPASSWORD
                   valueFrom:
                     secretKeyRef:
-                      name: langfuse-secrets
+                      name: langfuse-app-secrets
                       key: POSTGRES_PASSWORD
                 - name: PGDATABASE
                   value: langfuse

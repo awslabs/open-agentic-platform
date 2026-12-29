@@ -12,6 +12,17 @@ global:
   # helper, so a missing annotation FAILS the render instead of silently producing
   # "-hub/langfuse-otel".
   resourcePrefix: ""
+  # AWS account of this hub, from the cluster secret's aws_account_id annotation.
+  # Passed to the S3BucketApp in templates/s3-blob-store.yaml, whose RGD builds
+  # from it the ARN of the <resourcePrefix>-cluster-mgmt-s3 role its
+  # IAMRoleSelector points at. Empty on purpose:
+  # the render fails without it rather than committing an account id to git.
+  accountId: ""
+  # AWS partition for the pod role's bucket policy in templates/s3-blob-store.yaml:
+  # aws, aws-cn or aws-us-gov. Set from the cluster secret's aws_partition
+  # annotation when present. s3.manageBucket: true requires aws, because the
+  # S3BucketApp RGD writes arn:aws: into its selector; elsewhere the render fails.
+  awsPartition: "aws"
 
 clusterName: ""
 
@@ -26,6 +37,9 @@ image:
   # v4 requires ClickHouse >= 25.12, which the clickhouse block below now pins.
   # Do not raise this above the ClickHouse floor in the same change: the server
   # runs its ClickHouse schema migrations on startup.
+  # The pods' S3 action set (templates/s3-blob-store.yaml, the bucket-scoped role)
+  # was audited against this version's StorageService. Re-audit it when raising
+  # this tag (and worker.image.tag below).
   tag: "4.72.0"
   pullPolicy: IfNotPresent
 
@@ -65,7 +79,7 @@ nextauthSecret: "changeme-generate-random-secret"
 # SALT is used by Langfuse to hash API keys (createShaHash: sha256(sk || hex(sha256(SALT)))).
 # It MUST be deterministic across every ArgoCD render (no rand*/lookup — those would change
 # the salt on each sync and break the OTEL key auth), and the langfuse deployment (langfuse.yaml
-# -> langfuse-secrets/SALT) and the seed job (seed-job.yaml fast_hashed_secret_key) MUST read the
+# -> langfuse-app-secrets/SALT) and the seed job (seed-job.yaml fast_hashed_secret_key) MUST read the
 # SAME value so the seeded fast-hash matches what Langfuse computes at ingestion time.
 # In production you MUST override this with a unique, secret per-env value — do not ship the
 # shared default below. It is deterministic by design and acceptable only for the workshop/demo
@@ -220,40 +234,80 @@ redis:
       cpu: 500m
       memory: 256Mi
 
-# MinIO (S3-compatible blob storage for Langfuse v3 event upload)
-minio:
-  # Default to the seb-demo public ECR mirror with an IMMUTABLE pinned tag.
-  # Why: the upstream community MinIO images are no longer anonymously pullable
-  # (docker.io/minio/minio -> 404; quay.io/minio/minio + mc -> 401 gated), so the
-  # former quay.io/minio/minio:latest default is unpullable -> ImagePullBackOff on
-  # langfuse-minio, which takes down the S3 blob store and blocks trace ingestion.
-  # Tag `mirror-20260921` is immutable and pins digest
-  #   sha256:52dfd5c0bbd38d3219f2058c7af216d9f9a27a994b7b5baad09bbd38866015ff
-  #   (MinIO RELEASE.2025-09-07T16-13-09Z, amd64). The chart builds image refs as
-  #   repository:tag (no @digest support), so the immutable tag IS the digest pin.
-  # Override to another private/ECR mirror via a per-cluster overlay when air-gapped.
-  # INTERIM: seb-demo is a personal namespace; tracked in
-  # awslabs/open-agentic-platform#42 for a durable project-owned registry.
-  image:
-    repository: public.ecr.aws/seb-demo/minio
-    tag: "mirror-20260921"
-  # MinIO client (mc) image used by the bucket-init job. Same seb-demo mirror:
-  # that image bundles the `mc` binary + a shell, which the langfuse-minio-init
-  # job (sh -c 'mc ...') requires.
-  mcImage:
-    repository: public.ecr.aws/seb-demo/mc
-    tag: "mirror-20260921"
-  storage: 10Gi
-  rootUser: minio
-  rootPassword: miniosecret
-  bucket: langfuse
-  resources:
-    requests:
-      cpu: 100m
-      memory: 256Mi
-    limits:
-      cpu: 500m
-      memory: 512Mi
+# S3 blob storage for Langfuse event upload (#186).
+#
+# Replaces the former in-cluster MinIO StatefulSet. Three reasons, in order of
+# weight:
+#   - MinIO and its `mc` client are AGPL-3.0. Redistributing them in a published
+#     workshop image makes us the distributor and needs a licence review, while
+#     every other component here is permissively licensed. Dropping the
+#     dependency is cheaper than carrying that exception.
+#   - The only anonymously pullable MinIO images left were a personal-namespace
+#     mirror (see #42); upstream docker.io/minio/minio 404s and
+#     quay.io/minio/minio is 401-gated. The mirror was always interim.
+#   - A StatefulSet plus a 10Gi PVC was serving blob storage that the platform
+#     already has natively.
+#
+# Credentials: none. The bucket is reached with EKS Pod Identity, so the web and
+# worker pods assume an IAM role and the chart holds no access keys at all. This
+# is why both Deployments now carry a serviceAccountName; they previously ran as
+# `default`. Pod Identity could bind `default` too, but every pod in the
+# namespace shares it, so a dedicated ServiceAccount per Deployment keeps the S3
+# role to these two pods (least privilege).
+s3:
+  # Bucket name. S3 bucket names are GLOBALLY unique across all AWS accounts and
+  # Regions. Left empty on purpose: the "langfuse.s3Bucket" helper derives
+  # <resourcePrefix>-<clusterName>-langfuse-<accountId>-<region> when unset (prefix
+  # and cluster keep events in one account apart, account id and Region keep
+  # accounts and Regions apart), and FAILS the render if it cannot.
+  # Set it to use a bucket that already exists; to keep that bucket's own
+  # configuration, also set manageBucket: false below. In the default managed
+  # mode with retain, the S3BucketApp carries adoptionPolicy: adopt-or-create,
+  # so ACK takes over an
+  # existing bucket of that name instead of going Terminal, where the controller
+  # honours the ResourceAdoption gate (gitops/DEPLOYMENT.md, "Reinstalling or
+  # adopting"). Adoption reconciles the bucket to this spec, so it REMOVES the
+  # bucket's existing policy, lifecycle, tagging, CORS and encryption
+  # configuration, none of which this chart sets. Setting it also forces the
+  # retain deletion policy below, so this chart never deletes a bucket it did not
+  # create.
+  bucket: ""
+  # Whether this chart hands the bucket to ACK, through an S3BucketApp instance
+  # of appmod's s3bucketapp.kro.run RGD (kro renders the Bucket CR and its
+  # IAMRoleSelector; the RGD must be installed on the hub). Default true: the
+  # bucket is created, or one of that name adopted, and reconciled to the spec.
+  #
+  # false: the bucket already exists and stays yours. No S3BucketApp is
+  # rendered, so no Bucket CR and no IAMRoleSelector exist, and ACK never adopts
+  # it and never removes its
+  # policy, encryption, lifecycle, tags or CORS. The name is s3.bucket, or the
+  # derived name when s3.bucket is empty (a bucket retained by an earlier
+  # install). The pods still get the bucket-scoped object role. The bucket must
+  # exist, be in global.awsRegion, and not deny that role in its bucket policy;
+  # the chart checks none of this. retainOnDelete has no effect, since the chart
+  # never deletes a bucket it does not manage. Before switching a live install
+  # from true to false, confirm its Bucket CR carries
+  # services.k8s.aws/deletion-policy: retain, and after the switch confirm the
+  # Bucket CR is gone (a hub with prune: false needs an explicit prune); see
+  # gitops/DEPLOYMENT.md, "Using an existing bucket without ACK".
+  manageBucket: true
+  # Keep the bucket and its objects when the chart or the cluster is removed.
+  #
+  # Default true, and deliberately so: S3 deletion is not recursive. With the
+  # delete policy, the ACK S3 controller's DeleteBucket fails on a non-empty
+  # bucket, the Bucket CR keeps its finalizer while the controller retries, and
+  # the whole addon stays stuck in Deleting. Traces are also the one thing in
+  # this stack a user may want after the event ends.
+  #
+  # Set false only for an ephemeral cluster. The teardown order is in
+  # Taskfile.yml, task langfuse:empty-blob-store: remove the Application first so
+  # the writers are gone, then empty the bucket the stuck Bucket CR still names.
+  # Emptying while Langfuse runs races the writers, and deleting the CR by hand
+  # is reverted by the next sync. Ignored when s3.bucket is set (see above).
+  # With false the S3BucketApp uses adoptionPolicy create-only, because the RGD
+  # forces retain under any adoption policy: an existing bucket of the derived
+  # name then makes the Bucket go ACK.Terminal instead of being adopted.
+  retainOnDelete: true
 
 # Seed: auto-creates org, project, API keys on first deploy
 # Also writes LANGFUSE_PUBLIC_KEY + LANGFUSE_SECRET_KEY to Secrets Manager

@@ -1,5 +1,6 @@
 ##########################################################################
-# Langfuse v3 — Full stack: Web + Worker + Postgres + ClickHouse + Redis + MinIO
+# Langfuse — Web + Worker + Postgres + ClickHouse + Redis
+# Blob storage is a real S3 bucket, in templates/s3-blob-store.yaml (#186).
 ##########################################################################
 
 # ─── Service Account for seed job ──────────────────────────────────────────
@@ -37,10 +38,20 @@ data:
   CLICKHOUSE_USER: "default"
   CLICKHOUSE_CLUSTER_ENABLED: "false"
   REDIS_CONNECTION_STRING: "redis://langfuse-redis.{{ .Release.Namespace }}.svc.cluster.local.:6379"
-  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: "{{ .Values.minio.bucket }}"
+  # Real S3 rather than an in-cluster S3-compatible gateway (#186).
+  #
+  # _ENDPOINT and _FORCE_PATH_STYLE are deliberately gone, not merely unset:
+  # both existed only to aim the SDK at the langfuse-minio Service. With no
+  # endpoint override the AWS SDK resolves the regional S3 endpoint itself, and
+  # virtual-hosted-style addressing is S3's default, so forcing path style would
+  # now select the deprecated form.
+  #
+  # The bucket name comes from a helper, not straight from values: S3 names are
+  # globally unique across all AWS accounts, so it has to carry the resource
+  # prefix and cluster name, and a missing one must fail the render rather than
+  # let two events share a bucket.
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: {{ include "langfuse.s3Bucket" . | quote }}
   LANGFUSE_S3_EVENT_UPLOAD_REGION: "{{ .Values.global.awsRegion }}"
-  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: "http://langfuse-minio:9000"
-  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
   # Allow the continuous-evaluation judge's LLM connection to reach Bifrost
   # in-cluster. Langfuse validates every LLM connection's base URL and blocks
   # private and cluster-internal addresses as SSRF protection, so without this
@@ -80,10 +91,21 @@ data:
   LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN: "{{ .Values.migrationV4.allowPreviewOptIn }}"
 ---
 # ─── Secret (credentials — overridable via values) ────────────────────────
+# Named langfuse-app-secrets, not langfuse-secrets as before #186, so an upgrade
+# cannot carry the MinIO keys over. The old Secret held
+# LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID, ..._SECRET_ACCESS_KEY and
+# MINIO_ROOT_PASSWORD in stringData. Dropping them by omission is not enough:
+# under ServerSideApply, keys written through stringData are not reliably
+# removed from the live data, and these pods read the Secret with envFrom. A
+# leftover static key would win over Pod Identity in the AWS SDK's credential
+# chain and every S3 call would fail. A new name gives the pods a Secret that
+# never held those keys. The old one is no longer referenced; with prune it is
+# deleted, otherwise gitops/DEPLOYMENT.md has the one-line cleanup.
+# scripts/test-langfuse-upgrade.sh pins this against main's chart.
 apiVersion: v1
 kind: Secret
 metadata:
-  name: langfuse-secrets
+  name: langfuse-app-secrets
   namespace: {{ .Release.Namespace }}
 type: Opaque
 stringData:
@@ -92,9 +114,24 @@ stringData:
   NEXTAUTH_SECRET: "{{ .Values.nextauthSecret }}"
   SALT: "{{ .Values.salt }}"
   CLICKHOUSE_PASSWORD: "{{ .Values.clickhouse.password }}"
-  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: "{{ .Values.minio.rootUser }}"
-  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: "{{ .Values.minio.rootPassword }}"
-  MINIO_ROOT_PASSWORD: "{{ .Values.minio.rootPassword }}"
+  {{- /*
+  There are deliberately NO S3 credentials in this Secret (#186).
+
+  The web and worker pods reach the bucket with EKS Pod Identity: the agent
+  hands the AWS SDK a short-lived credential for the role in
+  templates/s3-blob-store.yaml, so no access key for the blob store exists in
+  git, in the rendered manifest, or in the cluster.
+
+  Both Deployments below set serviceAccountName for that reason, but not because
+  Pod Identity requires it: an association can name any ServiceAccount, the
+  namespace's `default` included. It is least privilege. `default` is shared by
+  every pod in the namespace, so binding an S3 role to it would hand that role
+  to anything else scheduled here.
+
+  The former keys were LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID,
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY and MINIO_ROOT_PASSWORD, all three
+  of which were the hardcoded MinIO root user and password.
+  */}}
 
 ---
 # ─── Langfuse Web Deployment ──────────────────────────────────────────────
@@ -113,7 +150,7 @@ spec:
       labels:
         app: langfuse
       annotations:
-        # Roll the pods when langfuse-config or langfuse-secrets changes.
+        # Roll the pods when langfuse-config or langfuse-app-secrets changes.
         #
         # Both are consumed with envFrom, and Kubernetes does NOT restart a pod
         # when a ConfigMap it reads as env changes — the running container keeps
@@ -125,7 +162,7 @@ spec:
         # the ConfigMap while the 93-minute-old pod still refused the judge
         # connection.
         #
-        # Hashes the VALUES that langfuse-config and langfuse-secrets are built
+        # Hashes the VALUES that langfuse-config and langfuse-app-secrets are built
         # from, not the rendered template: this file defines both of them plus
         # these Deployments, so `include`-ing it here would recurse forever.
         # Scoped to those inputs rather than all of .Values so that a change
@@ -133,6 +170,13 @@ spec:
         # the pods twice.
         checksum/config: {{ include "langfuse.configChecksum" . }}
     spec:
+      # Dedicated ServiceAccount for S3 access (#186). This pod ran as the
+      # namespace's `default` ServiceAccount until the MinIO removal. A Pod
+      # Identity association could name `default`, but `default` is shared by
+      # every pod in the namespace, so binding the S3 role to it would hand that
+      # role to all of them. A named SA keeps it to this pod (least privilege).
+      # Created with its association in templates/s3-blob-store.yaml.
+      serviceAccountName: langfuse
       securityContext:
         runAsNonRoot: true
         runAsUser: 1001
@@ -185,7 +229,7 @@ spec:
             - configMapRef:
                 name: langfuse-config
             - secretRef:
-                name: langfuse-secrets
+                name: langfuse-app-secrets
             {{- if .Values.encryptionKey.enabled }}
             # ENCRYPTION_KEY, without which the LLM-connection API fails closed
             # with a 500 (see templates/encryption-key.yaml). NOT optional: the
@@ -326,6 +370,11 @@ spec:
         # blocks scoring.
         checksum/config: {{ include "langfuse.configChecksum" . }}
     spec:
+      # Same as the web Deployment: a dedicated SA, not the shared `default`, so
+      # the S3 role is bound to this pod only (#186). The worker is the
+      # container that drains the event queue to S3, so without a credential
+      # here ingestion fails while the UI looks fine.
+      serviceAccountName: langfuse-worker
       securityContext:
         runAsNonRoot: true
         runAsUser: 1001
@@ -342,7 +391,7 @@ spec:
             - configMapRef:
                 name: langfuse-config
             - secretRef:
-                name: langfuse-secrets
+                name: langfuse-app-secrets
             {{- if .Values.encryptionKey.enabled }}
             # The worker needs it as much as the web pod: it is the container
             # that runs the evaluation judge, so it decrypts the LLM connection
@@ -395,7 +444,7 @@ spec:
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: langfuse-secrets
+                  name: langfuse-app-secrets
                   key: POSTGRES_PASSWORD
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
@@ -602,97 +651,24 @@ spec:
       targetPort: 6379
 
 ---
-# ─── MinIO (S3-compatible blob storage) ───────────────────────────────────
-apiVersion: apps/v1
-kind: StatefulSet
-metadata:
-  name: langfuse-minio
-  namespace: {{ .Release.Namespace }}
-spec:
-  serviceName: langfuse-minio
-  replicas: 1
-  podManagementPolicy: OrderedReady
-  selector:
-    matchLabels:
-      app: langfuse-minio
-  template:
-    metadata:
-      labels:
-        app: langfuse-minio
-    spec:
-      containers:
-        - name: minio
-          image: {{ .Values.minio.image.repository }}:{{ .Values.minio.image.tag }}
-          args: ["server", "/data", "--console-address", ":9001"]
-          env:
-            - name: MINIO_ROOT_USER
-              value: "{{ .Values.minio.rootUser }}"
-            - name: MINIO_ROOT_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: langfuse-secrets
-                  key: MINIO_ROOT_PASSWORD
-          ports:
-            - containerPort: 9000
-            - containerPort: 9001
-          volumeMounts:
-            - name: minio-data
-              mountPath: /data
-          resources:
-            {{- toYaml .Values.minio.resources | nindent 12 }}
-  volumeClaimTemplates:
-    - apiVersion: v1
-      kind: PersistentVolumeClaim
-      metadata:
-        name: minio-data
-      spec:
-        accessModes: ["ReadWriteOnce"]
-        resources:
-          requests:
-            storage: {{ .Values.minio.storage }}
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: langfuse-minio
-  namespace: {{ .Release.Namespace }}
-spec:
-  selector:
-    app: langfuse-minio
-  ports:
-    - name: api
-      port: 9000
-      targetPort: 9000
-    - name: console
-      port: 9001
-      targetPort: 9001
----
-# MinIO bucket init job
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: langfuse-minio-init
-  namespace: {{ .Release.Namespace }}
-  annotations:
-    argocd.argoproj.io/hook: PostSync
-    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
-spec:
-  backoffLimit: 5
-  template:
-    spec:
-      restartPolicy: OnFailure
-      containers:
-        - name: mc
-          image: {{ .Values.minio.mcImage.repository }}:{{ .Values.minio.mcImage.tag }}
-          command:
-            - sh
-            - -c
-            - |
-              mc alias set local http://langfuse-minio:9000 {{ .Values.minio.rootUser }} {{ .Values.minio.rootPassword }}
-              mc mb --ignore-existing local/{{ .Values.minio.bucket }}
-              echo "Bucket {{ .Values.minio.bucket }} ready"
-
----
+# ─── Blob storage is a real S3 bucket, not an in-cluster MinIO ────────────
+#
+# Removed here (#186): a `langfuse-minio` StatefulSet with a 10Gi PVC, its
+# Service on 9000/9001, and a PostSync Job that ran `mc alias set` followed by
+# `mc mb --ignore-existing` to create the bucket.
+#
+# Nothing replaces them in this file. The bucket is created with ACK in
+# templates/s3-blob-store.yaml and the web and worker pods reach it with EKS Pod
+# Identity, so there is no bucket to seed, no init Job to run, and no root
+# credential to store. See the `s3` block in values.yaml for the full
+# reasoning; in short, MinIO and `mc` are AGPL-3.0 and redistributing them in a
+# published workshop image would need a licence review, the only anonymously
+# pullable images left were a personal-namespace mirror, and the StatefulSet was
+# serving blob storage the platform already has natively.
+#
+# This note is deliberately left where MinIO used to be: a reader looking for
+# the blob store in this file should find out where it went, not an absence.
+#
 # ─── Keycloak client secret (from Secrets Manager) ────────────────────────
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
