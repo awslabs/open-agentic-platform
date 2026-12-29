@@ -172,6 +172,7 @@ enabledAddons:
 | `fleetRepo` | `url`, `revision`, `basepath` | Optional fleet repo; defaults to this repo (see below) |
 | `fleetScopeByPrefix` | | Optional; `true` on every hub sharing one fleet repo |
 | `fleetSpokes` | | Optional list of fleet spokes to build, e.g. `[oap-dev]`; empty builds all (`kind-kro-ack` only) |
+| `spokeDomains` | | Optional public domain per spoke, e.g. `{oap-dev: dev.example.com}`; the spoke serves its agents there. Spokes not listed stay internal (`kind-kro-ack`, `insecure: false`) |
 | `spokes` | | Optional spoke clusters (below) |
 
 ```yaml

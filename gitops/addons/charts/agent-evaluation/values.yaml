@@ -8,12 +8,12 @@
 #
 # SET IT EXPLICITLY on the hub. The registry entry honours an
 # `agent_evaluation_role` annotation on the cluster secret first and only falls
-# back to inferring `hub` from the cluster having an `ingress_domain_name`. The
-# inference is convenient but decides too much to leave implicit: the hub is the
-# single writer of the project-wide Langfuse objects, so a spoke that is later
-# given its own public domain would silently promote itself and start
-# republishing the catalog evaluators and judge connection the real hub owns.
-# Two hubs is the one state the ownership model cannot resolve.
+# back to inferring `hub` from the cluster's `fleet_member: control-plane` label.
+# The inference is convenient but decides too much to leave implicit: the hub is
+# the single writer of the project-wide Langfuse objects, so a cluster wrongly
+# labelled as the hub would start republishing the catalog evaluators and judge
+# connection the real hub owns. Two hubs is the one state the ownership model
+# cannot resolve.
 #
 # Defaulting to `spoke` here is the safe direction: a spoke cannot write a
 # project-wide object at all (langfuse_client refuses it in code), so a
@@ -47,8 +47,9 @@ langfuse:
   #   http://langfuse.langfuse.svc.cluster.local:3000
   # A spoke has no Langfuse Service and reaches the hub's over HTTPS on the hub
   # domain, resolved exactly like the otel-collector's export endpoint
-  # (gitops/addons/registry/observability.yaml: ingress_domain_name, else the
-  # host of oidc_issuer_url). Langfuse is served at "/" on that domain, so
+  # (gitops/addons/registry/observability.yaml: in-cluster on the
+  # fleet_member: control-plane cluster, else the host of oidc_issuer_url).
+  # Langfuse is served at "/" on that domain, so
   # /api/public/... resolves there.
   url: ""
   # Secrets Manager entry the langfuse addon writes

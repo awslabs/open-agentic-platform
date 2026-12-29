@@ -99,6 +99,10 @@ vars:
   # to the platform as fleetSpokes (kind-kro-ack only). JSON flow list, "[]" when unset.
   FLEET_SPOKES:
     sh: yq -o=json -I=0 '.fleetSpokes // []' {{.CONFIG_FILE}}
+  # Optional. Public domain per spoke, e.g. {oap-dev: dev.example.com}. Passed to the
+  # platform as spokeDomains (kind-kro-ack, insecure: false). JSON flow map, "{}" when unset.
+  SPOKE_DOMAINS:
+    sh: yq -o=json -I=0 '.spokeDomains // {}' {{.CONFIG_FILE}}
   # Optional in-cluster overlay (Option A). Point at an in-cluster GitOps repo (e.g.
   # the platform fleet-config) to override OAP addon values without committing to the
   # addon repo. Resolution (agentic:bootstrap): agenticRepo.overlayUrl when set in
@@ -194,6 +198,10 @@ tasks:
           printf 'fleetSpokes is supported only with clusterProvider kind-kro-ack (got "%s").\n' "{{.CLUSTER_PROVIDER}}" >&2
           exit 1
         fi
+        if [ '{{.SPOKE_DOMAINS}}' != '{}' ] && [ "{{.CLUSTER_PROVIDER}}" != "kind-kro-ack" ]; then
+          printf 'spokeDomains is supported only with clusterProvider kind-kro-ack (got "%s").\n' "{{.CLUSTER_PROVIDER}}" >&2
+          exit 1
+        fi
         cat > {{.PLATFORM_DIR}}/config.local.yaml <<EOF
         clusterProvider: "{{.CLUSTER_PROVIDER}}"
         repo:
@@ -225,6 +233,9 @@ tasks:
         {{- end }}
         {{- if ne .FLEET_SPOKES "[]" }}
         fleetSpokes: {{.FLEET_SPOKES}}
+        {{- end }}
+        {{- if ne .SPOKE_DOMAINS "{}" }}
+        spokeDomains: {{.SPOKE_DOMAINS}}
         {{- end }}
         # Read by the appmod kind-kro-ack / kind-crossplane providers (url + revision
         # only) and stamped on the hub cluster secret as addons_repo_url /

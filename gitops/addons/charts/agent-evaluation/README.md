@@ -21,8 +21,9 @@ evaluation ConfigMaps are local to a cluster, and one reconciler cannot list
 another's.
 
 `role` is not set by hand. The registry entry derives it the same way the
-otel-collector derives its Langfuse endpoint: the hub is the cluster with a
-non-empty `ingress_domain_name`, a spoke has none. That also picks `langfuse.url`
+otel-collector derives its Langfuse endpoint: the hub is the cluster labelled
+`fleet_member: control-plane`, every other cluster is a spoke (a spoke may have its
+own domain and still has no Langfuse). That also picks `langfuse.url`
 — in-cluster on the hub, the hub domain over HTTPS from a spoke.
 
 ## What each role owns
