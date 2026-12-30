@@ -40,22 +40,20 @@ ingress:
   # Defaults to "agents.<host>" if not set.
   agentHost: ""
 
-# MCP backend targets - the agent-core MCP servers
+# Static MCP backend for the multiplexed /mcp and /sse routes (templates/backend.yaml,
+# templates/httproute.yaml, templates/mcp-policy.yaml). Empty by default: nothing in this
+# repo deploys a shared MCP server, so the chart renders no backend, no route and no MCP
+# auth policy, and /mcp on the agents host returns 404. MCP servers deployed as
+# mcp-server components get their own route at /mcp/<server-name>, which is the supported
+# entry point. Set targets only for MCP servers you run yourself, for example:
+#   targets:
+#     - name: code
+#       host: <service>.<namespace>.svc.cluster.local
+#       port: 8080
+#       protocol: StreamableHTTP
 mcpBackend:
   namespace: agent-core-infra
-  targets:
-    - name: code
-      host: execute-code-mcp-v1.agent-core-infra.svc.cluster.local
-      port: 8080
-      protocol: StreamableHTTP
-    - name: browser
-      host: browser-mcp-v1.agent-core-infra.svc.cluster.local
-      port: 8080
-      protocol: StreamableHTTP
-    - name: memory
-      host: memory-mcp-v1.agent-core-infra.svc.cluster.local
-      port: 8080
-      protocol: StreamableHTTP
+  targets: []
 
 # JWT authentication configuration (humans, via Keycloak)
 jwtAuth:

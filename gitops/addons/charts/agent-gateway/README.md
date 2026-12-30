@@ -3,6 +3,18 @@
 Helm chart for the agentgateway platform resources: the Gateway, backends, the Keycloak JWT
 auth policy, MCP access and, when enabled, agent guardrails on the model call.
 
+## MCP routes
+
+Each `mcp-server` component gets its own route at `/mcp/<server-name>`. That is the supported
+entry point.
+
+The chart also has a static, multiplexed MCP backend (`mcpBackend.targets`) served on `/mcp`,
+`/sse`, `/.well-known/oauth-protected-resource/mcp`,
+`/.well-known/oauth-authorization-server/mcp` and the Keycloak certs path. It is empty by
+default, so `backend.yaml`, `httproute.yaml` and `mcp-policy.yaml` render nothing and this chart no
+longer routes those paths (`/mcp` returns 404). Set `mcpBackend.targets` only for MCP servers you deploy yourself: a target whose
+Service does not exist makes every `/mcp` request fail with HTTP 500.
+
 ## Agent guardrails
 
 Off by default. The registry sets `guardrails.enabled` from the `enable_agent_guardrails`,

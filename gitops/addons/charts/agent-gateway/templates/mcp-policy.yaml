@@ -1,4 +1,4 @@
-{{- if .Values.mcpAuth.enabled }}
+{{- if and .Values.mcpAuth.enabled .Values.mcpBackend.targets }}
 {{- $issuerUrl := .Values.global.keycloak.issuerUrl -}}
 {{- $realm := .Values.global.keycloak.realm -}}
 {{- $pathPrefix := .Values.global.keycloak.pathPrefix | default "" -}}

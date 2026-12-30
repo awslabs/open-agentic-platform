@@ -1,3 +1,4 @@
+{{- if .Values.mcpBackend.targets }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -31,3 +32,4 @@ spec:
     - path:
         type: PathPrefix
         value: /{{ trimPrefix "/" .Values.global.keycloak.pathPrefix }}/realms/{{ .Values.global.keycloak.realm }}/protocol/openid-connect/certs
+{{- end }}

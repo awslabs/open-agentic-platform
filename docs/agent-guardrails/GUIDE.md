@@ -377,7 +377,8 @@ from the Crossplane `Guardrail` and `GuardrailVersion` status.
   keys land in Phase 2.
 - **Reachable from the public host: no.** A request to `/llm` on the public agents host gets 404
   with no token, with a valid ServiceAccount token and with a bad token, while `/mcp` on the
-  same host reaches the gateway.
+  same host reaches the gateway. (That check used the static `/mcp` route, which the
+  agent-gateway chart no longer renders unless `mcpBackend.targets` is set.)
 - **Audit gap.** `ApplyGuardrail` is a CloudTrail data event. If you need it in an audit
   trail, enable data events for `AWS::Bedrock::Guardrail` on a trail your account owner
   chooses. Until then, per-guardrail invocation counts in CloudWatch are the record.
