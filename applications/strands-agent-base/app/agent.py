@@ -219,7 +219,8 @@ def _abort_background_loop(client: MCPClient) -> None:
     blocked in the MCP handshake until the httpx read timeout (300 s by
     default). list_tools_sync() has no timeout at all. Cancelling the loop's
     tasks unblocks both. The attribute is private to strands; the black-hole
-    tests in test_mcp_pools.py run the real MCPClient so a rename shows up there.
+    tests in tests/unit/test_mcp_connect_timeout.py run the real MCPClient, so a
+    rename shows up there.
     """
     loop = getattr(client, "_background_thread_event_loop", None)
     if loop is None:

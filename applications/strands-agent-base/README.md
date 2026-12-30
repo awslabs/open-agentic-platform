@@ -61,7 +61,7 @@ All configuration via environment variables:
 | `MAX_CACHED_AGENTS` | `1000` | Per-session agents kept in memory (least recently used evicted) |
 | `MAX_UNOWNED_TASKS` | `100` | A2A tasks kept for requests without a caller identity (no later request can read them; oldest evicted) |
 | `MCP_MAX_POOLS` | `16` | MCP connection pools kept open, one per outbound credential (least recently used closed); an agent whose pool was closed is rebuilt on its next request |
-| `MCP_CONNECT_TIMEOUT_SECONDS` | `10` | Longest one MCP connect attempt (session start plus the initial tool list) may take, per server; a server that does not answer in time is reported as missing by `/ready` and retried on the next probe. Tool calls are not bounded by it. Values below 1 become 1 |
+| `MCP_CONNECT_TIMEOUT_SECONDS` | `10` | Longest one MCP connect attempt (session start plus the initial tool list) may take, per server; a server that does not answer in time is reported as missing by `/ready` and retried on the next probe. Also the start timeout of the 45-min in-place recycle of workload connections (was the strands default of 30 s): a backend slower than this to answer a reconnect fails that recycle, and its tools fail until the next one while `/ready` stays 200. Tool calls are not bounded by it. Non-integer values fall back to `10`; values below 1 become 1 |
 
 ## API Endpoints
 

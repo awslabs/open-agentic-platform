@@ -137,6 +137,10 @@ For example, always use the time tool when asked about the current time or date.
     # Longest one MCP connect attempt may take (session start plus the initial
     # tools/list), per server. Bounds only connecting, never tool calls, so a
     # backend that accepts the connection and never answers cannot hang /ready.
+    # It is also the start timeout of the in-place recycle of workload
+    # connections (every 45 min), which was the strands default of 30 s before:
+    # a backend that takes longer than this to answer a reconnect fails that
+    # recycle, and its tools fail until the next one while /ready stays 200.
     # Non-numeric falls back to 10; values below 1 become 1.
     MCP_CONNECT_TIMEOUT_SECONDS: int = _int_env("MCP_CONNECT_TIMEOUT_SECONDS", 10, minimum=1)
 

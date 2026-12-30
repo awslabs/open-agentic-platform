@@ -193,3 +193,23 @@ def test_a_tool_call_longer_than_the_connect_bound_is_not_cut(backend):
     assert result["status"] == "success", result
     assert f"slept {seconds}" in result["content"][0]["text"]
     assert elapsed >= seconds
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [("0", 1), ("-5", 1), ("abc", 10), ("", 10), ("2.5", 10), (" 7 ", 7), ("3", 3), (None, 10)],
+)
+def test_connect_timeout_env_parsing(monkeypatch, raw, expected):
+    import importlib
+
+    import app.config as cfg
+
+    if raw is None:
+        monkeypatch.delenv("MCP_CONNECT_TIMEOUT_SECONDS", raising=False)
+    else:
+        monkeypatch.setenv("MCP_CONNECT_TIMEOUT_SECONDS", raw)
+    try:
+        assert importlib.reload(cfg).Config().MCP_CONNECT_TIMEOUT_SECONDS == expected
+    finally:
+        monkeypatch.undo()
+        importlib.reload(cfg)  # back to the process environment for later tests
