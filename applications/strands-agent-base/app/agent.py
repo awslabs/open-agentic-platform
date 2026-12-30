@@ -1,5 +1,6 @@
 """Strands agent initialization — per-session agents with AgentCore memory."""
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -194,12 +195,98 @@ def _detached_otel_context():
 # Connecting to an MCP server can fail transiently on a fresh cluster: the pod
 # can be scheduled before a backend Deployment or its agentgateway route is
 # Ready (commonly a 404 for a route not registered yet, or a 500/503 from the
-# gateway). We do NOT retry in-process — _open makes ONE fast attempt per server
-# and never raises, so neither startup nor the request path ever blocks. Recovery
+# gateway). We do NOT retry in-process — _open makes ONE attempt per server,
+# bounded by MCP_CONNECT_TIMEOUT_SECONDS, and never raises, so neither startup
+# nor the request path blocks for longer than that per server. Recovery
 # is delegated to Kubernetes via the /ready probe (see mcp_readiness): it
 # reconnects any not-yet-connected server every periodSeconds and the pod stays
 # out of the Service until its full toolset is up. A 404 is therefore just
 # retried on the next probe instead of being treated as permanent.
+
+
+# How long a timed-out connect attempt gets to wind down after its background
+# loop is cancelled, so the half-started client is normally stopped before the
+# caller (and the /ready lock) moves on. Past it the attempt is abandoned and
+# stops itself when it ends.
+_MCP_ABORT_GRACE_SECONDS = 2.0
+
+
+def _abort_background_loop(client: MCPClient) -> None:
+    """Cancel every task on *client*'s background event loop (best effort).
+
+    MCPClient.start() honours startup_timeout only on its own wait: on timeout
+    it calls stop(), which joins the background thread, and that thread stays
+    blocked in the MCP handshake until the httpx read timeout (300 s by
+    default). list_tools_sync() has no timeout at all. Cancelling the loop's
+    tasks unblocks both. The attribute is private to strands; the black-hole
+    tests in test_mcp_pools.py run the real MCPClient so a rename shows up there.
+    """
+    loop = getattr(client, "_background_thread_event_loop", None)
+    if loop is None:
+        return
+
+    def _cancel_all() -> None:
+        for task in asyncio.all_tasks(loop):
+            task.cancel()
+
+    try:
+        loop.call_soon_threadsafe(_cancel_all)
+    except RuntimeError:  # loop already closed: the attempt has ended
+        pass
+
+
+def _start_and_list_bounded(client: MCPClient, timeout: float) -> list:
+    """Run client.start() and the initial list_tools_sync() within *timeout* seconds.
+
+    Returns the tools, or raises the attempt's error, or TimeoutError when the
+    backend does not answer in time (for example one that accepts the TCP
+    connection and never replies). On any failure the client is stopped, or
+    stops itself once the abandoned attempt ends, so no live connection leaks.
+    Only connecting is bounded: the client's own timeouts, which also govern
+    tool calls, are left as they are.
+    """
+    state: dict = {"tools": None, "error": None, "abandoned": False}
+    state_lock = threading.Lock()
+    finished = threading.Event()
+
+    def _stop_quietly() -> None:
+        try:
+            with _detached_otel_context():
+                client.stop(None, None, None)
+        except Exception:
+            pass
+
+    def _attempt() -> None:
+        try:
+            with _detached_otel_context():
+                client.start()
+                tools = client.list_tools_sync()
+        except BaseException as exc:  # worker thread: hand every error to the caller
+            _stop_quietly()
+            with state_lock:
+                state["error"] = exc
+        else:
+            with state_lock:
+                state["tools"] = tools
+                abandoned = state["abandoned"]
+            if abandoned:  # the caller gave up: do not keep a connection nobody holds
+                _stop_quietly()
+        finally:
+            finished.set()
+
+    threading.Thread(target=_attempt, name="mcp-connect", daemon=True).start()
+    finished.wait(timeout)
+    with state_lock:
+        if state["tools"] is None and state["error"] is None:
+            state["abandoned"] = True
+        tools, error, abandoned = state["tools"], state["error"], state["abandoned"]
+    if abandoned:
+        _abort_background_loop(client)
+        finished.wait(_MCP_ABORT_GRACE_SECONDS)
+        raise TimeoutError(f"no answer within {timeout}s (connect and tools/list)")
+    if error is not None:
+        raise error
+    return tools
 
 
 def _build_client(pool: "_McpPool", url: str) -> MCPClient:
@@ -208,27 +295,22 @@ def _build_client(pool: "_McpPool", url: str) -> MCPClient:
     Runs under a detached OTEL context so the transport's background loop does
     not capture the active request span (see _detached_otel_context). On any
     failure the half-started client is closed so nothing leaks and the error is
-    re-raised, so the caller can act on it: _open logs it and moves on;
+    re-raised (a TimeoutError when the server does not answer within
+    MCP_CONNECT_TIMEOUT_SECONDS), so the caller can act on it: _open logs it and moves on;
     mcp_readiness reports it in the /ready 503 body. The pool lock guards the
     clients/tools mutation against the /ready probe thread running concurrently
     with the request path.
     """
     def _transport(u=url, p=pool):
+        # The client keeps the MCP default timeouts (long read): it also carries
+        # every tool call and the SSE stream, which must not be cut short. Only
+        # connecting is bounded, by _start_and_list_bounded below.
         http_client = create_mcp_http_client(headers=p.headers())
         return streamable_http_client(u, http_client=http_client)
 
-    client = MCPClient(_transport)
-    try:
-        with _detached_otel_context():
-            client.start()
-            server_tools = client.list_tools_sync()
-    except Exception:
-        try:
-            with _detached_otel_context():
-                client.stop(None, None, None)
-        except Exception:
-            pass
-        raise
+    timeout = config.MCP_CONNECT_TIMEOUT_SECONDS
+    client = MCPClient(_transport, startup_timeout=timeout)
+    server_tools = _start_and_list_bounded(client, timeout)
     with pool.lock:
         pool.clients.append(client)
         pool.tools.extend(server_tools)
@@ -238,14 +320,15 @@ def _build_client(pool: "_McpPool", url: str) -> MCPClient:
 
 
 def _open(pool: "_McpPool", urls: list) -> None:
-    """Connect every configured MCP server once. Never raises and never blocks:
+    """Connect every configured MCP server once. Never raises, and each attempt is
+    bounded by MCP_CONNECT_TIMEOUT_SECONDS:
     a server that isn't up yet is left unconnected and recovered later by the
     /ready probe (mcp_readiness), which keeps the pod out of the Service until
     the toolset is complete."""
     for url in urls:
         logger.info(f"Connecting to MCP server: {url}")
         try:
-            _build_client(pool, url)  # one fast attempt — never blocks
+            _build_client(pool, url)  # one bounded attempt — never raises
         except Exception as exc:
             logger.warning(f"  MCP server {url} not ready (will retry via /ready probe): {exc}")
     pool.connected_at = time.monotonic()

@@ -32,7 +32,7 @@ def isolated_agent_state(monkeypatch, tmp_path):
     class FakeClient:
         instances: list = []
 
-        def __init__(self, factory):
+        def __init__(self, factory, **kwargs):
             self._factory = factory
             self.starts = 0
             self.stops = 0
