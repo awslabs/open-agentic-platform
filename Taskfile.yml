@@ -250,9 +250,10 @@ tasks:
   platform:install:
     desc: Provision the base EKS platform
     cmds:
+      - task: platform:preflight
       - task: platform:clone
       - task: platform:configure
-      - cd {{.PLATFORM_DIR}} && task install
+      - task: platform:run-install
 
   platform:upgrade:
     desc: Upgrade the base platform to the configured ref
@@ -264,9 +265,10 @@ tasks:
       # it), leaving stale platform code while platform:configure then writes
       # revision: {{.PLATFORM_REF}} over it. platform:clone does the explicit-refspec
       # fetch + forced detached checkout that actually updates the working tree.
+      - task: platform:preflight
       - task: platform:clone
       - task: platform:configure
-      - cd {{.PLATFORM_DIR}} && task install
+      - task: platform:run-install
 
   # ─── Spokes ──────────────────────────────────────────────────────────────────
 
@@ -727,3 +729,50 @@ tasks:
     cmds:
       - kubectl --context {{.HUB_CLUSTER_NAME}} delete application agent-platform-addons -n argocd --ignore-not-found
       - printf '\n✓ Agentic platform bootstrap removed. ArgoCD will prune agentic components.\n'
+
+  # ─── Platform helpers (used by platform:install and platform:upgrade) ─────────
+
+  platform:preflight:
+    internal: true
+    # Runs before anything is cloned or created. The kind-kro-ack and kind-crossplane
+    # providers create the hub's Argo CD EKS capability with the IAM Identity Center
+    # instance. With an empty instanceArn that capability is never created, and the
+    # install fails much later, at hub:apply-root-appset, without naming the cause.
+    # adminGroupId is deliberately NOT required: the provider creates or discovers the
+    # admin group when it is empty. Other providers are not checked.
+    cmds:
+      - |
+        case "{{.CLUSTER_PROVIDER}}" in
+          kind-kro-ack|kind-crossplane) ;;
+          *) exit 0 ;;
+        esac
+        # Read from the config here rather than pasting the values into the script.
+        missing=""
+        for KEY in instanceArn region; do
+          VAL=$(yq -r ".identityCenter.$KEY // \"\"" {{.CONFIG_FILE}})
+          [ -n "$VAL" ] || missing="$missing identityCenter.$KEY"
+        done
+        if [ -n "$missing" ]; then
+          printf 'ERROR: %s empty in %s.\n' "${missing# }" "{{.CONFIG_FILE}}" >&2
+          printf '  clusterProvider "%s" creates the Argo CD capability with your IAM Identity Center\n' "{{.CLUSTER_PROVIDER}}" >&2
+          printf '  instance. Set identityCenter.instanceArn (arn:aws:sso:::instance/ssoins-...) and\n' >&2
+          printf '  identityCenter.region (the Region of that instance, which may differ from aws.region).\n' >&2
+          printf '  identityCenter.adminGroupId may stay empty: the platform then creates the admin group.\n' >&2
+          exit 1
+        fi
+
+  platform:run-install:
+    internal: true
+    # The child install makes bare `aws` calls, so it must see the configured profile in
+    # its environment (OAP's own calls pass --profile instead). AWS_PROFILE is exported
+    # only for a named aws.profile. An empty or "default" one leaves the caller's
+    # environment as it is, so environment credentials, a shell AWS_PROFILE and the EC2
+    # instance role keep working: an exported AWS_PROFILE=default fails with "profile
+    # not found" where no [default] profile exists.
+    cmds:
+      - |
+        PROFILE=$(yq -r '.aws.profile // ""' {{.CONFIG_FILE}})
+        if [ -n "$PROFILE" ] && [ "$PROFILE" != default ]; then
+          export AWS_PROFILE="$PROFILE" AWS_DEFAULT_PROFILE="$PROFILE"
+        fi
+        cd {{.PLATFORM_DIR}} && task install

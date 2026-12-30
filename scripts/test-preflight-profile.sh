@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# platform:preflight (identityCenter) and platform:run-install (aws.profile).
+# PASS/FAIL per case; exit code = number of failed cases.
+#
+# Each case copies the Taskfile.yml next to this folder (scripts/..) into a fresh
+# temp folder with its own config.local.yaml, points platform.repo at a local bare
+# repo built here, and runs the real task targets. The fake platform's `install`
+# task prints "platform installed" and the AWS_PROFILE / AWS_DEFAULT_PROFILE it
+# sees. `curl` is stubbed to fail so the EC2 metadata probe in the Taskfile vars
+# answers "not EC2". Fully offline: no aws, kubectl or network call.
+#
+# Cases:
+#   1  kind-kro-ack, empty instanceArn: refused, names instanceArn, nothing cloned
+#   2  kind-kro-ack, empty region: refused, names region
+#   3  no identityCenter block at all: refused
+#   4  instanceArn and region set, adminGroupId empty: accepted, platform installs
+#   5  kind-crossplane, empty identityCenter: refused
+#   6  terraform, empty identityCenter: not checked here, platform installs
+#   7  platform:upgrade, empty instanceArn: refused
+#   8  named aws.profile, shell AWS_PROFILE set: the child sees the config profile
+#   9  no aws.profile, shell AWS_PROFILE set: the child keeps the shell value
+#  10  no aws.profile, no shell AWS_PROFILE: the child sees none
+#  11  aws.profile "default", no shell AWS_PROFILE: the child sees none
+#  12  aws.profile "default", shell AWS_PROFILE set: the child keeps the shell value
+#  13  platform:upgrade, named aws.profile: the child sees it
+#
+# usage: scripts/test-preflight-profile.sh
+# Requires: task, yq, git.
+set -uo pipefail
+
+for t in task yq git; do
+  command -v "$t" >/dev/null || { echo "missing: $t" >&2; exit 1; }
+done
+
+TASKFILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/Taskfile.yml"
+[ -f "$TASKFILE" ] || { echo "missing: $TASKFILE" >&2; exit 1; }
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/test-preflight-profile.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+FAILS=0
+
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_ADVICE=0
+export GIT_AUTHOR_NAME="test" GIT_AUTHOR_EMAIL="test@example.invalid"
+export GIT_COMMITTER_NAME="test" GIT_COMMITTER_EMAIL="test@example.invalid"
+# Start every case from a known environment; cases set AWS_PROFILE themselves.
+unset AWS_PROFILE AWS_DEFAULT_PROFILE
+
+mkdir -p "$WORK/bin"
+printf '#!/bin/sh\nexit 7\n' > "$WORK/bin/curl"
+chmod +x "$WORK/bin/curl"
+export PATH="$WORK/bin:$PATH"
+
+pass() { printf 'PASS  %-3s %s\n' "$1" "$2"; }
+fail() { # fail <id> <description> <reason> [log]
+  printf 'FAIL  %-3s %s: %s\n' "$1" "$2" "$3"
+  if [ -n "${4:-}" ] && [ -f "$4" ]; then
+    echo "      --- task output ---"
+    sed 's/^/      /' "$4"
+  fi
+  FAILS=$((FAILS + 1))
+}
+
+# ------------------------------------------------------------ fake platform
+UPSTREAM="$WORK/platform.git"
+SRC="$WORK/platform-src"
+git init --quiet --bare "$UPSTREAM"
+git init --quiet -b main "$SRC"
+cat > "$SRC/Taskfile.yml" <<'EOF'
+version: '3'
+tasks:
+  install:
+    cmds:
+      - echo platform installed
+      - 'if [ "${AWS_PROFILE+x}" = x ]; then echo "child AWS_PROFILE=[$AWS_PROFILE]"; else echo "child AWS_PROFILE unset"; fi'
+      - 'if [ "${AWS_DEFAULT_PROFILE+x}" = x ]; then echo "child AWS_DEFAULT_PROFILE=[$AWS_DEFAULT_PROFILE]"; else echo "child AWS_DEFAULT_PROFILE unset"; fi'
+EOF
+# A real platform ref carries the S3BucketApp RGD; an install-time check of the
+# platform revision may look for it, which is not what this test is about.
+RGD=gitops/addons/charts/kro/resource-groups/manifests/rg-s3-bucket-app.yaml
+mkdir -p "$SRC/$(dirname "$RGD")" && echo "kind: ResourceGraphDefinition" > "$SRC/$RGD"
+git -C "$SRC" add -A
+git -C "$SRC" commit --quiet -m one
+git -C "$SRC" push --quiet "$UPSTREAM" refs/heads/main
+
+ARN='arn:aws:sso:::instance/ssoins-0000000000000000'
+
+# consumer <name> <provider> <instanceArn> <region> <profile|-> [noidc]
+# "-" as profile leaves aws.profile out; "noidc" leaves identityCenter out.
+consumer() {
+  local dir="$WORK/$1"
+  mkdir -p "$dir"
+  cp "$TASKFILE" "$dir/Taskfile.yml"
+  {
+    printf 'platform:\n  repo: "file://%s"\n  ref: "main"\n  clusterProvider: "%s"\n' "$UPSTREAM" "$2"
+    printf 'aws:\n  region: "us-west-2"\n'
+    [ "$5" != "-" ] && printf '  profile: "%s"\n' "$5"
+    if [ "${6:-}" != noidc ]; then
+      printf 'identityCenter:\n  instanceArn: "%s"\n  region: "%s"\n  adminGroupId: ""\n' "$3" "$4"
+    fi
+  } > "$dir/config.local.yaml"
+  echo "$dir"
+}
+run_task() { # run_task <dir> <log> <target> [AWS_PROFILE value for the caller]
+  if [ $# -ge 4 ]; then
+    (cd "$1" && AWS_PROFILE="$4" task --silent "$3") >"$2" 2>&1
+  else
+    (cd "$1" && task --silent "$3") >"$2" 2>&1
+  fi
+}
+
+# expect_refusal <id> <desc> <dir> <target> <grep pattern>
+expect_refusal() {
+  local L="$WORK/$1.log" rc
+  run_task "$3" "$L" "$4"; rc=$?
+  if [ "$rc" -eq 0 ]; then
+    fail "$1" "$2" "exit 0, expected a refusal" "$L"
+  elif ! grep -q -- "$5" "$L"; then
+    fail "$1" "$2" "exit $rc but no '$5' in the output" "$L"
+  elif grep -q 'platform installed' "$L"; then
+    fail "$1" "$2" "the platform install ran" "$L"
+  elif [ -d "$3/.platform" ]; then
+    fail "$1" "$2" "refused only after .platform was cloned" "$L"
+  else
+    pass "$1" "$2"
+  fi
+}
+
+# expect_install <id> <desc> <dir> <target> <expected AWS_PROFILE line> <expected AWS_DEFAULT_PROFILE line> [caller AWS_PROFILE]
+expect_install() {
+  local L="$WORK/$1.log" rc
+  if [ $# -ge 7 ]; then run_task "$3" "$L" "$4" "$7"; else run_task "$3" "$L" "$4"; fi
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    fail "$1" "$2" "exit $rc" "$L"
+  elif ! grep -q 'platform installed' "$L"; then
+    fail "$1" "$2" "no 'platform installed' line" "$L"
+  elif ! grep -qxF "$5" "$L"; then
+    fail "$1" "$2" "expected '$5'" "$L"
+  elif ! grep -qxF "$6" "$L"; then
+    fail "$1" "$2" "expected '$6'" "$L"
+  else
+    pass "$1" "$2"
+  fi
+}
+
+U='child AWS_PROFILE unset'
+UD='child AWS_DEFAULT_PROFILE unset'
+
+expect_refusal 1 "kind-kro-ack, empty instanceArn" \
+  "$(consumer c1 kind-kro-ack "" us-east-1 -)" platform:install 'identityCenter.instanceArn'
+expect_refusal 2 "kind-kro-ack, empty region" \
+  "$(consumer c2 kind-kro-ack "$ARN" "" -)" platform:install 'identityCenter.region'
+expect_refusal 3 "no identityCenter block" \
+  "$(consumer c3 kind-kro-ack "" "" - noidc)" platform:install 'identityCenter.instanceArn identityCenter.region'
+expect_install 4 "instanceArn and region set, adminGroupId empty" \
+  "$(consumer c4 kind-kro-ack "$ARN" us-east-1 -)" platform:install "$U" "$UD"
+expect_refusal 5 "kind-crossplane, empty identityCenter" \
+  "$(consumer c5 kind-crossplane "" "" -)" platform:install 'identityCenter.instanceArn'
+expect_install 6 "terraform, empty identityCenter is not checked" \
+  "$(consumer c6 terraform "" "" -)" platform:install "$U" "$UD"
+expect_refusal 7 "platform:upgrade, empty instanceArn" \
+  "$(consumer c7 kind-kro-ack "" us-east-1 -)" platform:upgrade 'identityCenter.instanceArn'
+expect_install 8 "named aws.profile wins over the shell AWS_PROFILE" \
+  "$(consumer c8 kind-kro-ack "$ARN" us-east-1 cfgprof)" platform:install \
+  'child AWS_PROFILE=[cfgprof]' 'child AWS_DEFAULT_PROFILE=[cfgprof]' shellprof
+expect_install 9 "no aws.profile keeps the shell AWS_PROFILE" \
+  "$(consumer c9 kind-kro-ack "$ARN" us-east-1 -)" platform:install \
+  'child AWS_PROFILE=[shellprof]' "$UD" shellprof
+expect_install 10 "no aws.profile, no shell AWS_PROFILE: none exported" \
+  "$(consumer c10 kind-kro-ack "$ARN" us-east-1 -)" platform:install "$U" "$UD"
+expect_install 11 "aws.profile default, no shell AWS_PROFILE: none exported" \
+  "$(consumer c11 kind-kro-ack "$ARN" us-east-1 default)" platform:install "$U" "$UD"
+expect_install 12 "aws.profile default keeps the shell AWS_PROFILE" \
+  "$(consumer c12 kind-kro-ack "$ARN" us-east-1 default)" platform:install \
+  'child AWS_PROFILE=[shellprof]' "$UD" shellprof
+expect_install 13 "platform:upgrade passes a named aws.profile" \
+  "$(consumer c13 kind-kro-ack "$ARN" us-east-1 cfgprof)" platform:upgrade \
+  'child AWS_PROFILE=[cfgprof]' 'child AWS_DEFAULT_PROFILE=[cfgprof]'
+
+echo "failed: $FAILS"
+exit "$FAILS"
