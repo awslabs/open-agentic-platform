@@ -23,6 +23,13 @@
 #  11  aws.profile "default", no shell AWS_PROFILE: the child sees none
 #  12  aws.profile "default", shell AWS_PROFILE set: the child keeps the shell value
 #  13  platform:upgrade, named aws.profile: the child sees it
+#  14  kind-kro-ack, whitespace-only instanceArn: refused like an empty one
+#  15  agentic:seed-observability, named aws.profile, shell AWS_PROFILE set: the
+#      platform's seed task sees the config profile
+#  16  agentic:seed-observability, no aws.profile: the seed task keeps the shell value
+#
+# The fake platform does not model the real providers' own read of aws.profile from
+# .platform/config.local.yaml; it shows only what OAP passes in the environment.
 #
 # usage: scripts/test-preflight-profile.sh
 # Requires: task, yq, git.
@@ -49,7 +56,18 @@ unset AWS_PROFILE AWS_DEFAULT_PROFILE
 
 mkdir -p "$WORK/bin"
 printf '#!/bin/sh\nexit 7\n' > "$WORK/bin/curl"
-chmod +x "$WORK/bin/curl"
+# agentic:seed-observability makes its own aws and kubectl calls before it calls the
+# platform; answer them with fixed fake values.
+cat > "$WORK/bin/aws" <<'EOF'
+#!/bin/sh
+case "$1 $2" in
+  "grafana list-workspaces") echo "g-test.grafana-workspace.example.invalid" ;;
+  "secretsmanager get-secret-value") echo '{"metadata":"{}"}' ;;
+esac
+exit 0
+EOF
+printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/kubectl"
+chmod +x "$WORK/bin/curl" "$WORK/bin/aws" "$WORK/bin/kubectl"
 export PATH="$WORK/bin:$PATH"
 
 pass() { printf 'PASS  %-3s %s\n' "$1" "$2"; }
@@ -75,6 +93,11 @@ tasks:
       - echo platform installed
       - 'if [ "${AWS_PROFILE+x}" = x ]; then echo "child AWS_PROFILE=[$AWS_PROFILE]"; else echo "child AWS_PROFILE unset"; fi'
       - 'if [ "${AWS_DEFAULT_PROFILE+x}" = x ]; then echo "child AWS_DEFAULT_PROFILE=[$AWS_DEFAULT_PROFILE]"; else echo "child AWS_DEFAULT_PROFILE unset"; fi'
+  kind-kro-ack:secrets-manager:seed-observability:
+    cmds:
+      - echo platform seeded
+      - 'if [ "${AWS_PROFILE+x}" = x ]; then echo "seed AWS_PROFILE=[$AWS_PROFILE]"; else echo "seed AWS_PROFILE unset"; fi'
+      - 'if [ "${AWS_DEFAULT_PROFILE+x}" = x ]; then echo "seed AWS_DEFAULT_PROFILE=[$AWS_DEFAULT_PROFILE]"; else echo "seed AWS_DEFAULT_PROFILE unset"; fi'
 EOF
 # A real platform ref carries the S3BucketApp RGD; an install-time check of the
 # platform revision may look for it, which is not what this test is about.
@@ -178,6 +201,34 @@ expect_install 12 "aws.profile default keeps the shell AWS_PROFILE" \
 expect_install 13 "platform:upgrade passes a named aws.profile" \
   "$(consumer c13 kind-kro-ack "$ARN" us-east-1 cfgprof)" platform:upgrade \
   'child AWS_PROFILE=[cfgprof]' 'child AWS_DEFAULT_PROFILE=[cfgprof]'
+expect_refusal 14 "kind-kro-ack, whitespace-only instanceArn" \
+  "$(consumer c14 kind-kro-ack " " us-east-1 -)" platform:install 'identityCenter.instanceArn'
+
+# expect_seed <id> <desc> <dir> <expected AWS_PROFILE line> <expected AWS_DEFAULT_PROFILE line> <caller AWS_PROFILE>
+# platform:install first (it clones .platform), then agentic:seed-observability.
+expect_seed() {
+  local L="$WORK/$1.log" rc
+  run_task "$3" "$L.install" platform:install; rc=$?
+  if [ "$rc" -ne 0 ]; then fail "$1" "$2" "platform:install exit $rc" "$L.install"; return; fi
+  run_task "$3" "$L" agentic:seed-observability "$6"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    fail "$1" "$2" "exit $rc" "$L"
+  elif ! grep -q 'platform seeded' "$L"; then
+    fail "$1" "$2" "no 'platform seeded' line" "$L"
+  elif ! grep -qxF "$4" "$L"; then
+    fail "$1" "$2" "expected '$4'" "$L"
+  elif ! grep -qxF "$5" "$L"; then
+    fail "$1" "$2" "expected '$5'" "$L"
+  else
+    pass "$1" "$2"
+  fi
+}
+expect_seed 15 "seed-observability: named aws.profile wins over the shell AWS_PROFILE" \
+  "$(consumer c15 kind-kro-ack "$ARN" us-east-1 cfgprof)" \
+  'seed AWS_PROFILE=[cfgprof]' 'seed AWS_DEFAULT_PROFILE=[cfgprof]' shellprof
+expect_seed 16 "seed-observability: no aws.profile keeps the shell AWS_PROFILE" \
+  "$(consumer c16 kind-kro-ack "$ARN" us-east-1 -)" \
+  'seed AWS_PROFILE=[shellprof]' 'seed AWS_DEFAULT_PROFILE unset' shellprof
 
 echo "failed: $FAILS"
 exit "$FAILS"

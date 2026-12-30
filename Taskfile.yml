@@ -253,7 +253,7 @@ tasks:
       - task: platform:preflight
       - task: platform:clone
       - task: platform:configure
-      - task: platform:run-install
+      - task: platform:run
 
   platform:upgrade:
     desc: Upgrade the base platform to the configured ref
@@ -268,7 +268,7 @@ tasks:
       - task: platform:preflight
       - task: platform:clone
       - task: platform:configure
-      - task: platform:run-install
+      - task: platform:run
 
   # ─── Spokes ──────────────────────────────────────────────────────────────────
 
@@ -660,7 +660,8 @@ tasks:
       # Keycloak SAML update, spoke scraper data). This populates hub/secrets with
       # the fields that grafana-admin-credentials and grafana-amp-creds ExternalSecrets need.
       # Provider-scoped: must match platform.clusterProvider, not a fixed provider.
-      - cd {{.PLATFORM_DIR}} && task {{.CLUSTER_PROVIDER}}:secrets-manager:seed-observability
+      - task: platform:run
+        vars: { CMD: '{{.CLUSTER_PROVIDER}}:secrets-manager:seed-observability' }
 
   # ─── Ingress / Domain Post-Install ───────────────────────────────────────────
 
@@ -730,7 +731,7 @@ tasks:
       - kubectl --context {{.HUB_CLUSTER_NAME}} delete application agent-platform-addons -n argocd --ignore-not-found
       - printf '\n✓ Agentic platform bootstrap removed. ArgoCD will prune agentic components.\n'
 
-  # ─── Platform helpers (used by platform:install and platform:upgrade) ─────────
+  # ─── Platform helpers ────────────────────────────────────────────────────────
 
   platform:preflight:
     internal: true
@@ -749,7 +750,7 @@ tasks:
         # Read from the config here rather than pasting the values into the script.
         missing=""
         for KEY in instanceArn region; do
-          VAL=$(yq -r ".identityCenter.$KEY // \"\"" {{.CONFIG_FILE}})
+          VAL=$(yq -r ".identityCenter.$KEY // \"\"" {{.CONFIG_FILE}} | tr -d '[:space:]')
           [ -n "$VAL" ] || missing="$missing identityCenter.$KEY"
         done
         if [ -n "$missing" ]; then
@@ -761,18 +762,19 @@ tasks:
           exit 1
         fi
 
-  platform:run-install:
+  platform:run:
     internal: true
-    # The child install makes bare `aws` calls, so it must see the configured profile in
-    # its environment (OAP's own calls pass --profile instead). AWS_PROFILE is exported
-    # only for a named aws.profile. An empty or "default" one leaves the caller's
-    # environment as it is, so environment credentials, a shell AWS_PROFILE and the EC2
-    # instance role keep working: an exported AWS_PROFILE=default fails with "profile
-    # not found" where no [default] profile exists.
+    # Runs `task <CMD>` (default: install) in the platform checkout. Every call into the
+    # platform goes through here, so the whole install uses one AWS profile. The platform
+    # makes bare `aws` calls and go-task gives a shell AWS_PROFILE priority over the
+    # platform's own env: entry, so a named aws.profile is exported here, together with
+    # AWS_DEFAULT_PROFILE. An empty or "default" one leaves the caller's environment as
+    # it is, so environment credentials, a shell AWS_PROFILE and the EC2 instance role
+    # keep working in this shell.
     cmds:
       - |
         PROFILE=$(yq -r '.aws.profile // ""' {{.CONFIG_FILE}})
         if [ -n "$PROFILE" ] && [ "$PROFILE" != default ]; then
           export AWS_PROFILE="$PROFILE" AWS_DEFAULT_PROFILE="$PROFILE"
         fi
-        cd {{.PLATFORM_DIR}} && task install
+        cd {{.PLATFORM_DIR}} && task {{.CMD | default "install"}}
