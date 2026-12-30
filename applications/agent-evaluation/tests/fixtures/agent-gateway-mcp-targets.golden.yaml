@@ -1,0 +1,225 @@
+---
+# Source: agent-gateway/templates/backend.yaml
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: mcp-servers-backend
+  namespace: mcp-example
+spec:
+  mcp:
+    targets:
+    - name: code
+      static:
+        host: code.example.svc.cluster.local
+        port: 8080
+        protocol: StreamableHTTP
+    - name: browser
+      static:
+        host: browser.example.svc.cluster.local
+        port: 8080
+        protocol: StreamableHTTP
+---
+# Source: agent-gateway/templates/keycloak-backend.yaml
+# Static backend to Keycloak's PUBLIC hostname (parsed from global.keycloak.issuerUrl),
+# used by jwt-policy.yaml and mcp-policy.yaml to fetch the JWKS over HTTPS.
+#
+# Deliberately NOT a Service backendRef to a cluster-internal keycloak Service:
+# Keycloak is hub-only (see OAP steering, project.md), so on a spoke a Service
+# backendRef resolves nothing (no such host) and the JWT policy is permanently
+# stuck PartiallyValid retrying forever. Using the same public URL every
+# JWT-validating workload already authenticates against removes the
+# hub-vs-spoke branch entirely: one code path, works on both.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: keycloak-jwks
+  namespace: agentgateway-system
+spec:
+  static:
+    host: "idp.example.com"
+    port: 443
+  policies:
+    tls: {}
+---
+# Source: agent-gateway/templates/caller-identity-policy.yaml
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: caller-identity-policy
+  namespace: agentgateway-system
+spec:
+  strategy:
+    inheritance: Override
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: agentgateway-proxy
+  traffic:
+    transformation:
+      request:
+        set:
+        - name: X-Forwarded-User
+          value: 'jwt.sub'
+        - name: X-Forwarded-Agent
+          value: 'jwt.sub.startsWith("system:serviceaccount:") ? jwt.sub : ""'
+        remove:
+        - X-Delegated-User
+---
+# Source: agent-gateway/templates/credential-passthrough-policy.yaml
+# Restores the caller's bearer token onto requests the gateway forwards upstream.
+#
+# Why this exists: jwt-policy.yaml authenticates the caller at the gateway edge,
+# and that validation consumes the credential. The CRD documents the behaviour on
+# this very field: "Reuses a client token already validated by another policy.
+# Those policies may strip client credentials; passthrough adds the original
+# token back to the backend request." Verified on oap-dev: without this policy an
+# agent pod receives no `authorization` header at all (observed header set was
+# accept, content-length, content-type, host, user-agent), so the agent falls
+# back to its own ServiceAccount token for outbound MCP calls and the caller's
+# identity is silently lost. Same class of default as Envoy's jwt_authn
+# `forward: false` (envoyproxy/gateway#2295).
+#
+# Scoped to the Gateway, matching jwt-policy.yaml, so it covers both hops that
+# traverse the proxy: client -> agent, and agent -> MCP server.
+#
+# Tradeoff to be aware of: passthrough hands the caller's original token to the
+# backend unchanged, so a tool backend receives a credential usable wherever that
+# token is accepted. Narrowing that is what `backend.auth.oauthTokenExchange`
+# is for (exchange the caller's token for a per-tool, reduced-scope token before
+# it leaves the proxy); see docs/architecture/agent-identity-and-token-exchange.md.
+# Set credentialPassthrough.enabled=false on clusters that adopt exchange instead.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: credential-passthrough-policy
+  namespace: agentgateway-system
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: agentgateway-proxy
+  backend:
+    auth:
+      passthrough: {}
+---
+# Source: agent-gateway/templates/jwt-policy.yaml
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: jwt-auth-policy
+  namespace: agentgateway-system
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: agentgateway-proxy
+  traffic:
+    jwtAuthentication:
+      mode: Strict
+      providers:
+      # Human callers — Keycloak
+      - issuer: "https://idp.example.com/keycloak/realms/platform"
+        jwks:
+          remote:
+            jwksPath: "/keycloak/realms/platform/protocol/openid-connect/certs"
+            cacheDuration: "5m"
+            backendRef:
+              group: agentgateway.dev
+              kind: AgentgatewayBackend
+              name: keycloak-jwks
+              namespace: agentgateway-system
+    authorization:
+      action: Allow
+      policy:
+        matchExpressions:
+        - "(has(jwt.realm_access) && jwt.realm_access.roles.exists(r, r == \"default-roles-platform\")) && !(has(jwt.sub) && jwt.sub.startsWith(\"system:serviceaccount:\"))"
+---
+# Source: agent-gateway/templates/mcp-policy.yaml
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: mcp-server-authn
+  namespace: mcp-example
+spec:
+  targetRefs:
+  - group: agentgateway.dev
+    kind: AgentgatewayBackend
+    name: mcp-servers-backend
+  backend:
+    mcp:
+      authentication:
+        issuer: "https://idp.example.com/keycloak/realms/platform"
+        jwks:
+          backendRef:
+            name: keycloak-jwks
+            group: agentgateway.dev
+            kind: AgentgatewayBackend
+            namespace: agentgateway-system
+          jwksPath: "/keycloak/realms/platform/protocol/openid-connect/certs"
+        audiences:
+        - "mcp-client"
+        mode: Strict
+        provider: Keycloak
+        resourceMetadata:
+          resource: ""
+          authorizationServers:
+          - "https://idp.example.com/keycloak/realms/platform"
+          scopesSupported:
+          - email
+          - openid
+          - profile
+          bearerMethodsSupported:
+          - header
+          - body
+          - query
+---
+# Source: agent-gateway/templates/gateway.yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: agentgateway-proxy
+  namespace: agentgateway-system
+spec:
+  gatewayClassName: agentgateway
+  listeners:
+  - name: http
+    port: 8080
+    protocol: HTTP
+    allowedRoutes:
+      namespaces:
+        from: All
+---
+# Source: agent-gateway/templates/httproute.yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: mcp-servers-route
+  namespace: mcp-example
+spec:
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: agentgateway-proxy
+    namespace: agentgateway-system
+  rules:
+  - backendRefs:
+    - name: mcp-servers-backend
+      group: agentgateway.dev
+      kind: AgentgatewayBackend
+      weight: 1
+    matches:
+    - path:
+        type: PathPrefix
+        value: /sse
+    - path:
+        type: PathPrefix
+        value: /mcp
+    - path:
+        type: PathPrefix
+        value: /.well-known/oauth-protected-resource/mcp
+    - path:
+        type: PathPrefix
+        value: /.well-known/oauth-authorization-server/mcp
+    - path:
+        type: PathPrefix
+        value: /keycloak/realms/platform/protocol/openid-connect/certs

@@ -43,7 +43,7 @@ ingress:
 # Static MCP backend for the multiplexed /mcp and /sse routes (templates/backend.yaml,
 # templates/httproute.yaml, templates/mcp-policy.yaml). Empty by default: nothing in this
 # repo deploys a shared MCP server, so the chart renders no backend, no route and no MCP
-# auth policy, and /mcp on the agents host returns 404. MCP servers deployed as
+# auth policy, and /mcp on the agents host returns 404 (401 without a token). MCP servers deployed as
 # mcp-server components get their own route at /mcp/<server-name>, which is the supported
 # entry point. Set targets only for MCP servers you run yourself, for example:
 #   targets:

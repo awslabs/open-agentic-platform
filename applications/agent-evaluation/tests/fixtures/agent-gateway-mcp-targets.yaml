@@ -1,0 +1,21 @@
+# Values for the golden render in tests/test_agent_gateway_mcp_route.py.
+global:
+  clusterName: c1
+  awsRegion: us-west-2
+  awsAccountId: "111122223333"
+  keycloak:
+    issuerUrl: https://idp.example.com/keycloak/realms/platform
+mcpAuth:
+  enabled: true
+mcpBackend:
+  # Not the chart default, so a hard-coded namespace shows in the render.
+  namespace: mcp-example
+  targets:
+    - name: code
+      host: code.example.svc.cluster.local
+      port: 8080
+      protocol: StreamableHTTP
+    - name: browser
+      host: browser.example.svc.cluster.local
+      port: 8080
+      protocol: StreamableHTTP

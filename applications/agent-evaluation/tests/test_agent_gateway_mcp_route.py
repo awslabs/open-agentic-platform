@@ -57,3 +57,14 @@ def test_mcp_auth_policy_needs_targets_and_points_at_the_backend(tmp_path):
     policy = [d for d in of_kind(docs, "AgentgatewayPolicy") if d["metadata"]["name"] == "mcp-server-authn"][0]
     assert policy["spec"]["targetRefs"][0]["name"] == "mcp-servers-backend"
     assert "mcp-servers-backend" in _names(of_kind(docs, "AgentgatewayBackend"))
+
+
+GOLDEN_VALUES = ROOT / "applications/agent-evaluation/tests/fixtures/agent-gateway-mcp-targets.yaml"
+GOLDEN = GOLDEN_VALUES.with_name("agent-gateway-mcp-targets.golden.yaml")
+
+
+def test_render_with_targets_is_byte_identical_to_the_pre_129_render():
+    # The golden file is the chart render from before #129 (targets were always rendered)
+    # with the same values. Setting targets must restore exactly that output.
+    from tests._guardrails_helm import render_text
+    assert render_text(CHART, "-f", str(GOLDEN_VALUES)) == GOLDEN.read_text()

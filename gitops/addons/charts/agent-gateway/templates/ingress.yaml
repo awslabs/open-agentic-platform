@@ -30,7 +30,9 @@ spec:
 ---
 {{- /* insecure: HTTP-only ingress, no cert (consumer terminates TLS upstream, e.g. CloudFront). Same convention as keycloak/argo-workflows. */}}
 {{- $insecure := eq (toString (.Values.global.insecure | default "false")) "true" }}
-# Primary ingress: /sse and OAuth discovery on the shared platform hostname.
+# Primary ingress: forwards /sse and OAuth discovery on the shared platform hostname to the
+# gateway. The gateway serves those paths only when mcpBackend.targets is set (httproute.yaml);
+# otherwise agents reach MCP servers at /mcp/<name> via the agents host or the NLB Service.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -89,9 +91,10 @@ spec:
   so any upstream TLS terminator behaves the same. Matching a provider string
   is what .kiro/steering/platform-portability.md rules out.
 
-  Agents stay reachable without this: the primary ingress serves /sse and
-  OAuth discovery on the shared host, path-based, and agentgateway-proxy also
-  has its own NLB Service.
+  Without this Ingress, the primary ingress still forwards /sse and OAuth
+  discovery on the shared host, path-based, but the gateway serves those paths
+  only when mcpBackend.targets is set. Otherwise agents reach /mcp/<name>
+  through agentgateway-proxy's own NLB Service.
 */}}
 {{- if and .Values.ingress.host (not $insecure) }}
 ---

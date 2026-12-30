@@ -196,8 +196,13 @@ kubectl run chat --rm -i --restart=Never --image=curlimages/curl -n default -- \
 TOKEN=$(curl -s -X POST "https://<DOMAIN>/keycloak/realms/platform/protocol/openid-connect/token" \
   -d "grant_type=password&client_id=mcp-client&username=user1&password=<PASSWORD>" | jq -r .access_token)
 
-curl -N http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/sse \
-  -H "Authorization: Bearer $TOKEN"
+# Each mcp-server component is served at /mcp/<server-name>. With the time server from
+# examples/mcp-servers/ applied, its component is mcp-time. That example sets
+# allowedAgents, so a user token gets 403 until you remove the field.
+curl -s -X POST http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/mcp/mcp-time \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
 ```
 
 ## EKS ArgoCD Capability Notes

@@ -232,6 +232,7 @@ agent-gateway:
       # (ingress.yaml gates on the host).
       agentHost: '{{ $d := index .metadata.annotations "ingress_domain_name" }}{{ $parent := splitList "." $d | rest | join "." }}{{ $auto := ternary (printf "agents.%s" $parent) (printf "agents.%s" $d) (gt (len (splitList "." $d)) 2) }}{{ if ne (index .metadata.labels "fleet_member") "control-plane" }}{{ $auto = $d }}{{ end }}{{ default $auto (index .metadata.annotations "agent_gateway_host") }}'
     mcpAuth:
+      # Used only by mcp-policy.yaml, which renders only when mcpBackend.targets is set.
       resourceMetadata:
         resource: '{{default "http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/sse" (index .metadata.annotations "agent_gateway_resource_url")}}'
     # Secretless workload identity (Shape A): trust the cluster's own EKS OIDC

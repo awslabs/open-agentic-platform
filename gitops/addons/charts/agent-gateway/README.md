@@ -8,12 +8,14 @@ auth policy, MCP access and, when enabled, agent guardrails on the model call.
 Each `mcp-server` component gets its own route at `/mcp/<server-name>`. That is the supported
 entry point.
 
-The chart also has a static, multiplexed MCP backend (`mcpBackend.targets`) served on `/mcp`,
-`/sse`, `/.well-known/oauth-protected-resource/mcp`,
-`/.well-known/oauth-authorization-server/mcp` and the Keycloak certs path. It is empty by
-default, so `backend.yaml`, `httproute.yaml` and `mcp-policy.yaml` render nothing and this chart no
-longer routes those paths (`/mcp` returns 404). Set `mcpBackend.targets` only for MCP servers you deploy yourself: a target whose
-Service does not exist makes every `/mcp` request fail with HTTP 500.
+The chart also has a static, multiplexed MCP backend (`mcpBackend.targets`) served on
+`/mcp`, `/sse`, `/.well-known/oauth-protected-resource/mcp`,
+`/.well-known/oauth-authorization-server/mcp` and the Keycloak certs path. It is empty
+by default, so `backend.yaml`, `httproute.yaml` and `mcp-policy.yaml` render nothing and
+the gateway does not route those paths: `/mcp` returns 404 (401 without a token). The
+primary Ingress still forwards `/sse` and OAuth discovery to the gateway. Set
+`mcpBackend.targets` only for MCP servers you deploy yourself: a target whose Service
+does not exist makes every `/mcp` request fail with HTTP 500.
 
 ## Agent guardrails
 
