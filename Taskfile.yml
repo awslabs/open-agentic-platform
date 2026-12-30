@@ -254,6 +254,7 @@ tasks:
       - task: platform:clone
       - task: platform:configure
       - task: platform:run
+        vars: { PLATFORM_TASK: install }
 
   platform:upgrade:
     desc: Upgrade the base platform to the configured ref
@@ -269,6 +270,7 @@ tasks:
       - task: platform:clone
       - task: platform:configure
       - task: platform:run
+        vars: { PLATFORM_TASK: install }
 
   # ─── Spokes ──────────────────────────────────────────────────────────────────
 
@@ -661,7 +663,7 @@ tasks:
       # the fields that grafana-admin-credentials and grafana-amp-creds ExternalSecrets need.
       # Provider-scoped: must match platform.clusterProvider, not a fixed provider.
       - task: platform:run
-        vars: { CMD: '{{.CLUSTER_PROVIDER}}:secrets-manager:seed-observability' }
+        vars: { PLATFORM_TASK: '{{.CLUSTER_PROVIDER}}:secrets-manager:seed-observability' }
 
   # ─── Ingress / Domain Post-Install ───────────────────────────────────────────
 
@@ -764,17 +766,25 @@ tasks:
 
   platform:run:
     internal: true
-    # Runs `task <CMD>` (default: install) in the platform checkout. Every call into the
-    # platform goes through here, so the whole install uses one AWS profile. The platform
-    # makes bare `aws` calls and go-task gives a shell AWS_PROFILE priority over the
-    # platform's own env: entry, so a named aws.profile is exported here, together with
-    # AWS_DEFAULT_PROFILE. An empty or "default" one leaves the caller's environment as
-    # it is, so environment credentials, a shell AWS_PROFILE and the EC2 instance role
-    # keep working in this shell.
+    # Runs `task <PLATFORM_TASK>` in the platform checkout. Every caller passes
+    # PLATFORM_TASK explicitly: there is no default, because go-task also reads template
+    # vars from the shell and a fallback would let an exported variable pick the task.
+    # Every call into the platform goes through here, so the whole install uses one AWS
+    # profile. The platform makes bare `aws` calls and go-task gives a shell AWS_PROFILE
+    # priority over the platform's own env: entry, so a named aws.profile is exported
+    # here, together with AWS_DEFAULT_PROFILE. An empty or "default" one leaves the
+    # caller's environment as it is, so environment credentials, a shell AWS_PROFILE and
+    # the EC2 instance role keep working in this shell.
+    requires:
+      vars: [PLATFORM_TASK]
     cmds:
       - |
-        PROFILE=$(yq -r '.aws.profile // ""' {{.CONFIG_FILE}})
+        if [ -z '{{.PLATFORM_TASK}}' ]; then
+          printf 'ERROR: platform:run needs PLATFORM_TASK, the platform task to run.\n' >&2
+          exit 1
+        fi
+        PROFILE=$(yq -r '.aws.profile // ""' {{.CONFIG_FILE}} | tr -d '[:space:]')
         if [ -n "$PROFILE" ] && [ "$PROFILE" != default ]; then
           export AWS_PROFILE="$PROFILE" AWS_DEFAULT_PROFILE="$PROFILE"
         fi
-        cd {{.PLATFORM_DIR}} && task {{.CMD | default "install"}}
+        cd {{.PLATFORM_DIR}} && task '{{.PLATFORM_TASK}}'

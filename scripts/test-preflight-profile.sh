@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# platform:preflight (identityCenter) and platform:run-install (aws.profile).
+# platform:preflight (identityCenter) and platform:run (aws.profile, PLATFORM_TASK).
 # PASS/FAIL per case; exit code = number of failed cases.
 #
 # Each case copies the Taskfile.yml next to this folder (scripts/..) into a fresh
@@ -7,7 +7,8 @@
 # repo built here, and runs the real task targets. The fake platform's `install`
 # task prints "platform installed" and the AWS_PROFILE / AWS_DEFAULT_PROFILE it
 # sees. `curl` is stubbed to fail so the EC2 metadata probe in the Taskfile vars
-# answers "not EC2". Fully offline: no aws, kubectl or network call.
+# answers "not EC2", and `aws` and `kubectl` are stubbed with fixed fake answers.
+# Fully offline: no real AWS, cluster or network call.
 #
 # Cases:
 #   1  kind-kro-ack, empty instanceArn: refused, names instanceArn, nothing cloned
@@ -27,6 +28,12 @@
 #  15  agentic:seed-observability, named aws.profile, shell AWS_PROFILE set: the
 #      platform's seed task sees the config profile
 #  16  agentic:seed-observability, no aws.profile: the seed task keeps the shell value
+#  17  platform:install with CMD and PLATFORM_TASK exported in the shell: the
+#      platform install still runs
+#  18  platform:upgrade, same shell variables: the platform install still runs
+#  19  agentic:seed-observability, same shell variables: the seed task still runs
+#  20  aws.profile " cfgprof " (padded): exported trimmed
+#  21  aws.profile " default " (padded): treated as default, nothing exported
 #
 # The fake platform does not model the real providers' own read of aws.profile from
 # .platform/config.local.yaml; it shows only what OAP passes in the environment.
@@ -125,12 +132,14 @@ consumer() {
   } > "$dir/config.local.yaml"
   echo "$dir"
 }
-run_task() { # run_task <dir> <log> <target> [AWS_PROFILE value for the caller]
-  if [ $# -ge 4 ]; then
-    (cd "$1" && AWS_PROFILE="$4" task --silent "$3") >"$2" 2>&1
-  else
-    (cd "$1" && task --silent "$3") >"$2" 2>&1
-  fi
+# run_task <dir> <log> <target> [AWS_PROFILE value for the caller]
+# EXTRA_ENV (space-separated NAME=value words) is added to the caller's environment.
+run_task() {
+  (
+    for kv in ${EXTRA_ENV:-}; do export "${kv?}"; done
+    [ $# -ge 4 ] && export AWS_PROFILE="$4"
+    cd "$1" && task --silent "$3"
+  ) >"$2" 2>&1
 }
 
 # expect_refusal <id> <desc> <dir> <target> <grep pattern>
@@ -229,6 +238,23 @@ expect_seed 15 "seed-observability: named aws.profile wins over the shell AWS_PR
 expect_seed 16 "seed-observability: no aws.profile keeps the shell AWS_PROFILE" \
   "$(consumer c16 kind-kro-ack "$ARN" us-east-1 -)" \
   'seed AWS_PROFILE=[shellprof]' 'seed AWS_DEFAULT_PROFILE unset' shellprof
+
+# A variable exported in the shell must not choose which platform task runs.
+EXTRA_ENV="CMD=bogus-target PLATFORM_TASK=bogus-target"
+expect_install 17 "platform:install ignores a shell CMD/PLATFORM_TASK" \
+  "$(consumer c17 kind-kro-ack "$ARN" us-east-1 -)" platform:install "$U" "$UD"
+expect_install 18 "platform:upgrade ignores a shell CMD/PLATFORM_TASK" \
+  "$(consumer c18 kind-kro-ack "$ARN" us-east-1 -)" platform:upgrade "$U" "$UD"
+expect_seed 19 "seed-observability ignores a shell CMD/PLATFORM_TASK" \
+  "$(consumer c19 kind-kro-ack "$ARN" us-east-1 -)" \
+  'seed AWS_PROFILE=[shellprof]' 'seed AWS_DEFAULT_PROFILE unset' shellprof
+EXTRA_ENV=""
+
+expect_install 20 "padded aws.profile is exported trimmed" \
+  "$(consumer c20 kind-kro-ack "$ARN" us-east-1 " cfgprof ")" platform:install \
+  'child AWS_PROFILE=[cfgprof]' 'child AWS_DEFAULT_PROFILE=[cfgprof]'
+expect_install 21 "padded default aws.profile exports nothing" \
+  "$(consumer c21 kind-kro-ack "$ARN" us-east-1 " default ")" platform:install "$U" "$UD"
 
 echo "failed: $FAILS"
 exit "$FAILS"
