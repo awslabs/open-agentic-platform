@@ -141,8 +141,15 @@ For example, always use the time tool when asked about the current time or date.
     # connections (every 45 min), which was the strands default of 30 s before:
     # a backend that takes longer than this to answer a reconnect fails that
     # recycle, and its tools fail until the next one while /ready stays 200.
-    # Non-numeric falls back to 10; values below 1 become 1.
-    MCP_CONNECT_TIMEOUT_SECONDS: int = _int_env("MCP_CONNECT_TIMEOUT_SECONDS", 10, minimum=1)
+    # All missing servers are tried in parallel, so a /ready call takes at most
+    # this plus the abort grace (agent._MCP_ABORT_GRACE_SECONDS, 1 s), however
+    # many servers are silent. Keep that sum below the readiness probe's
+    # timeoutSeconds (10, platform/oam/definitions/components/agent.cue) so the
+    # kubelet reads the 503 and its reason instead of timing out; the default
+    # of 8 leaves that margin. A server that needs longer than this to connect
+    # the first time never becomes ready: raise it (and the probe timeout).
+    # Non-numeric falls back to 8; values below 1 become 1.
+    MCP_CONNECT_TIMEOUT_SECONDS: int = _int_env("MCP_CONNECT_TIMEOUT_SECONDS", 8, minimum=1)
 
     # Which credential outbound MCP calls carry. Default (unset or any value other
     # than true/1/yes): the agent's own ServiceAccount token, so the gateway knows

@@ -105,7 +105,7 @@ class _McpPool:
         self.headers = headers
         self.clients: list = []
         self.tools: list = []
-        # URLs that successfully connected (populated by _build_client). The
+        # URLs that successfully connected (populated by _attach). The
         # /ready probe (mcp_readiness) checks this against the configured set.
         self.connected_urls: set = set()
         self.connected_at: float = 0.0
@@ -196,8 +196,9 @@ def _detached_otel_context():
 # can be scheduled before a backend Deployment or its agentgateway route is
 # Ready (commonly a 404 for a route not registered yet, or a 500/503 from the
 # gateway). We do NOT retry in-process — _open makes ONE attempt per server,
-# bounded by MCP_CONNECT_TIMEOUT_SECONDS, and never raises, so neither startup
-# nor the request path blocks for longer than that per server. Recovery
+# all servers in parallel, bounded by MCP_CONNECT_TIMEOUT_SECONDS, and never
+# raises, so neither startup nor the request path blocks for longer than one
+# bound, however many servers are down. Recovery
 # is delegated to Kubernetes via the /ready probe (see mcp_readiness): it
 # reconnects any not-yet-connected server every periodSeconds and the pod stays
 # out of the Service until its full toolset is up. A 404 is therefore just
@@ -207,8 +208,9 @@ def _detached_otel_context():
 # How long a timed-out connect attempt gets to wind down after its background
 # loop is cancelled, so the half-started client is normally stopped before the
 # caller (and the /ready lock) moves on. Past it the attempt is abandoned and
-# stops itself when it ends.
-_MCP_ABORT_GRACE_SECONDS = 2.0
+# stops itself when it ends. Kept short: MCP_CONNECT_TIMEOUT_SECONDS plus this
+# must stay below the readiness probe's timeoutSeconds (see config.py).
+_MCP_ABORT_GRACE_SECONDS = 1.0
 
 
 def _abort_background_loop(client: MCPClient) -> None:
@@ -290,17 +292,17 @@ def _start_and_list_bounded(client: MCPClient, timeout: float) -> list:
     return tools
 
 
-def _build_client(pool: "_McpPool", url: str) -> MCPClient:
-    """Open one MCP connection and append its tools to *pool* (single attempt).
+def _connect_one(pool: "_McpPool", url: str) -> tuple:
+    """Open one MCP connection for *pool* (single attempt) and return ``(client, tools)``.
 
     Runs under a detached OTEL context so the transport's background loop does
     not capture the active request span (see _detached_otel_context). On any
     failure the half-started client is closed so nothing leaks and the error is
     re-raised (a TimeoutError when the server does not answer within
-    MCP_CONNECT_TIMEOUT_SECONDS), so the caller can act on it: _open logs it and moves on;
-    mcp_readiness reports it in the /ready 503 body. The pool lock guards the
-    clients/tools mutation against the /ready probe thread running concurrently
-    with the request path.
+    MCP_CONNECT_TIMEOUT_SECONDS), so the caller can act on it: _open logs it;
+    mcp_readiness reports it in the /ready 503 body. Does not touch
+    the pool's clients/tools: _attach does, so parallel attempts can be attached
+    in a fixed order.
     """
     def _transport(u=url, p=pool):
         # The client keeps the MCP default timeouts (long read): it also carries
@@ -312,26 +314,62 @@ def _build_client(pool: "_McpPool", url: str) -> MCPClient:
     timeout = config.MCP_CONNECT_TIMEOUT_SECONDS
     client = MCPClient(_transport, startup_timeout=timeout)
     server_tools = _start_and_list_bounded(client, timeout)
+    return client, server_tools
+
+
+def _attach(pool: "_McpPool", url: str, client: MCPClient, server_tools: list) -> None:
+    """Add a connected client and its tools to *pool*. The pool lock guards the
+    clients/tools mutation against the /ready probe thread running concurrently
+    with the request path."""
     with pool.lock:
         pool.clients.append(client)
         pool.tools.extend(server_tools)
         pool.connected_urls.add(url)
     logger.info(f"  Loaded {len(server_tools)} tools from {url}")
-    return client
+
+
+def _connect_all(pool: "_McpPool", urls: list) -> dict:
+    """Connect every URL in *urls* at the same time; return ``{url: error}`` for the failures.
+
+    Each attempt is bounded by MCP_CONNECT_TIMEOUT_SECONDS (plus the abort
+    grace), and the attempts run in parallel, so the whole call takes one bound
+    however many servers are silent, not one bound per server. Successful
+    connections are attached to the pool in the order of *urls*, so the tool
+    order does not depend on which server answered first. Never raises.
+    """
+    results: dict = {}
+
+    def _run(url: str) -> None:
+        try:
+            results[url] = _connect_one(pool, url)
+        except Exception as exc:
+            results[url] = exc
+
+    threads = [threading.Thread(target=_run, args=(url,), name="mcp-connect-batch", daemon=True) for url in urls]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()  # bounded: each _connect_one returns or raises within one bound
+    errors: dict = {}
+    for url in urls:
+        outcome = results.get(url)
+        if isinstance(outcome, tuple):
+            _attach(pool, url, *outcome)
+        else:
+            errors[url] = outcome if outcome is not None else RuntimeError("connect attempt did not finish")
+    return errors
 
 
 def _open(pool: "_McpPool", urls: list) -> None:
-    """Connect every configured MCP server once. Never raises, and each attempt is
-    bounded by MCP_CONNECT_TIMEOUT_SECONDS:
+    """Connect every configured MCP server once, in parallel. Never raises, and
+    the whole call is bounded by one MCP_CONNECT_TIMEOUT_SECONDS:
     a server that isn't up yet is left unconnected and recovered later by the
     /ready probe (mcp_readiness), which keeps the pod out of the Service until
     the toolset is complete."""
     for url in urls:
         logger.info(f"Connecting to MCP server: {url}")
-        try:
-            _build_client(pool, url)  # one bounded attempt — never raises
-        except Exception as exc:
-            logger.warning(f"  MCP server {url} not ready (will retry via /ready probe): {exc}")
+    for url, exc in _connect_all(pool, urls).items():
+        logger.warning(f"  MCP server {url} not ready (will retry via /ready probe): {exc}")
     pool.connected_at = time.monotonic()
 
 
@@ -384,7 +422,9 @@ def mcp_readiness() -> tuple[bool, dict]:
 
     Called by the /ready endpoint. For every configured MCP server not yet
     connected on the workload pool — the same pool the autonomous path reuses —
-    this makes one connect attempt now, so a Ready pod has the complete toolset.
+    this makes one connect attempt now (all missing servers in parallel, so the
+    call takes one MCP_CONNECT_TIMEOUT_SECONDS at most, not one per server), so a
+    Ready pod has the complete toolset.
     Returns ``(ready, reasons)`` where *ready* is True iff every configured
     server is connected and *reasons* maps each still-missing server name to a
     short cause for the 503 body (e.g. ``{"gitlab-mcp": "..."}``). Blocking is
@@ -400,14 +440,12 @@ def mcp_readiness() -> tuple[bool, dict]:
             pool = _McpPool(headers)
             pool.connected_at = time.monotonic()
             _pools[key] = pool
-        reasons: dict = {}
-        for url in urls:
-            if url in pool.connected_urls:
-                continue
-            try:
-                _build_client(pool, url)
-            except Exception as exc:
-                reasons[_mcp_server_name(url)] = _short_reason(exc)
+        missing = [url for url in urls if url not in pool.connected_urls]
+        # In parallel: the probe returns within one connect bound however many
+        # servers are silent, so it stays under the probe's timeoutSeconds and
+        # the next probe does not queue behind this one on the lock.
+        errors = _connect_all(pool, missing)
+        reasons = {_mcp_server_name(url): _short_reason(exc) for url, exc in errors.items()}
         return (not reasons), reasons
 
 

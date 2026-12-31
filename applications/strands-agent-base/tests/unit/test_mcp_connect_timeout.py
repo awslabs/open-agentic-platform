@@ -124,7 +124,7 @@ def _assert_no_connect_attempt_left_running():
     """A timed-out attempt must actually end (its client stopped), not linger
     blocked in the handshake until the httpx read timeout."""
     deadline = time.monotonic() + 5
-    while any(t.name == "mcp-connect" for t in threading.enumerate()):
+    while any(t.name.startswith("mcp-connect") for t in threading.enumerate()):
         assert time.monotonic() < deadline, "a timed-out MCP connect attempt is still running"
         time.sleep(0.05)
 
@@ -162,6 +162,50 @@ def test_ready_is_bounded_on_a_backend_that_never_answers_then_recovers(backend)
     assert len(pool.clients) == 1, "the timed-out attempts left no client in the pool"
 
 
+def test_ready_takes_one_bound_however_many_servers_are_silent(backend, monkeypatch):
+    """Missing servers are connected in parallel: with three silent backends and a
+    live one, /ready returns within ONE bound (not three), names every silent
+    server, attaches the live one, and leaves no attempt or connection behind."""
+    use, started = backend
+    holes = [_BlackHole() for _ in range(3)]
+    started.extend(holes)
+    # One gateway per server is not possible with GATEWAY_URL, so point the
+    # configured URLs at the local servers directly.
+    real = _McpHttpServer(_slow_server(), "live-mcp")
+    started.append(real)
+    urls = [f"http://127.0.0.1:{h.port}/mcp/silent-{i}" for i, h in enumerate(holes)]
+    urls.insert(1, f"http://127.0.0.1:{real.port}/mcp/live-mcp")
+    monkeypatch.setattr(type(config), "MCP_SERVER_URLS", property(lambda self: urls))
+
+    for _ in range(2):  # the lock is released: the next probe is bounded too
+        ready, reasons, elapsed = _timed_readiness()
+        assert ready is False
+        assert sorted(reasons) == ["silent-0", "silent-1", "silent-2"]
+        assert all("no answer within" in r for r in reasons.values())
+        # Sequential attempts take at least 3 x BOUND here.
+        assert elapsed < 2 * BOUND + 0.5, f"/ready took {elapsed:.1f}s on 3 silent backends"
+    assert all(h.conns for h in holes), "every silent backend was tried"
+    assert not agent_mod._readiness_lock.locked()
+    _assert_no_connect_attempt_left_running()
+    pool = next(iter(agent_mod._pools.values()))
+    assert len(pool.clients) == 1, "only the live server is pooled; timed-out attempts left none"
+    assert [t.tool_name for t in pool.tools] == ["slow"]
+
+
+def test_first_connect_on_the_request_path_takes_one_bound_for_many_silent_servers(backend):
+    """_open (a caller's first request) also tries servers in parallel."""
+    _, started = backend
+    holes = [_BlackHole() for _ in range(3)]
+    started.extend(holes)
+    pool = agent_mod._McpPool(lambda: {})
+    t0 = time.monotonic()
+    agent_mod._open(pool, [f"http://127.0.0.1:{h.port}/mcp/silent-{i}" for i, h in enumerate(holes)])
+    elapsed = time.monotonic() - t0
+    assert pool.clients == [] and pool.tools == []
+    assert elapsed < 2 * BOUND + 0.5, f"_open took {elapsed:.1f}s on 3 silent backends"
+    _assert_no_connect_attempt_left_running()
+
+
 def test_ready_is_bounded_when_tools_list_never_answers(backend):
     use, started = backend
     srv = _McpHttpServer(_HangingListTools("hang"), "probe-mcp")
@@ -195,9 +239,36 @@ def test_a_tool_call_longer_than_the_connect_bound_is_not_cut(backend):
     assert elapsed >= seconds
 
 
+def test_default_bound_plus_grace_stays_under_the_probe_timeout(monkeypatch):
+    """The /ready 503, with its reason, must reach the kubelet before the probe
+    times out: the default bound plus the abort grace stays below the readiness
+    probe's timeoutSeconds in the agent component definition."""
+    import importlib
+    import re
+    from pathlib import Path
+
+    import app.config as cfg
+
+    rel = "platform/oam/definitions/components/agent.cue"
+    cue = next((p / rel for p in Path(__file__).resolve().parents if (p / rel).is_file()), None)
+    if cue is None:
+        pytest.skip(f"{rel} is not in this checkout")
+    text = cue.read_text()
+    probe = text[text.index("readinessProbe:"):]
+    probe_timeout = int(re.search(r"timeoutSeconds:\s*(\d+)", probe).group(1))
+
+    monkeypatch.delenv("MCP_CONNECT_TIMEOUT_SECONDS", raising=False)
+    try:
+        default = importlib.reload(cfg).Config().MCP_CONNECT_TIMEOUT_SECONDS
+    finally:
+        monkeypatch.undo()
+        importlib.reload(cfg)
+    assert default + agent_mod._MCP_ABORT_GRACE_SECONDS < probe_timeout
+
+
 @pytest.mark.parametrize(
     "raw, expected",
-    [("0", 1), ("-5", 1), ("abc", 10), ("", 10), ("2.5", 10), (" 7 ", 7), ("3", 3), (None, 10)],
+    [("0", 1), ("-5", 1), ("abc", 8), ("", 8), ("2.5", 8), (" 7 ", 7), ("3", 3), ("10", 10), (None, 8)],
 )
 def test_connect_timeout_env_parsing(monkeypatch, raw, expected):
     import importlib
