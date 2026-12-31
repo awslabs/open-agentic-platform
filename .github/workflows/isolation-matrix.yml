@@ -27,6 +27,7 @@ on:
       - 'gitops/addons/charts/agent-sandbox/**'
       - 'scripts/test-isolation-matrix.sh'
       - 'scripts/test-isolation-features.sh'
+      - 'scripts/test-mcp-security-context.sh'
       - '.github/workflows/isolation-matrix.yml'
   push:
     branches: [main]
@@ -36,6 +37,7 @@ on:
       - 'gitops/addons/charts/agent-sandbox/**'
       - 'scripts/test-isolation-matrix.sh'
       - 'scripts/test-isolation-features.sh'
+      - 'scripts/test-mcp-security-context.sh'
   workflow_dispatch:
 
 permissions:
@@ -105,6 +107,9 @@ jobs:
 
       - name: Render matrix
         run: bash scripts/test-isolation-matrix.sh -v
+
+      - name: MCP server security contexts
+        run: bash scripts/test-mcp-security-context.sh
 
       # The chart is rendered separately because the matrix covers the OAM
       # components, not the agent-sandbox chart's own runtime branching — where

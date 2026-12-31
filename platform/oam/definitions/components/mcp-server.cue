@@ -415,13 +415,13 @@ template: {
 		registerWithGateway: *true | bool
 		// +usage=Namespace of the agentgateway-proxy Gateway
 		gatewayNamespace: *"agentgateway-system" | string
-		// +usage=Pod hardening for the Rollout. Omit to leave the pod security context unset.
+		// +usage=Pod hardening for the Rollout. If the image has no USER, set a nonzero runAsUser with runAsNonRoot.
 		podSecurityContext?: close({
 			runAsNonRoot?: true
 			runAsUser?: int & >0
 			seccompProfile?: close({type: "RuntimeDefault"})
 		})
-		// +usage=Hardening for the MCP container only. Does not modify trait-injected containers.
+		// +usage=Hardening for the MCP container only. With readOnlyRootFilesystem, mount a writable volume at /tmp if the server needs to write there.
 		containerSecurityContext?: close({
 			allowPrivilegeEscalation?: false
 			capabilities?: close({drop: [...string]})

@@ -32,15 +32,22 @@ work = Path(sys.argv[1])
 example = Path("platform/oam/examples/example-mcp-local.yaml")
 pod = {"runAsNonRoot": True, "runAsUser": 1000, "seccompProfile": {"type": "RuntimeDefault"}}
 container = {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]},
-             "runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}}
+             "runAsNonRoot": True, "readOnlyRootFilesystem": True,
+             "seccompProfile": {"type": "RuntimeDefault"}}
 
-def render(properties):
+def render(properties, *, reject=None):
     app = yaml.safe_load(example.read_text())
     app["spec"]["components"][0]["properties"].update(properties)
     path = work / "app.yaml"
     path.write_text(yaml.safe_dump(app))
     result = subprocess.run(["vela", "dry-run", "--offline", "-d", work / "defs", "-f", path],
                             text=True, capture_output=True)
+    if reject:
+        # An unrelated failure (e.g. a missing kubeconfig) must not count as a rejection.
+        if not result.returncode or f"parameter.{reject}:" not in result.stderr:
+            sys.exit(f"expected a schema rejection for {reject}, got: {result.stderr}")
+        print("PASS rejected", reject)
+        return
     if result.returncode:
         sys.exit(result.stderr)
     rollout, = [d for d in yaml.safe_load_all(result.stdout) if d and d["kind"] == "Rollout"]
@@ -56,4 +63,11 @@ for props in ({}, {"podSecurityContext": pod}, {"containerSecurityContext": cont
     if server.get("securityContext", missing) != props.get("containerSecurityContext", missing):
         sys.exit(f"unexpected container securityContext for {props}")
     print("PASS", ", ".join(props) or "defaults")
+
+render({"containerSecurityContext": {"privileged": True}},
+       reject="containerSecurityContext.privileged")
+render({"containerSecurityContext": {"capabilities": {"add": ["NET_ADMIN"]}}},
+       reject="containerSecurityContext.capabilities.add")
+for context in ("podSecurityContext", "containerSecurityContext"):
+    render({context: {"runAsNonRoot": False}}, reject=f"{context}.runAsNonRoot")
 PY
