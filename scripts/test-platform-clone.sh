@@ -100,6 +100,7 @@ platform:
 identityCenter:
   instanceArn: "arn:aws:sso:::instance/ssoins-0000000000000000"
   region: "us-east-1"
+  adminGroupId: "00000000-0000-0000-0000-000000000000"
 EOF
 }
 run_task() { # run_task <dir> <log> <target>; --silent drops the command echo

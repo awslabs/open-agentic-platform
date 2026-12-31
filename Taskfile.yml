@@ -25,8 +25,22 @@ vars:
     sh: yq -r '.aws.region' {{.CONFIG_FILE}}
   AWS_ACCOUNT_ID:
     sh: yq -r '.aws.accountId' {{.CONFIG_FILE}}
+  # The AWS profile for the whole install, resolved once: aws.profile from the config
+  # (whitespace-trimmed) when it names a profile, else the caller's AWS_PROFILE, else
+  # none. "default" counts as unset because the shipped config.yaml carries it, so an
+  # unedited config does not override the caller's AWS_PROFILE. Every OAP `aws` call
+  # takes AWS_PROFILE_ARG, and platform:run exports the same value to the platform, so
+  # OAP and the platform always use one profile. When none resolves, no --profile is
+  # passed and nothing is exported: environment credentials and the EC2 instance role
+  # keep working.
   AWS_PROFILE:
-    sh: yq -r '.aws.profile // "default"' {{.CONFIG_FILE}}
+    sh: |
+      P=$(yq -r '.aws.profile // ""' "{{.CONFIG_FILE}}" | tr -d '[:space:]')
+      if [ -z "$P" ] || [ "$P" = default ]; then
+        P=$(printf '%s' "${AWS_PROFILE:-}" | tr -d '[:space:]')
+      fi
+      printf '%s\n' "$P"
+  AWS_PROFILE_ARG: '{{if .AWS_PROFILE}}--profile {{shellQuote .AWS_PROFILE}}{{end}}'
   # On EC2 the profile name (e.g. "default") has no entry in ~/.aws/config, so the
   # --profile flags below and the kubectl exec plugin (aws eks get-token) would
   # dead-end. Generate a config whose profile resolves to the instance role via
@@ -59,7 +73,7 @@ vars:
   IDC_REGION:
     sh: yq -r '.identityCenter.region' {{.CONFIG_FILE}}
   IDC_ADMIN_GROUP_ID:
-    sh: yq -r '.identityCenter.adminGroupId' {{.CONFIG_FILE}}
+    sh: yq -r '.identityCenter.adminGroupId // ""' {{.CONFIG_FILE}}
   K8S_VERSION:
     sh: yq -r '.hub.kubernetesVersion // "1.37"' {{.CONFIG_FILE}}
   # Agent sandbox. The shipped config.yaml sets `sandbox.enabled: true`; the
@@ -214,7 +228,7 @@ tasks:
         aws:
           region: "{{.AWS_REGION}}"
           accountId: "{{.AWS_ACCOUNT_ID}}"
-          profile: "{{.AWS_PROFILE}}"
+          profile: "{{.AWS_PROFILE | default "default"}}"
         domain: "{{.DOMAIN}}"
         insecure: {{.INSECURE}}
         resourcePrefix: "{{.RESOURCE_PREFIX}}"
@@ -382,7 +396,7 @@ tasks:
   agentic:ensure-kubeconfig:
     desc: Ensure kubectl points to the hub cluster
     cmds:
-      - aws eks update-kubeconfig --name {{.HUB_CLUSTER_NAME}} --region {{.AWS_REGION}} --profile {{.AWS_PROFILE}} --alias {{.HUB_CLUSTER_NAME}}
+      - aws eks update-kubeconfig --name {{.HUB_CLUSTER_NAME}} --region {{.AWS_REGION}} {{.AWS_PROFILE_ARG}} --alias {{.HUB_CLUSTER_NAME}}
       - kubectl --context {{.HUB_CLUSTER_NAME}} cluster-info >/dev/null
       - printf '✓ kubectl context "{{.HUB_CLUSTER_NAME}}" is reachable\n'
 
@@ -391,10 +405,10 @@ tasks:
     cmds:
       - |
         printf '▸ Enabling CloudWatch Transaction Search...\n'
-        aws logs put-resource-policy --policy-name TransactionSearchXRayAccess \
+        aws {{.AWS_PROFILE_ARG}} logs put-resource-policy --policy-name TransactionSearchXRayAccess \
           --policy-document '{"Version":"2012-10-17","Statement":[{"Sid":"TransactionSearchXRayAccess","Effect":"Allow","Principal":{"Service":"xray.amazonaws.com"},"Action":"logs:PutLogEvents","Resource":["arn:aws:logs:{{.AWS_REGION}}:{{.AWS_ACCOUNT_ID}}:log-group:aws/spans:*","arn:aws:logs:{{.AWS_REGION}}:{{.AWS_ACCOUNT_ID}}:log-group:/aws/application-signals/data:*"],"Condition":{"ArnLike":{"aws:SourceArn":"arn:aws:xray:{{.AWS_REGION}}:{{.AWS_ACCOUNT_ID}}:*"},"StringEquals":{"aws:SourceAccount":"{{.AWS_ACCOUNT_ID}}"}}}]}' \
           --region {{.AWS_REGION}} 2>/dev/null || true
-        aws xray update-trace-segment-destination --destination CloudWatchLogs \
+        aws {{.AWS_PROFILE_ARG}} xray update-trace-segment-destination --destination CloudWatchLogs \
           --region {{.AWS_REGION}} 2>/dev/null || true
         printf '✓ CloudWatch Transaction Search enabled\n'
 
@@ -409,7 +423,7 @@ tasks:
         # is annotated here. Idempotent; re-applied on every install/upgrade.
         # Customers typically run agents on spokes, not the hub — this exists so
         # the platform is usable hub-only for evaluation without spokes.
-        ISSUER=$(aws eks describe-cluster --name {{.HUB_CLUSTER_NAME}} --region {{.AWS_REGION}} --profile {{.AWS_PROFILE}} \
+        ISSUER=$(aws eks describe-cluster --name {{.HUB_CLUSTER_NAME}} --region {{.AWS_REGION}} {{.AWS_PROFILE_ARG}} \
           --query 'cluster.identity.oidc.issuer' --output text)
         kubectl --context {{.HUB_CLUSTER_NAME}} annotate secret {{.HUB_CLUSTER_NAME}} -n argocd --overwrite \
           eks_oidc_provider="${ISSUER}"
@@ -458,7 +472,7 @@ tasks:
         # Idempotent: re-applied on every install/upgrade, and a no-op when the
         # value is already there.
         CONFIG_KEY="{{.HUB_CLUSTER_NAME}}/config"
-        CONFIG_EXISTING=$(aws secretsmanager get-secret-value --secret-id "$CONFIG_KEY" \
+        CONFIG_EXISTING=$(aws {{.AWS_PROFILE_ARG}} secretsmanager get-secret-value --secret-id "$CONFIG_KEY" \
           --region {{.AWS_REGION}} --query "SecretString" --output text)
         CONFIG_UPDATED=$(printf '%s' "$CONFIG_EXISTING" | RUNTIME="$RUNTIME" python3 -c "
         import json, os, sys
@@ -485,7 +499,7 @@ tasks:
         d['metadata'] = json.dumps(m)
         print(json.dumps(d))
         ")
-        aws secretsmanager put-secret-value \
+        aws {{.AWS_PROFILE_ARG}} secretsmanager put-secret-value \
           --secret-id "$CONFIG_KEY" \
           --secret-string "$CONFIG_UPDATED" \
           --region {{.AWS_REGION}} >/dev/null
@@ -612,7 +626,7 @@ tasks:
         printf '▸ Waiting for AMG workspace to become ACTIVE...\n'
         AMG_ENDPOINT=""
         for i in $(seq 1 60); do
-          AMG_ENDPOINT=$(aws grafana list-workspaces --region {{.AWS_REGION}} \
+          AMG_ENDPOINT=$(aws {{.AWS_PROFILE_ARG}} grafana list-workspaces --region {{.AWS_REGION}} \
             --query "workspaces[?name=='{{.RESOURCE_PREFIX}}-observability' && status=='ACTIVE'].endpoint | [0]" \
             --output text 2>/dev/null || echo "")
           if [ -n "$AMG_ENDPOINT" ] && [ "$AMG_ENDPOINT" != "None" ] && [ "$AMG_ENDPOINT" != "null" ]; then
@@ -629,7 +643,7 @@ tasks:
 
         # Update hub/config metadata with aws_grafana_url
         CONFIG_KEY="{{.HUB_CLUSTER_NAME}}/config"
-        CONFIG_EXISTING=$(aws secretsmanager get-secret-value --secret-id "$CONFIG_KEY" \
+        CONFIG_EXISTING=$(aws {{.AWS_PROFILE_ARG}} secretsmanager get-secret-value --secret-id "$CONFIG_KEY" \
           --region {{.AWS_REGION}} --query "SecretString" --output text)
         CONFIG_UPDATED=$(echo "$CONFIG_EXISTING" | python3 -c "
         import sys,json
@@ -639,7 +653,7 @@ tasks:
         d['metadata'] = json.dumps(m)
         print(json.dumps(d))
         ")
-        aws secretsmanager put-secret-value \
+        aws {{.AWS_PROFILE_ARG}} secretsmanager put-secret-value \
           --secret-id "$CONFIG_KEY" \
           --secret-string "$CONFIG_UPDATED" \
           --region {{.AWS_REGION}}
@@ -689,7 +703,7 @@ tasks:
         printf '▸ Waiting for ALB to be provisioned...\n'
         ALB_DNS=""
         for i in $(seq 1 12); do
-          ALB_DNS=$(aws elbv2 describe-load-balancers \
+          ALB_DNS=$(aws {{.AWS_PROFILE_ARG}} elbv2 describe-load-balancers \
             --region "{{.AWS_REGION}}" \
             --query "LoadBalancers[?contains(LoadBalancerName, 'k8s-platform')].DNSName | [0]" \
             --output text 2>/dev/null || echo "")
@@ -741,8 +755,9 @@ tasks:
     # providers create the hub's Argo CD EKS capability with the IAM Identity Center
     # instance. With an empty instanceArn that capability is never created, and the
     # install fails much later, at hub:apply-root-appset, without naming the cause.
-    # adminGroupId is deliberately NOT required: the provider creates or discovers the
-    # admin group when it is empty. Other providers are not checked.
+    # adminGroupId is required too: no platform task creates the admin group, and the
+    # platform's config:validate refuses an empty value only after the clone. A missing
+    # key counts as empty. Other providers are not checked.
     cmds:
       - |
         case "{{.CLUSTER_PROVIDER}}" in
@@ -751,7 +766,7 @@ tasks:
         esac
         # Read from the config here rather than pasting the values into the script.
         missing=""
-        for KEY in instanceArn region; do
+        for KEY in instanceArn region adminGroupId; do
           VAL=$(yq -r ".identityCenter.$KEY // \"\"" {{.CONFIG_FILE}} | tr -d '[:space:]')
           [ -n "$VAL" ] || missing="$missing identityCenter.$KEY"
         done
@@ -759,8 +774,9 @@ tasks:
           printf 'ERROR: %s empty in %s.\n' "${missing# }" "{{.CONFIG_FILE}}" >&2
           printf '  clusterProvider "%s" creates the Argo CD capability with your IAM Identity Center\n' "{{.CLUSTER_PROVIDER}}" >&2
           printf '  instance. Set identityCenter.instanceArn (arn:aws:sso:::instance/ssoins-...) and\n' >&2
-          printf '  identityCenter.region (the Region of that instance, which may differ from aws.region).\n' >&2
-          printf '  identityCenter.adminGroupId may stay empty: the platform then creates the admin group.\n' >&2
+          printf '  identityCenter.region (the Region of that instance, which may differ from aws.region),\n' >&2
+          printf '  and identityCenter.adminGroupId (the ID of an existing Identity Center group that gets\n' >&2
+          printf '  Argo CD admin access; the platform does not create it).\n' >&2
           exit 1
         fi
 
@@ -769,12 +785,12 @@ tasks:
     # Runs `task <PLATFORM_TASK>` in the platform checkout. Every caller passes
     # PLATFORM_TASK explicitly: there is no default, because go-task also reads template
     # vars from the shell and a fallback would let an exported variable pick the task.
-    # Every call into the platform goes through here, so the whole install uses one AWS
-    # profile. The platform makes bare `aws` calls and go-task gives a shell AWS_PROFILE
-    # priority over the platform's own env: entry, so a named aws.profile is exported
-    # here, together with AWS_DEFAULT_PROFILE. An empty or "default" one leaves the
-    # caller's environment as it is, so environment credentials, a shell AWS_PROFILE and
-    # the EC2 instance role keep working in this shell.
+    # Every call into the platform goes through here, so the platform uses the same
+    # AWS profile as OAP's own `aws` calls: the AWS_PROFILE var resolved once at the top
+    # of this file. The platform makes bare `aws` calls and go-task gives a shell
+    # AWS_PROFILE priority over the platform's own env: entry, so the resolved profile is
+    # exported here, together with AWS_DEFAULT_PROFILE. When none resolves, nothing is
+    # exported and the caller's environment is left as it is.
     requires:
       vars: [PLATFORM_TASK]
     cmds:
@@ -783,8 +799,8 @@ tasks:
           printf 'ERROR: platform:run needs PLATFORM_TASK, the platform task to run.\n' >&2
           exit 1
         fi
-        PROFILE=$(yq -r '.aws.profile // ""' {{.CONFIG_FILE}} | tr -d '[:space:]')
-        if [ -n "$PROFILE" ] && [ "$PROFILE" != default ]; then
+        PROFILE={{shellQuote .AWS_PROFILE}}
+        if [ -n "$PROFILE" ]; then
           export AWS_PROFILE="$PROFILE" AWS_DEFAULT_PROFILE="$PROFILE"
         fi
         cd {{.PLATFORM_DIR}} && task '{{.PLATFORM_TASK}}'
