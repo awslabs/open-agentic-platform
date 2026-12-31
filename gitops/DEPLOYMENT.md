@@ -197,8 +197,11 @@ TOKEN=$(curl -s -X POST "https://<DOMAIN>/keycloak/realms/platform/protocol/open
   -d "grant_type=password&client_id=mcp-client&username=user1&password=<PASSWORD>" | jq -r .access_token)
 
 # Each mcp-server component is served at /mcp/<server-name>. With the time server from
-# examples/mcp-servers/ applied, its component is mcp-time. That example sets
-# allowedAgents, so a user token gets 403 until you remove the field.
+# examples/mcp-servers/ applied, its component is mcp-time. A user token gets 403 there:
+# the example sets allowedAgents, and the dev overlay
+# (overlays/environments/dev/agent-gateway/values.yaml, mcpAccess) also limits mcp-time
+# to one agent. Both rules match ServiceAccount tokens, so only a listed agent's token
+# gets through; to call it with a user token, remove allowedAgents and the mcpAccess entry.
 curl -s -X POST http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/mcp/mcp-time \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \

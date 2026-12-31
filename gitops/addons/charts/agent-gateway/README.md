@@ -12,7 +12,8 @@ The chart also has a static, multiplexed MCP backend (`mcpBackend.targets`) serv
 `/mcp`, `/sse`, `/.well-known/oauth-protected-resource/mcp`,
 `/.well-known/oauth-authorization-server/mcp` and the Keycloak certs path. It is empty
 by default, so `backend.yaml`, `httproute.yaml` and `mcp-policy.yaml` render nothing and
-the gateway does not route those paths: `/mcp` returns 404 (401 without a token). The
+the gateway does not route those paths: `/mcp` and `/sse` return 404, with or without a
+token, because the Gateway JWT policy runs after route selection. The
 primary Ingress still forwards `/sse` and OAuth discovery to the gateway. Set
 `mcpBackend.targets` only for MCP servers you deploy yourself: a target whose Service
 does not exist makes every `/mcp` request fail with HTTP 500.
