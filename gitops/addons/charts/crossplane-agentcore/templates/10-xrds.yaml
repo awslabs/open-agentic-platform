@@ -96,7 +96,9 @@ spec:
                       type: string
                     networkMode:
                       type: string
-                      enum: [PUBLIC, SANDBOX]
+                      # AgentCore Browser accepts only PUBLIC and VPC (BrowserNetworkConfiguration);
+                      # VPC also needs vpcConfig, which this XRD does not expose.
+                      enum: [PUBLIC]
                       default: PUBLIC
                     tags:
                       type: object
