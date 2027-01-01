@@ -32,7 +32,7 @@ def isolated_agent_state(monkeypatch, tmp_path):
     class FakeClient:
         instances: list = []
 
-        def __init__(self, factory):
+        def __init__(self, factory, **kwargs):
             self._factory = factory
             self.starts = 0
             self.stops = 0
@@ -295,3 +295,27 @@ def test_recycling_the_workload_pool_does_not_make_its_agents_stale(monkeypatch,
     _tools_for(None)  # recycles in place
     assert isolated_agent_state["clients"].instances[0].stops == 1
     assert not agent_mod.agent_is_stale(agent)
+
+
+def test_parallel_connects_attach_tools_in_configured_order(monkeypatch, isolated_agent_state):
+    """Servers connect in parallel, but tools are attached in the configured
+    order, not in the order the servers answered."""
+    import time
+
+    monkeypatch.setattr(config, "MCP_SERVER_NAMES_RAW", "slow-mcp,fast-mcp")
+    monkeypatch.setattr(agent_mod, "streamable_http_client", lambda url, http_client=None: url)
+
+    class ByUrl(isolated_agent_state["clients"]):
+        def start(self):
+            super().start()
+            self.url = self._factory()
+            if self.url.endswith("/slow-mcp"):
+                time.sleep(0.3)  # answers after fast-mcp
+
+        def list_tools_sync(self):
+            return [self.url.rsplit("/", 1)[-1]]
+
+    monkeypatch.setattr(agent_mod, "MCPClient", ByUrl)
+    ready, reasons = agent_mod.mcp_readiness()
+    assert ready is True and reasons == {}
+    assert agent_mod._pools[WORKLOAD_KEY].tools == ["slow-mcp", "fast-mcp"]
