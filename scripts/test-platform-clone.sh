@@ -96,6 +96,11 @@ set_ref() { # set_ref <dir> <ref>
 platform:
   repo: "file://$UPSTREAM"
   ref: "$2"
+# platform:preflight refuses an empty Identity Center (fake values, never used).
+identityCenter:
+  instanceArn: "arn:aws:sso:::instance/ssoins-0000000000000000"
+  region: "us-east-1"
+  adminGroupId: "00000000-0000-0000-0000-000000000000"
 EOF
 }
 run_task() { # run_task <dir> <log> <target>; --silent drops the command echo
