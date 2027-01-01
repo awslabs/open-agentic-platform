@@ -6,7 +6,7 @@
 # WHY a Job (not Terraform/ACK): the Security Agent space/application are preview
 # resources with NO Terraform resource or ACK controller yet. The reconcile-Job
 # pattern (find-or-create by name, write result to a Secret) is the standard
-# GitOps shape for "an AWS object with no CRD" — same as langfuse-minio-init.
+# GitOps shape for "an AWS object with no CRD": a Job that calls the API.
 # Everything here is idempotent: re-running adopts the existing space/app rather
 # than duplicating, so repeated ArgoCD syncs are safe no-ops.
 #
