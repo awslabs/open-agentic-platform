@@ -1,3 +1,4 @@
+{{- if .Values.mcpBackend.targets }}
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayBackend
 metadata:
@@ -13,3 +14,4 @@ spec:
         port: {{ .port }}
         protocol: {{ .protocol }}
     {{- end }}
+{{- end }}
