@@ -76,9 +76,15 @@ template: {
 				metadata: labels: "app.kubernetes.io/name": context.name
 				spec: {
 					serviceAccountName: context.name
+					if parameter.podSecurityContext != _|_ {
+						securityContext: parameter.podSecurityContext
+					}
 					containers: [{
 						name:  context.name
 						image: parameter.image
+						if parameter.containerSecurityContext != _|_ {
+							securityContext: parameter.containerSecurityContext
+						}
 						if parameter.command != _|_ {
 							command: parameter.command
 						}
@@ -409,6 +415,21 @@ template: {
 		registerWithGateway: *true | bool
 		// +usage=Namespace of the agentgateway-proxy Gateway
 		gatewayNamespace: *"agentgateway-system" | string
+		// +usage=Pod hardening for the Rollout. If the image has no USER, set a nonzero runAsUser with runAsNonRoot.
+		podSecurityContext?: close({
+			runAsNonRoot?: true
+			runAsUser?: int & >0
+			seccompProfile?: close({type: "RuntimeDefault"})
+		})
+		// +usage=Hardening for the MCP container only. With readOnlyRootFilesystem, mount a writable volume at /tmp if the server needs to write there.
+		containerSecurityContext?: close({
+			allowPrivilegeEscalation?: false
+			capabilities?: close({drop: [...string]})
+			readOnlyRootFilesystem?: true
+			runAsNonRoot?: true
+			runAsUser?: int & >0
+			seccompProfile?: close({type: "RuntimeDefault"})
+		})
 		// +usage=Resource requests/limits
 		resources?: {
 			requests?: {
