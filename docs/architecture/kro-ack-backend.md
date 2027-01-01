@@ -48,7 +48,12 @@ before the code is written.
 - Each OAM definition follows one backend value, and each backend has its own definition
   set, with the same names and one shared parameter contract, as agreed on the companion
   design (section 4.5). So `agentcoreBackend: ack` requires `oamIamBackend: ack` on the
-  same cluster, and the render stops with a clear error otherwise (section 3.6).
+  same cluster, and the render stops with a clear error otherwise (section 3.6, rule 1).
+- On a cluster with `enable_agent_core`, the reverse holds too: `oamIamBackend: ack`
+  requires `agentcoreBackend: ack` (section 3.6, rule 2). Without `enable_agent_core`,
+  the `agentcore-*` definitions are not installed when `oamIamBackend` is `ack`. So on
+  AgentCore installs, which every shipped environment overlay is, L5 reaches each stage
+  only with L7 (section 8.2).
 - Each batch has written criteria for ACK becoming the default on kro-ack installs and for
   removing its flag (section 8.2), and the IAM role selectors that OAP charts emit carry
   least-privilege requirements (section 7.1).
@@ -311,7 +316,9 @@ Pod Identity association, and every Policy an OAM component of either repo publi
 Policy that `accessFor` can reference on it, never on the producer's batch flag. The
 AgentCore Browser, Code Interpreter and Memory of the `agentcore-*` components follow
 `agentcoreBackend`; section 3.6 makes that value equal to `oamIamBackend` on every cluster
-that runs AgentCore, so one definition set serves both. The Policy document does not
+that runs AgentCore, so one definition set serves both, and on a cluster without AgentCore
+with `oamIamBackend: ack` it does not install the `agentcore-*` definitions, so no
+`agentcore-*` Policy renders on another backend than its attachment. The Policy document does not
 reference the AgentCore object: it builds the resource ARN from the resource name (with
 the account and the Region), not from the status of the resource object (measured in
 `agentcore-browser.cue` and `agentcore-memory.cue`; same wording as the companion design),
@@ -370,7 +377,7 @@ unchanged: `platform/oam/examples/example-agent-agentcore-memory.yaml` plus an
 from appmod `workshop/aiops-agent/chart` at the pinned appmod commit (its `eks-read-mcp`
 attaches the chart's own `eks-read-access` Policy, its agent attaches the OAP
 `agentcore-memory` component `aiops-agent-memory`). Rows marked "render error" are the
-two rules of 3.6:
+first two rules of 3.6:
 
 | L2 `enable_oap_ack_identities` | L5 `enable_oam_ack` | L7 `enable_oap_ack_agentcore` | Policies | Attachment | AgentCore objects |
 |---|---|---|---|---|---|
@@ -381,9 +388,13 @@ two rules of 3.6:
 | any | unset | set | render error (3.6, rule 1) | | |
 | any | set | unset | render error (3.6, rule 2) | | |
 
-Without `enable_agent_core`, rule 2 does not apply: L5 set with L7 unset renders the
-`eks-read-access` and workshop Policies on ACK with Role `policyRefs`, and no AgentCore
-object. On `kind-crossplane` every combination renders the first row. Each row renders the
+The same render without `enable_agent_core` adds one row:
+
+| L2 | L5 | L7 | Policies | Attachment | AgentCore objects |
+|---|---|---|---|---|---|
+| any | set | unset | ACK (`eks-read-access`, workshop) | Role `policyRefs` | none: the `agentcore-*` definitions are not installed, and the Application that uses `agentcore-memory` is refused with the error of 3.6 |
+
+On `kind-crossplane` every combination renders the first row. Each row renders the
 OAP components and the appmod traits together; the `scripts/check-iam-names.sh` harness
 already renders both repos offline. The test fails when an attachment names a Policy object
 that the same render does not contain in the attachment's API group (check N1 extended to
@@ -451,7 +462,7 @@ and never reconciled. So:
 Each `agentcore-*` component holds two kinds of object: its AgentCore resource, which
 follows `agentcoreBackend` (L7), and its workload Policy, which follows `oamIamBackend`
 (L5, 3.4). With one definition set per backend and no branch inside a definition
-(section 4.5), a component can follow only one value. Two rules make that value
+(section 4.5), a component can follow only one value. Three rules make that value
 unambiguous:
 
 1. **`agentcoreBackend: ack` requires `oamIamBackend: ack` on the same cluster.** Every
@@ -464,19 +475,38 @@ unambiguous:
    chosen by `agentcoreBackend`) would emit an upbound Policy next to an ACK attachment,
    which never resolves (3.4). `oam-agent-components` receives the same
    `enable_agent_core` test as the `crossplane-agentcore` selector, and fails with a
-   message that names `enable_oap_ack_agentcore`. On a cluster without
-   `enable_agent_core`, no AgentCore object reconciles on either backend (as on `main`),
-   so L5 alone is allowed there.
+   message that names `enable_oap_ack_agentcore`.
+3. **On a cluster without `enable_agent_core` and with `oamIamBackend: ack`,
+   `oam-agent-components` does not render the three `agentcore-*` definitions.** L5 alone
+   is allowed there, for `eks-read-access` and the appmod producers. An Application that
+   uses an `agentcore-*` component is refused: KubeVela reports that the component
+   definition is not found, and names the component. The release notes of the PR that
+   ships this rule (OAP-1) tell the user to enable `agent_core` together with L7. Without
+   this rule, the Crossplane `agentcore-*` set would render an upbound Policy that the
+   trait's ACK Role names in `policyRefs`, which never resolves. The workload would then
+   likely lose its whole role, `eks-read-access` included (inferred: ACK does not sync a
+   Role with an unresolved reference; to verify), where on `main` only the AgentCore calls
+   fail.
 
 So on an AgentCore cluster the `agentcore-*` definition set is chosen by `agentcoreBackend`,
 which then always equals `oamIamBackend`, and the component's Policy is on the attachment's
 backend by construction. `eks-read-access` follows `oamIamBackend`, and the
 `decentralized-observability-identity` trait follows `awsBackend`. Rule 1 comes from the
-review of this design; rule 2 follows from it and from the no-branch shape. Consequence for
-the rollout: on `kro-ack` clusters with `enable_agent_core`, L5 and L7 are set together,
-so the L5 stage 2 default (companion design, section 4.4) reaches those clusters in the
-release where L7 reaches stage 2 (8.2). The render test of 3.2 adds every flag pair of
-both rules and expects the two error messages.
+review of this design; rules 2 and 3 follow from it and from the no-branch shape. The render
+test of 3.2 adds every flag pair of rules 1 and 2, expects their two error messages, and
+checks that rule 3 renders no `agentcore-*` definition.
+
+Consequence for the rollout, as the companion design's L5 row states it (section 4.4): on
+installs whose fleet-config enables `agent_core`, L5 reaches stage 2 only with L7 (the seed
+writes `enable_oam_ack` there only together with `enable_oap_ack_agentcore`), and L5 stage
+3 requires L7 at stage 2 or later. Every shipped environment overlay of OAP and of the
+appmod workshop enables `agent_core`, so on those installs L5 waits for L7 in practice.
+
+After install: a cluster installed with L5 and without `agent_core` that enables
+`agent_core` later fails the render (rule 2) until the L7 label is set. The user sets
+`oap_ack_agentcore: true` in the same fleet-config change that enables `agent_core`. The
+cluster had no AgentCore objects, so the ACK path creates them as at a fresh install, and
+nothing is handed over between backends.
 
 ## 4. Charts in scope
 
@@ -500,7 +530,7 @@ template is regenerated; editing the template alone is overwritten by the next r
 | oam-agent-components | `oam-agent-components/templates/cw-observability-role.yaml` | Role, PodIdentityAssociation | ACK Role + PodIdentityAssociation |
 | oam-agent-components | source `platform/oam/definitions/traits/decentralized-observability-identity.cue`, generated `oam-agent-components/templates/decentralized-observability-identity.yaml` | PodIdentityAssociation | ACK PodIdentityAssociation |
 | oam-agent-components | source `platform/oam/definitions/components/eks-read-access.cue`, generated `oam-agent-components/templates/eks-read-access.yaml` | Policy | ACK Policy, on `oamIamBackend` (the attachment's value, 3.4), not on `awsBackend` |
-| oam-agent-components | sources `platform/oam/definitions/components/agentcore-browser.cue`, `agentcore-code-interpreter.cue`, `agentcore-memory.cue`, generated `agentcore-browser.yaml`, `agentcore-code-interpreter.yaml`, `agentcore-memory.yaml` | Policy | ACK Policy, on `oamIamBackend` (3.4), not on `agentcoreBackend` |
+| oam-agent-components | sources `platform/oam/definitions/components/agentcore-browser.cue`, `agentcore-code-interpreter.cue`, `agentcore-memory.cue`, generated `agentcore-browser.yaml`, `agentcore-code-interpreter.yaml`, `agentcore-memory.yaml` | Policy | ACK Policy, in the ACK set chosen by `agentcoreBackend`, which 3.6 keeps equal to `oamIamBackend` on AgentCore clusters |
 | crossplane-agentcore | `crossplane-agentcore/templates/03-pod-identity.yaml` | Role, PodIdentityAssociation | follows `awsBackend` while the Crossplane AgentCore provider is rendered (#1348 L2); not rendered once `agentcoreBackend` is `ack`, which removes the provider |
 | crossplane-agentcore | `crossplane-agentcore/templates/04-bedrock-provider.yaml` (guardrails on) | Role, PodIdentityAssociation | not rendered when `agentcoreBackend` is `ack` (the whole chart is empty), or on the Guardrails value chosen in OAP-3 (open question 11); replaced by the Guardrails Job identity in `ack-agentcore` (section 6) |
 
@@ -607,7 +637,11 @@ Control API reference, `BrowserNetworkConfiguration` and
 `CodeInterpreterNetworkConfiguration`). The Browser XRD on `main` listed `SANDBOX`, which
 the API rejects on Crossplane too; this revision drops it from
 `crossplane-agentcore/templates/10-xrds.yaml`, so the Browser XRD and the Browser RGD both
-accept `PUBLIC` (`VPC` needs a `vpcConfig` that neither exposes yet).
+accept `PUBLIC` (`VPC` needs a `vpcConfig` that neither exposes yet). One cluster
+annotation, `agent_core_network_mode`, sets `networkMode` for both the Browser and the
+CodeInterpreter claims (`gitops/addons/registry/agentcore.yaml`, `20-claims.yaml`), so a
+cluster that sets it to `SANDBOX` now has its Browser claim refused at admission by the
+XRD, where the AgentCore API refused it before; the CodeInterpreter claim still accepts it.
 `networkConfiguration` is required on the ACK Browser. What changes:
 
 - The API group becomes `kro.run`, distinct from `agentplatform.aws.example.com`, so both
@@ -1015,8 +1049,8 @@ What OAP adds:
 | Batch | Flag | Stage 2 adds | Flag removal adds |
 |---|---|---|---|
 | L2 identities | `enable_oap_ack_identities` | the chart identities of 4.1 work on ACK live; the appmod seed change for this flag (companion §4.4) | none |
-| L5 (appmod) OAM IAM contract, OAP Policies | `enable_oam_ack` (appmod key) | stage 4 of the mixed-flag matrix (3.4, Appendix A.2) passed on the pinned appmod/OAP pair of the release; the companion design's L5 row (section 4.4): stage 2 ships in the same release in appmod and OAP | the companion design's L5 row: stage 3 ships in the same release in appmod and OAP; the cross-repo tests of 3.4 fail when one repo reads the L5 flag and the other does not |
-| L7 AgentCore | `enable_oap_ack_agentcore` | the #1348 L0 D5 go and the AgentCore management role of L1b; L5 at stage 2 in the same release on `kro-ack` clusters with `enable_agent_core` (3.6); the Guardrails value of OAP-3 at stage 2 in the same release when guardrails are on; the appmod seed change for this flag (companion §4.4) | the `enable_oap_ack_agentcore` term removed from the `ack-agentcore` entry selector in the same release (4.2); test: a fresh `kro-ack` install with `enable_agent_core` and without the L7 label selects `ack-agentcore` and renders its instances once, `crossplane-agentcore` renders nothing, and `enable_oap_ack_agentcore: "false"` fails the render (companion §4.4, stage 3); mutation: keeping the term fails the fresh-install case |
+| L5 (appmod) OAM IAM contract, OAP Policies | `enable_oam_ack` (appmod key) | stage 4 of the mixed-flag matrix (3.4, Appendix A.2) passed on the pinned appmod/OAP pair of the release; the companion design's L5 row (section 4.4): stage 2 ships in the same release in appmod and OAP, and on installs whose fleet-config enables `agent_core`, L5 reaches stage 2 only with L7 (the seed writes `enable_oam_ack` there only together with `enable_oap_ack_agentcore`, 3.6) | the companion design's L5 row: stage 3 ships in the same release in appmod and OAP, and requires L7 at stage 2 or later (3.6); the cross-repo tests of 3.4 fail when one repo reads the L5 flag and the other does not |
+| L7 AgentCore | `enable_oap_ack_agentcore` | the #1348 L0 D5 go and the AgentCore management role of L1b; on installs whose fleet-config enables `agent_core`, L5 reaches stage 2 with L7 and not before (companion design's L5 row, section 4.4; 3.6); the Guardrails value of OAP-3 at stage 2 in the same release when guardrails are on; the appmod seed change for this flag (companion §4.4) | the `enable_oap_ack_agentcore` term removed from the `ack-agentcore` entry selector in the same release (4.2); test: a fresh `kro-ack` install with `enable_agent_core` and without the L7 label selects `ack-agentcore` and renders its instances once, `crossplane-agentcore` renders nothing, and `enable_oap_ack_agentcore: "false"` fails the render (companion §4.4, stage 3); mutation: keeping the term fails the fresh-install case |
 | Guardrails Job and AMP rules | chosen in OAP-3 (open question 11) | option B accepted (section 6) | none |
 
 terraform and byoc go through the same stages after they enter the allowlist (3.3).
@@ -1041,8 +1075,10 @@ kro-ack with L5 set and L2 absent, the `eks-read-access` render is the ACK rende
    backend value, with a message that names the value (3.1). It never renders `crossplane`
    silently.
 4. An IAM Policy and the `accessFor` attachment that references it render on the same
-   backend for every allowed combination of the L2, L5 and L7 flags, and the combinations
-   that 3.6 forbids fail the render with a message that names the flags (3.4, 3.6).
+   backend for every allowed combination of the L2, L5 and L7 flags, with or without
+   `enable_agent_core`; the combinations that 3.6 forbids fail the render with a message
+   that names the flags, and on a cluster without `enable_agent_core` and with
+   `oamIamBackend: ack` the `agentcore-*` definitions are not installed (3.4, 3.6).
 5. On a cluster whose secret does not carry `enable_crossplane: "true"` (label `"false"` or
    absent), whatever `enable_crossplane_aws` says, no OAP chart renders an `*.upbound.io`
    object: it renders ACK or fails (3.5).
@@ -1076,7 +1112,7 @@ OAP-2 and OAP-3 PR bodies.
 
 | PR | #1348 batch and flag | Content |
 |---|---|---|
-| OAP-1 | L1 (plumbing) and L2, `oap_ack_identities` | `global.awsBackend`, `global.agentcoreBackend` and `global.oamIamBackend` (known list, allowlist and flag, unknown-provider sentinel) in the registry, the shared `oap.backend` helper that fails on the sentinel and on the pairs 3.6 forbids, and `global.crossplaneInstalled` with its fail check (3.5); ACK identities under `awsBackend` in otel-collector, bifrost, langfuse, agent-gateway (`guardrail-iam`, added to the #1348 L2 flag table by this PR), oam-agent-components (`cw-observability-role`) and `crossplane-agentcore/templates/03-pod-identity.yaml`; hub-side rendering of spoke identities; `.github/workflows/isolation-matrix.yml` paths extended (or a job added) to cover bifrost, langfuse, otel-collector, crossplane-agentcore and the registries (#1348 L1). No dependency on an appmod PR |
+| OAP-1 | L1 (plumbing) and L2, `oap_ack_identities` | `global.awsBackend`, `global.agentcoreBackend` and `global.oamIamBackend` (known list, allowlist and flag, unknown-provider sentinel) in the registry, the shared `oap.backend` helper that fails on the sentinel and on the pairs 3.6 forbids, the `enable_agent_core` value passed to `oam-agent-components` and its rule 3 gate on the `agentcore-*` definitions (3.6), and `global.crossplaneInstalled` with its fail check (3.5); ACK identities under `awsBackend` in otel-collector, bifrost, langfuse, agent-gateway (`guardrail-iam`, added to the #1348 L2 flag table by this PR), oam-agent-components (`cw-observability-role`) and `crossplane-agentcore/templates/03-pod-identity.yaml`; hub-side rendering of spoke identities; `.github/workflows/isolation-matrix.yml` paths extended (or a job added) to cover bifrost, langfuse, otel-collector, crossplane-agentcore and the registries (#1348 L1). No dependency on an appmod PR |
 | OAP-2 | L2, `oap_ack_identities`; the `eks-read-access` definitions follow the appmod L5 flag (3.4) | the definition-set layout of 4.5 (`contract/`, `crossplane/`, `ack/`, `generate.sh` with `cue vet`, guarded output directories), first as a spike on `eks-read-access`; ACK sets of the `decentralized-observability-identity` trait (chosen by `awsBackend`) and of `eks-read-access` (chosen by `oamIamBackend`), each instance with its local `IAMRoleSelector` and `resourceLabelSelector` (section 7, requirements of 7.1); chart templates regenerated with `platform/oam/generate.sh`. Starts after appmod-1, the application role of 7.1 (appmod-1 and appmod-1b) and the boundary (#1330) exist |
 | OAP-3 | all of L7, `oap_ack_agentcore` (Guardrails Job and AMP rules: no #1348 flag yet, open question 11) | new `ack-agentcore` chart (AgentCore RGDs and default instances) and its registry entry, selected by `enable_agent_core`, `provider In [kro-ack]` and `enable_oap_ack_agentcore`; `crossplane-agentcore` renders nothing when `agentcoreBackend` is `ack`; ACK sets of `agentcore-browser`, `agentcore-code-interpreter` and `agentcore-memory` (chosen by `agentcoreBackend`, 3.6), each with `memoryStrategies` as a list, an output that is an `ack-agentcore` RGD instance exposing the upbound `status.atProvider` path (4.2), its workload Policy and local `IAMRoleSelector`s per instance (7.1), templates regenerated with `platform/oam/generate.sh`; Guardrails Job (rendered by `ack-agentcore`, section 6) and binder change, and AMP rules on ACK `prometheusservice`, on `ack` (value chosen in OAP-3, open question 11) |
 
@@ -1143,7 +1179,11 @@ registry file) and converts its S3 pod role.
     supplies (a capability label such as `capability_ack: "true"` written by the provider,
     from the provider contract proposed on #1348). Open on the companion design too (its
     open point 11), so both repos change in the same release; until then the name lists
-    of 3.2 stay, pinned by the canonical-list test.
+    of 3.2 stay, pinned by the canonical-list test. The latest proposal on the companion
+    design (aws-samples/appmod-blueprints#1405, 2026-12-30) is to write `capability_ack`
+    in appmod-0, when every provider starts writing its `provider` label, and to test that
+    label in the backend expressions from the start, keeping the name list only for the
+    unknown-provider error of 3.2.
 17. A shared `valuesObject` in the appmod appset chart, merged into every registry entry,
     so the backend expressions live once in `_defaults.yaml` and the equality test of 3.2
     goes (appmod owns that chart).
@@ -1164,8 +1204,11 @@ tested scope per provider, and records the mutations it tried.
 - Mutations, at least one per path: inverted condition, upbound object removed, ACK object
   removed, AWS name changed, `kind-crossplane` or an unknown value sent to ACK or to
   Crossplane instead of failing, flag ignored, `kro-ack` with the flag sent to Crossplane,
-  a Policy on its producer's value instead of `oamIamBackend`, a pair that 3.6 forbids
-  rendered without error.
+  the `eks-read-access` or workshop Policy on its producer's value instead of
+  `oamIamBackend` (for `agentcore-*` on AgentCore clusters the two values are equal by
+  3.6, so that mutation cannot be seen there), a pair that 3.6 forbids rendered without
+  error, the `agentcore-*` definitions rendered without `enable_agent_core` and with
+  `oamIamBackend: ack`.
 - Live, before merge: a fresh kind-kro-ack install with the batch flag set and a
   kind-crossplane install, every touched Argo CD Application `Synced/Healthy`, plus the
   PR's own live cases below.
@@ -1191,7 +1234,9 @@ Stage 4 gates the L5 stage 2 switch (8.2), not the merge of OAP-2.
 
 - The test that freezes the three registry expressions across entries and checks that
   only `kro-ack` with the flag set renders `ack`, and that a mistyped value fails the
-  chart render; the canonical-list test (3.2); the pair checks of 3.6 in the shared helper.
+  chart render; the canonical-list test (3.2); the pair checks of 3.6 in the shared helper;
+  rule 3 of 3.6: without `enable_agent_core` and with `oamIamBackend: ack`, no
+  `agentcore-*` definition renders, and with either changed they render as on `main`.
 - No cross-repo test: it starts in appmod-1 (3.4).
 - L9 render test (3.5); flag-absent render equals `main` on every known provider value;
   the matrix render script fails on duplicate (namespace, group) `IAMRoleSelector` pairs
@@ -1209,8 +1254,10 @@ Stage 4 gates the L5 stage 2 switch (8.2), not the merge of OAP-2.
   pinned at a commit with appmod-1 (3.4).
 - Mixed-flag matrix at stage 2 (A.2); selector checks of 7.1; no duplicate selector scope.
 - Live: a workload with `eks-read-access` through `accessFor` on kind-kro-ack, with L2 set
-  and L5 unset, and with L5 set on a cluster without `enable_agent_core` (3.6); its role
-  gets the policy. No stage 4 case: the workshop `aiops-agent` check is in OAP-3.
+  and L5 unset, and with L5 set on a cluster without `enable_agent_core` (3.6), which
+  needs a non-default overlay because every shipped environment overlay sets
+  `agent_core: true`; its role gets the policy, and an Application with `agentcore-memory`
+  is refused (3.6, rule 3). No stage 4 case: the workshop `aiops-agent` check is in OAP-3.
 - Mutations: a parameter added in one backend file (fails `cue vet`), both sets rendered
   on one cluster, the ACK `eks-read-access` health policy reading `atProvider.arn`.
 
@@ -1218,10 +1265,11 @@ Stage 4 gates the L5 stage 2 switch (8.2), not the merge of OAP-2.
 
 - RGD dry run against the managed kro; `vela def vet` and a server-side dry run for the
   `agentcore-*` components; unknown strategy rejected; a Browser `networkMode` outside
-  `PUBLIC` rejected by both the XRD and the RGD schema.
+  `PUBLIC` rejected by the RGD schema (the XRD enum is already pinned by
+  `applications/agent-evaluation/tests/test_agentcore_network_mode_enum.py`).
 - `guardrails.enabled=false` renders no Job and no role; on `crossplane`, XRDs,
-  Compositions, claims, both providers, Guardrail and GuardrailVersion identical to `main`
-  (apart from the Browser enum of 4.2), and the same with the flag absent on `kro-ack`;
+  Compositions, claims, both providers, Guardrail and GuardrailVersion identical to `main`,
+  and the same with the flag absent on `kro-ack`;
   with the flag set, `crossplane-agentcore` renders nothing and no
   `bedrockagentcore.aws.upbound.io` object is rendered by any chart or component; the
   `ack-agentcore` entry is not selected on `kind-crossplane` or without the flag; the
