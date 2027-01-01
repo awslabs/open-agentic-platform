@@ -24,6 +24,43 @@ hub:
 domain: ""
 resourcePrefix: ""
 
+# Source-IP allowlist for the shared hub "platform" ALB (all hub UIs: Backstage, Keycloak,
+# Argo Workflows, Kargo, JupyterHub, Grafana, agent gateway, …). Hardening: restrict the
+# internet-facing ALB to known networks FROM INSTALL TIME instead of leaving it open to any
+# source IP. Forwarded unchanged into the platform (appmod-blueprints) config by
+# `task install`. A YAML list or a comma-separated string of IPv4 CIDRs; usually just your
+# corporate / VPN ranges. The hub NAT egress IP is added for you, and `task install` adds the
+# NAT egress IPs of the kro spokes (fleet repo) at its end, on kind-kro-ack and kind-crossplane
+# alike. It waits up to 30 minutes for a kro spoke still provisioning and fails, naming the
+# spoke, if its NAT IP is still missing then. Re-run `task platform:seed-fleet-nat-egress`
+# after that, after adding a spoke, and after removing one: until then the removed spoke's
+# released NAT IP, which AWS can hand to someone else, stays on the allowlist.
+# `task install` stops with an error, before creating anything, when the setting would be
+# ignored or would cut spokes off the hub: a clusterProvider other than kind-kro-ack /
+# kind-crossplane, a platform.ref that does not support the key, insecure: true (internal
+# ALB behind CloudFront), or kind-crossplane with spokes: entries below (the NAT IP of a
+# Crossplane-composed spoke is not discovered yet; declare kro spokes instead).
+# Empty/omitted => ALB open, unchanged.
+# See the platform's docs/platform/alb-ip-allowlist.md.
+# albInboundCidrs:
+#   - 203.0.113.0/24      # corporate / VPN egress range (example)
+
+# Fleet-wide default source-IP allowlist for the SPOKES' own "platform" ALBs (each spoke runs its
+# own internet-facing ALB fronting the participant applications). Same hardening as albInboundCidrs
+# above, but for the spoke ALBs rather than the hub ALB. Forwarded unchanged into the platform
+# config by `task install`. It applies to kro spokes from the fleet repo only, and only to spokes
+# created after the value is set; a spoke's own fleet entry may override it. A YAML list or
+# comma-separated string of IPv4 CIDRs; the spoke's own NAT egress IP is added automatically.
+# `task install` stops with an error when it would be ignored: a clusterProvider other than
+# kind-kro-ack / kind-crossplane, a platform.ref that does not support the key, or kind-crossplane
+# with spokes: entries below (Crossplane claims do not get it). Empty/omitted => every spoke ALB
+# open, unchanged.
+#   WARNING: a spoke ALB is PARTICIPANT-FACING — an allowlist blocks any participant whose source IP
+#   is not listed. Do NOT enable it for an open / public event; only when the participant source
+#   ranges are known (corporate / VPN). See the platform's docs/platform/alb-ip-allowlist.md.
+# spokeAlbInboundCidrs:
+#   - 203.0.113.0/24      # participant / corporate source range (example)
+
 # AWS Identity Center
 identityCenter:
   instanceArn: ""
