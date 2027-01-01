@@ -498,8 +498,11 @@ checks that rule 3 renders no `agentcore-*` definition.
 
 Consequence for the rollout, as the companion design's L5 row states it (section 4.4): on
 installs whose fleet-config enables `agent_core`, L5 reaches stage 2 only with L7 (the seed
-writes `enable_oam_ack` there only together with `enable_oap_ack_agentcore`), and L5 stage
-3 requires L7 at stage 2 or later. Every shipped environment overlay of OAP and of the
+writes `enable_oam_ack` there together with `enable_oap_ack_agentcore`, and L7 reaches
+stage 2 only with L5), and L5 stage 3 requires L7 at stage 2 or later. In the other
+direction, L7 stage 3 requires L5 at stage 3 in the same release or earlier (rule 1):
+once the L7 flag is removed, `agentcoreBackend` is `ack` on every `kro-ack` cluster, so
+`oamIamBackend` must already be `ack` there. Every shipped environment overlay of OAP and of the
 appmod workshop enables `agent_core`, so on those installs L5 waits for L7 in practice.
 
 After install: a cluster installed with L5 and without `agent_core` that enables
@@ -1049,8 +1052,8 @@ What OAP adds:
 | Batch | Flag | Stage 2 adds | Flag removal adds |
 |---|---|---|---|
 | L2 identities | `enable_oap_ack_identities` | the chart identities of 4.1 work on ACK live; the appmod seed change for this flag (companion §4.4) | none |
-| L5 (appmod) OAM IAM contract, OAP Policies | `enable_oam_ack` (appmod key) | stage 4 of the mixed-flag matrix (3.4, Appendix A.2) passed on the pinned appmod/OAP pair of the release; the companion design's L5 row (section 4.4): stage 2 ships in the same release in appmod and OAP, and on installs whose fleet-config enables `agent_core`, L5 reaches stage 2 only with L7 (the seed writes `enable_oam_ack` there only together with `enable_oap_ack_agentcore`, 3.6) | the companion design's L5 row: stage 3 ships in the same release in appmod and OAP, and requires L7 at stage 2 or later (3.6); the cross-repo tests of 3.4 fail when one repo reads the L5 flag and the other does not |
-| L7 AgentCore | `enable_oap_ack_agentcore` | the #1348 L0 D5 go and the AgentCore management role of L1b; on installs whose fleet-config enables `agent_core`, L5 reaches stage 2 with L7 and not before (companion design's L5 row, section 4.4; 3.6); the Guardrails value of OAP-3 at stage 2 in the same release when guardrails are on; the appmod seed change for this flag (companion §4.4) | the `enable_oap_ack_agentcore` term removed from the `ack-agentcore` entry selector in the same release (4.2); test: a fresh `kro-ack` install with `enable_agent_core` and without the L7 label selects `ack-agentcore` and renders its instances once, `crossplane-agentcore` renders nothing, and `enable_oap_ack_agentcore: "false"` fails the render (companion §4.4, stage 3); mutation: keeping the term fails the fresh-install case |
+| L5 (appmod) OAM IAM contract, OAP Policies | `enable_oam_ack` (appmod key) | stage 4 of the mixed-flag matrix (3.4, Appendix A.2) passed on the pinned appmod/OAP pair of the release; the companion design's L5 row (section 4.4): stage 2 ships in the same release in appmod and OAP, and on installs whose fleet-config enables `agent_core`, L5 reaches stage 2 only with L7 (the seed writes `enable_oam_ack` there together with `enable_oap_ack_agentcore`, and L7 reaches stage 2 only with L5, 3.6) | the companion design's L5 row: stage 3 ships in the same release in appmod and OAP, and requires L7 at stage 2 or later, and L7 stage 3 requires L5 at stage 3 in the same release or earlier (rule 1, 3.6); the cross-repo tests of 3.4 fail when one repo reads the L5 flag and the other does not |
+| L7 AgentCore | `enable_oap_ack_agentcore` | the #1348 L0 D5 go and the AgentCore management role of L1b; on installs whose fleet-config enables `agent_core`, L7 reaches stage 2 only with L5, and L5 reaches stage 2 with L7 and not before (companion design's L5 row, section 4.4; rule 1, 3.6); the Guardrails value of OAP-3 at stage 2 in the same release when guardrails are on; the appmod seed change for this flag (companion §4.4) | L7 stage 3 requires L5 at stage 3 in the same release or earlier (rule 1; companion design's L5 row, section 4.4); the `enable_oap_ack_agentcore` term removed from the `ack-agentcore` entry selector in the same release (4.2); test: a fresh `kro-ack` install with `enable_agent_core` and without the L7 label, with the L5 label set (or L5 already at stage 3), selects `ack-agentcore` and renders its instances once, `crossplane-agentcore` renders nothing, and `enable_oap_ack_agentcore: "false"` fails the render (companion §4.4, stage 3); mutation: keeping the term fails the fresh-install case |
 | Guardrails Job and AMP rules | chosen in OAP-3 (open question 11) | option B accepted (section 6) | none |
 
 terraform and byoc go through the same stages after they enter the allowlist (3.3).
